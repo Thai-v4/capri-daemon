@@ -273,13 +273,41 @@ pub fn film_layers<Id: Copy>(
     image: (u32, u32),
     glitch: &Glitch,
 ) -> Vec<(Id, SpriteDraw)> {
+    let (_, plain) = layer(id, rect);
+    glitch_layers(id, plain, Part { origin: (0, 0), size: image, texture: image }, glitch)
+}
+
+/// La part d'une texture que lit un dessin, en pixels : son coin haut gauche, sa taille, et celle de
+/// toute la texture (l'image entière, ou une case dans sa grille).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Part {
+    pub origin: (u32, u32),
+    pub size: (u32, u32),
+    pub texture: (u32, u32),
+}
+
+/// Les dessins d'un dessin glitché, écrit une fois pour le film et pour sa téléportation : `plain`,
+/// le dessin entier tel qu'il serait sans glitch (sa place, ses réglages), qui lit la part `part`
+/// de la texture `id` ; `glitch`, en pixels de cette part. D'abord les doubles de chaque bande (le
+/// vert, puis le violet), puis chaque bande par-dessus, décalée de côté (et toute l'image, de son
+/// tremblement) ; une bande manquante n'est pas dessinée, ni ses doubles (toutes manquantes : rien).
+/// Les décalages sont en pixels entiers de l'écran ; la hauteur des bandes suit l'image au pixel
+/// près (une bande immobile se lit exactement comme l'image entière). Sans glitch qui se voie,
+/// exactement `plain`, d'un seul tenant. Au plus trois dessins par bande.
+pub fn glitch_layers<Id: Copy>(
+    id: Id,
+    plain: SpriteDraw,
+    part: Part,
+    glitch: &Glitch,
+) -> Vec<(Id, SpriteDraw)> {
     if glitch.is_still() {
-        return vec![layer(id, rect)];
+        return vec![(id, plain)];
     }
+    let Part { origin, size: image, texture } = part;
+    let rect = Rect::new(Vec2::new(plain.min[0], plain.min[1]), Vec2::new(plain.size[0], plain.size[1]));
     let k = Vec2::new(rect.size.x / image.0.max(1) as f32, rect.size.y / image.1.max(1) as f32);
     let pixels = |offset: i32, scale: f32| (offset as f32 * scale).round();
     let shake = Vec2::new(pixels(glitch.shake.0, k.x), pixels(glitch.shake.1, k.y));
-    let (_, plain) = layer(id, rect);
     let bands: Vec<SpriteDraw> = glitch
         .bands
         .iter()
@@ -290,7 +318,7 @@ pub fn film_layers<Id: Copy>(
             SpriteDraw {
                 min: [rect.min.x + pixels(band.shift, k.x) + shake.x, top + shake.y],
                 size: [rect.size.x, bottom - top],
-                crop: Crop::pixels((0, band.rows.0), (image.0, band.rows.1), image),
+                crop: Crop::pixels((origin.0, origin.1 + band.rows.0), (image.0, band.rows.1), texture),
                 ..plain
             }
         })
@@ -847,6 +875,30 @@ mod tests {
             }
         }
         println!("au plus {most} dessins pour une image du film");
+    }
+
+    /// Le film se dessine exactement comme avant que sa téléportation ne partage ce code
+    /// ([`glitch_layers`]) : pour trois écrans, 32 graines et chacun de ses dessins, les mêmes calques,
+    /// au bit près (l'empreinte relevée le 30 novembre 2026 sur le code d'avant, `b9b0c9c`).
+    #[test]
+    fn the_film_is_drawn_exactly_as_before_her_teleport() {
+        use capri_core::intro::FILM;
+        let fingerprint = |text: &str| {
+            text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+            })
+        };
+        let mut all = String::new();
+        for screen in [SCREEN, Vec2::new(1920.0, 1080.0), Vec2::new(1440.0, 900.0)] {
+            let rect = place(screen, IMAGE);
+            for seed in 0..32u64 {
+                for position in 0..FILM.len() {
+                    let glitch = Glitch::of(FILM, position, seed, glitch::STRENGTH);
+                    all.push_str(&format!("{:?}", film_layers(7u32, rect, IMAGE, &glitch)));
+                }
+            }
+        }
+        assert_eq!((fingerprint(&all), all.len()), (0x0058_afb9_5bc8_0e4b, 11_242_165));
     }
 
     #[test]

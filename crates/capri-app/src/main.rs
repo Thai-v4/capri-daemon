@@ -1,8 +1,10 @@
 //! Capri : elle flotte sur ton bureau, on peut l'attraper, la poser et la lancer (jalon 1), un
 //! bandeau au-dessus d'elle dit ce que fait Claude Code (jalon 2), elle s'assoit sur tes fenêtres
 //! (jalon 3), et on peut lui parler : elle répond dans une bulle, avec le modèle qu'on lui a donné,
-//! local ou chez un fournisseur (jalon 4). Elle vit sa vie : de temps en temps, elle s'efface là où
-//! elle est et apparaît ailleurs, de préférence assise sur une autre fenêtre (`roam_view`).
+//! local ou chez un fournisseur (jalon 4). Elle vit sa vie : de temps en temps, elle se défait dans
+//! un glitch là où elle est et se refait ailleurs (d'un bord à un autre, une fois sur deux, elle
+//! s'efface et apparaît par les dessins de son artiste), de préférence assise sur une autre fenêtre
+//! (`roam_view`).
 //! Au lancement, avant qu'elle n'apparaisse, une intro (`capri_core::intro`) : toujours le film
 //! « de tout près », en plein écran avec son glitch (`intro_view`), puis une entrée tirée au sort
 //! (elle tombe du ciel, arrive en marchant, se rassemble, ou se matérialise) ; puis elle est à sa
@@ -278,6 +280,9 @@ struct Running {
     frame: u64,
     /// Ce qui est à l'écran.
     drawn: Option<Scene>,
+    /// Le dernier dessin d'elle était dans le glitch de sa téléportation : une fois fini (ou elle
+    /// partie), la carte graphique rend les réglages de ses bandes (`figure::glitch_over`).
+    glitched: bool,
     /// La fenêtre vient d'être montrée (au lancement, ou de nouveau après avoir été cachée), et
     /// rien n'y a encore été présenté : sur macOS, wgpu refuse de dessiner tant que le système ne
     /// la voit pas (`Occluded`), et elle montrerait jusque-là ce qu'elle montrait avant d'être
@@ -452,6 +457,8 @@ impl App {
         // la graine de sa vie : ses trajets, son entrée, le glitch du film, et son bonjour, attendu
         // dès que l'intro commence
         let seed = life_seed();
+        // et le glitch de sa téléportation, quand elle change de place
+        figure.look.set_seed(seed);
         let directory = brain_setup::config_dir()
             .inspect_err(|err| log::warn!("intro : pas de dossier de réglages : {err:#}"))
             .ok();
@@ -572,6 +579,7 @@ impl App {
             seed,
             frame: 0,
             drawn: None,
+            glitched: false,
             awaiting_present: true,
             refresh,
             clock: pace::Clock::new(),
@@ -1584,9 +1592,14 @@ impl Running {
         if let Some((started, _)) = gesture.filter(|_| gesture != previous) {
             log::debug!("geste : {}", started.describe());
         }
-        // partie : la fenêtre se cache, et plus rien ne se dessine jusqu'à son retour
+        // partie : la fenêtre se cache, et plus rien ne se dessine jusqu'à son retour (partie dans
+        // un glitch, ses réglages rendus, en attendant la carte graphique puisque plus rien ne se
+        // dessine : rien ne reste)
         if self.figure.look.is_gone() {
             self.overlay.set_shown(false);
+            if figure::glitch_over(std::mem::take(&mut self.glitched), None) {
+                self.renderer.settle();
+            }
             return;
         }
 
@@ -1887,6 +1900,17 @@ impl Running {
             self.awaiting_present = false;
         }
         self.drawn = (presented || !self.awaiting_present).then_some(scene);
+        // le glitch de sa téléportation fini : les réglages de ses bandes lâchés tout de suite
+        let now = match &scene {
+            Scene::Her(picture, _) => Some(picture),
+            Scene::Intro(_) => None,
+        };
+        let glitched = now.is_some_and(|picture| picture.glitch.is_some());
+        if figure::glitch_over(std::mem::replace(&mut self.glitched, glitched), now) {
+            // elle est à l'écran : ils sont lâchés sans attendre la carte graphique (`trim`, mesuré
+            // à quelques dizaines de microsecondes), jamais `settle`, qui l'attendrait
+            self.renderer.trim();
+        }
     }
 }
 

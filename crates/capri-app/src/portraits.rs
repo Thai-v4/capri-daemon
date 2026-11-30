@@ -25,7 +25,9 @@
 //! du milieu de ce qu'elle occupe) et ce qui l'attrape ; depuis les bords de l'écran
 //! (`edge_portraits`) : au bord gauche et au bord droit d'un écran entouré de clair (rien d'elle ne
 //! doit s'y dessiner), sa barre des menus en haut, de même, à ses quatre tailles, avec ce qui se voit
-//! d'elle (en bleu) et là où le curseur la rend timide (en jaune). Ses boucles, chacun de leurs dessins
+//! d'elle (en bleu) et là où le curseur la rend timide (en jaune). Sa téléportation
+//! (`teleport_portraits`) : debout, assise, et avec son dessin d'avant, chaque dessin du glitch qui
+//! la défait là où elle est, puis qui la refait là où elle va. Ses boucles, chacun de leurs dessins
 //! (`loop_portraits`) : assise, qui parle, en musique, debout, guettant, allongée, qui parle, un
 //! tour image par image, vérifié sans décalage d'une image à la suivante, et douze images de suite
 //! de chacune. `her_largest_grids_are_accepted_here_and_refused_she_does_without` : ses plus
@@ -90,11 +92,16 @@ struct Scene {
 
 impl Scene {
     fn new(size: (u32, u32), height: f32) -> Scene {
+        Self::dressed(size, height, true)
+    }
+
+    /// Avec ses planches (`sheets`), ou son dessin d'avant seulement.
+    fn dressed(size: (u32, u32), height: f32, sheets: bool) -> Scene {
         let started = Instant::now();
         let sprite = assets::load_sprite().expect("son dessin d'avant");
-        let stand = assets::stand::load();
-        let perch = assets::perch::load();
-        let life = assets::life::load();
+        let stand = assets::stand::load().filter(|_| sheets);
+        let perch = assets::perch::load().filter(|_| sheets);
+        let life = assets::life::load().filter(|_| sheets);
         println!(
             "planches lues en {} ms : debout {}, assise {}, vie {}",
             started.elapsed().as_millis(),
@@ -406,6 +413,94 @@ fn seated_portraits() {
         sheets::HEADROOM as f32 * k,
         sheets::HANG as f32 * k
     );
+}
+
+/// Sa téléportation, par le vrai code (`look`, `figure::with_glitch`) et la vraie carte graphique :
+/// debout (`teleport-debout.png`), assise sur une fenêtre (`teleport-assise.png`, par le glitch qu'un
+/// trajet d'un bord à un autre tire une fois sur deux) et avec son dessin d'avant
+/// (`teleport-dessin-d-avant.png`, sans aucune planche) ; sur chaque ligne : elle telle quelle,
+/// les six dessins du glitch qui la défont là où elle est (un toutes les deux images, le dernier vide),
+/// puis les six qui la refont un peu plus loin, et elle de nouveau. Et, en grand, chacun des dessins
+/// qui la défont debout (`teleport-debout-<n>.png`). Vérifie aussi, sur les images rendues : son
+/// dernier dessin ne laisse rien d'elle (le bureau seul, ou la fenêtre), chaque dessin du glitch
+/// n'est pas l'image telle quelle, et, revenue, elle n'a plus de glitch.
+#[test]
+#[ignore = "écrit des images PNG dans CAPRI_PORTRAITS_DIR, avec les vraies planches et la vraie carte graphique"]
+fn teleport_portraits() {
+    let _shared = together();
+    use capri_core::intro::glitch::{AWAY, TELEPORT_BANDS};
+    use capri_core::look::Way;
+
+    let dir = directory();
+    let size = (520, 820);
+    let frames = AWAY.frames();
+    // une ligne : elle telle quelle, son départ, son arrivée un peu plus loin, et elle de nouveau
+    let trip = |scene: &mut Scene, c: &mut Capri, window: Option<Rect>, arrive: &dyn Fn(&mut Capri)| {
+        let empty = scene.render(window, &[]);
+        let before = step(scene, c, 40);
+        let plain = scene.render(window, &[before]);
+        let mut row = vec![plain.clone()];
+        let mut most = 0;
+        assert!(scene.figure.look.travel(c, 40, Way::Glitch));
+        for frame in (40..40 + frames).step_by(2) {
+            let picture = step(scene, c, frame);
+            assert!(picture.glitch.is_some(), "image {frame}");
+            most =
+                most.max(scene.figure.layers(&picture, Rect::new(Vec2::ZERO, Vec2::new(520.0, 820.0))).len());
+            let image = scene.render(window, &[picture]);
+            assert_ne!(image, plain, "image {frame} : pas l'image telle quelle");
+            row.push(image);
+        }
+        assert_eq!(row.last(), Some(&empty), "son dernier dessin : rien d'elle");
+        step(scene, c, 40 + frames);
+        assert!(scene.figure.look.is_between());
+        arrive(c);
+        scene.figure.look.arrive(c, 40 + frames);
+        for frame in (40 + frames..40 + 2 * frames).step_by(2) {
+            let picture = step(scene, c, frame);
+            assert!(picture.glitch.is_some(), "image {frame}");
+            row.push(scene.render(window, &[picture]));
+        }
+        let back = step(scene, c, 40 + 2 * frames);
+        assert!(scene.figure.look.is_here() && back.glitch.is_none());
+        row.push(scene.render(window, &[back]));
+        assert!(most <= 3 * TELEPORT_BANDS, "{most} dessins");
+        println!("au plus {most} dessins pour une image de son glitch");
+        row
+    };
+
+    // debout
+    let mut scene = Scene::new(size, HEIGHT);
+    assert!(scene.figure.look.has_stand(), "il faut ses planches debout");
+    scene.figure.look.set_seed(0x5eed_0011);
+    let mut c = capri(&scene.figure, size, Vec2::new(300.0, 760.0));
+    let row = trip(&mut scene, &mut c, None, &|c: &mut Capri| c.set_at(Vec2::new(220.0, 760.0)));
+    for (index, image) in row[1..=AWAY.len() as usize].iter().enumerate() {
+        save(&dir, &format!("teleport-debout-{}.png", index + 1), image, size);
+    }
+    let (sheet, sheet_size) = contact(&row, size, row.len());
+    save(&dir, "teleport-debout.png", &sheet, sheet_size);
+
+    // assise, d'un bord à un autre de la même fenêtre
+    let window = Rect::new(Vec2::new(20.0, 520.0), Vec2::new(480.0, 300.0));
+    let mut scene = Scene::new(size, HEIGHT);
+    assert!(scene.figure.look.has_perch(), "il faut ses planches assises");
+    scene.figure.look.set_seed(0x5eed_0012);
+    let spot = Spot { window: 1, along: 280.0, left: window.min.x, width: window.size.x };
+    let mut c = perched(&mut scene, window, Vec2::new(300.0, window.min.y), 0);
+    let there = Perch { spot: Spot { along: 200.0, ..spot }, feet: Vec2::new(220.0, window.min.y) };
+    let row = trip(&mut scene, &mut c, Some(window), &|c: &mut Capri| c.set_on(there));
+    let (sheet, sheet_size) = contact(&row, size, row.len());
+    save(&dir, "teleport-assise.png", &sheet, sheet_size);
+
+    // son dessin d'avant, sans aucune planche
+    let mut scene = Scene::dressed(size, HEIGHT, false);
+    assert!(!scene.figure.look.has_stand() && !scene.figure.look.has_life());
+    scene.figure.look.set_seed(0x5eed_0013);
+    let mut c = capri(&scene.figure, size, Vec2::new(300.0, 760.0));
+    let row = trip(&mut scene, &mut c, None, &|c: &mut Capri| c.set_at(Vec2::new(220.0, 760.0)));
+    let (sheet, sheet_size) = contact(&row, size, row.len());
+    save(&dir, "teleport-dessin-d-avant.png", &sheet, sheet_size);
 }
 
 /// Sur la vraie carte graphique : sans planches, ou si la carte graphique les refuse, c'est son

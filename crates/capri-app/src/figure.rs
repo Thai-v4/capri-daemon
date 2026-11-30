@@ -28,6 +28,14 @@
 //! graphique, des parts de la planche de son arrivée déjà confiée, une bande de lignes chacune,
 //! étirées vers les bords de l'écran (huit dessins de plus pendant 0,75 s).
 //!
+//! **Elle se téléporte dans un glitch** (`capri_core::look::Teleport`, quand elle change de place) :
+//! rien de plus sur la carte graphique, des parts de la case de son dessin du moment (ou de son
+//! dessin d'avant), une bande de lignes chacune, décalées, avec leurs doubles teintés, par le code
+//! qui dessine le glitch du film (`intro_view::glitch_layers`) : au plus trois dessins par bande,
+//! `glitch::TELEPORT_BANDS` bandes, une demi-seconde à chaque bout de son trajet ; sa bouche n'y
+//! est jamais. Ensuite, la boucle de l'app lâche les réglages de ces dessins sans attendre la carte
+//! graphique (`Renderer::trim`, [`glitch_over`]).
+//!
 //! **Ses planches de repos** (sa pose allongée, son sommeil debout) ne sont jamais confiées au
 //! lancement : chargées à la demande (`on_demand`), quand son dessin en veut
 //! (`capri_core::look::Look::wants`), et lâchées une minute après qu'il n'en veut plus
@@ -41,7 +49,7 @@ use std::time::Instant;
 
 use capri_core::Rect;
 use capri_core::intro::act;
-use capri_core::look::{Drawing, Lean, Look, Moves, Picture, Wants, Wardrobe};
+use capri_core::look::{Drawing, Lean, Look, Moves, Picture, Teleport, Wants, Wardrobe};
 use capri_core::perch::Side;
 use capri_core::sheets::{self, Shown, lie, life, stand};
 use capri_render::{Crop, GHOST, ImageId, Keep, RenderError, SpriteDraw, SpriteImage, Tint, Turn};
@@ -51,7 +59,7 @@ use crate::assets::life::LifeSheets;
 use crate::assets::perch::PerchSheets;
 use crate::assets::rest::{Lying, Napping};
 use crate::assets::stand::StandSheets;
-use crate::intro_view::Canvas;
+use crate::intro_view::{Canvas, Part, glitch_layers};
 use crate::on_demand::{Change, OnDemand};
 
 /// Amplitude du « boil » de son dessin d'avant, en pixels de cette image (420 px de haut).
@@ -60,6 +68,8 @@ const BOIL: f32 = 1.0;
 /// Ses images, confiées à la carte graphique : chaque planche confiée, et son image.
 struct Images {
     cutout: ImageId,
+    /// La taille de son dessin d'avant, en pixels.
+    cutout_size: (u32, u32),
     stand: Vec<(stand::Strip, ImageId)>,
     perch: Vec<(sheets::Strip, ImageId)>,
     life: Vec<(life::Strip, ImageId)>,
@@ -112,7 +122,9 @@ impl Figure {
     ) -> Result<Self, RenderError> {
         let cutout = upload(SpriteImage { width: sprite.width, height: sprite.height, rgba: &sprite.rgba })?;
         let mut moves = Moves::default();
-        let mut images = Images { cutout, stand: Vec::new(), perch: Vec::new(), life: Vec::new() };
+        let cutout_size = (sprite.width, sprite.height);
+        let mut images =
+            Images { cutout, cutout_size, stand: Vec::new(), perch: Vec::new(), life: Vec::new() };
 
         // sa pose debout : les trois ensemble, puis sa variante, à part
         let stand_mask = stand.and_then(|sheets| {
@@ -268,8 +280,14 @@ impl Figure {
     /// Ce qu'il faut dessiner pour `picture`, dans l'ordre : elle, puis sa bouche par-dessus ;
     /// quand elle se rassemble (une intro), ses bandes, étirées vers les bords de l'écran `screen`.
     /// Guettant, elle et sa bouche penchées autour de sa hanche, et coupées net au bord de sa
-    /// fenêtre (ses images telles quelles : la carte graphique les tourne et les découpe).
+    /// fenêtre (ses images telles quelles : la carte graphique les tourne et les découpe). Dans le
+    /// glitch de sa téléportation : son dessin en bandes, avec leurs doubles ([`with_glitch`]).
     pub fn layers(&self, picture: &Picture, screen: Rect) -> Vec<(ImageId, SpriteDraw)> {
+        with_glitch(self.plain_layers(picture, screen), picture, self.images.cutout_size)
+    }
+
+    /// Ce qu'il faut dessiner pour `picture`, sans son glitch.
+    fn plain_layers(&self, picture: &Picture, screen: Rect) -> Vec<(ImageId, SpriteDraw)> {
         let rect = picture.rect;
         let (turn, keep) = leaning(picture.lean);
         let plain = SpriteDraw {
@@ -356,6 +374,64 @@ impl Figure {
 /// `None` s'il n'y est pas.
 fn crop_of(shown: Shown, index: u32) -> Option<Crop> {
     Some(Crop::pixels(shown.origin(index)?, shown.cell(), shown.grid_size()))
+}
+
+/// Dans le glitch de sa téléportation (`picture.glitch`), ce qui se dessine à la place de `plain`
+/// (ce qu'il faut dessiner sans lui, son dessin d'abord) : son dessin seul, sans sa bouche ni son
+/// « boil », en bandes décalées avec leurs doubles ([`glitch_layers`]), calculées sur la part de sa
+/// texture qu'il lit ([`part_of`] ; `cutout`, la taille de son dessin d'avant). Sans glitch, `plain`
+/// tel quel ; un dessin dont on ne sait pas la part (ce que `look` ne glitche pas), ou dont le
+/// premier calque ne lit pas cette part (une autre image dessinée à sa place), aussi.
+pub fn with_glitch<Id: Copy>(
+    plain: Vec<(Id, SpriteDraw)>,
+    picture: &Picture,
+    cutout: (u32, u32),
+) -> Vec<(Id, SpriteDraw)> {
+    let Some(teleport) = picture.glitch else { return plain };
+    let (Some(&(id, body)), Some(part)) = (plain.first(), part_of(picture.drawing, cutout)) else {
+        return plain;
+    };
+    // le premier calque doit lire exactement cette part : sinon c'est une autre image dessinée à sa
+    // place (son dessin d'avant, quand sa case manque à la carte graphique), que les coordonnées de
+    // cette part couperaient de travers ; elle est alors dessinée telle quelle
+    if body.crop != Crop::pixels(part.origin, part.size, part.texture) {
+        return plain;
+    }
+    // son dessin d'avant ne bout pas le temps du glitch : le « boil » du shader se calcule sur chaque
+    // dessin, et sur une bande fine il hacherait ses bords (regardé sur ses portraits) ; sa copie
+    // violette reste
+    glitch_layers(id, SpriteDraw { boil: 0.0, ..body }, part, &glitched(teleport, part))
+}
+
+/// Le glitch de sa téléportation sur la part `part` de sa texture : calculé sur sa taille.
+fn glitched(teleport: Teleport, part: Part) -> capri_core::intro::glitch::Glitch {
+    teleport.glitch(part.size)
+}
+
+/// La part de sa texture que lit son dessin `drawing`, en pixels : sa case dans la grille confiée
+/// de sa planche, ou son dessin d'avant entier (`cutout`, sa taille) ; `None` pour ses bandes
+/// rassemblées (une intro), ou une case qui n'est pas dans sa grille.
+fn part_of(drawing: Drawing, cutout: (u32, u32)) -> Option<Part> {
+    let in_grid = |shown: Shown, index: u32| {
+        Some(Part { origin: shown.origin(index)?, size: shown.cell(), texture: shown.grid_size() })
+    };
+    match drawing {
+        Drawing::Cutout => Some(Part { origin: (0, 0), size: cutout, texture: cutout }),
+        Drawing::Stand(cell) => in_grid(stand::shown(cell.strip), cell.index),
+        Drawing::Perch(cell) => in_grid(sheets::shown(cell.strip), cell.index),
+        Drawing::Life(cell) => in_grid(life::shown(cell.strip), cell.index),
+        Drawing::Lie(cell) => in_grid(lie::shown(cell.strip), cell.index),
+        Drawing::Gather(_) => None,
+    }
+}
+
+/// Le glitch de sa téléportation vient-il de finir : le dessin d'avant l'était (`was_glitched`), et
+/// plus celui-ci (`now` ; `None` : plus rien d'elle à dessiner, partie ou le film) ? Alors les
+/// réglages de ses bandes sont lâchés, une fois : sans attendre la carte graphique tant qu'elle est
+/// à l'écran (`Renderer::trim`), en l'attendant quand plus rien ne se dessine (`Renderer::settle`) ;
+/// ensuite, plus rien ne coûte.
+pub fn glitch_over(was_glitched: bool, now: Option<&Picture>) -> bool {
+    was_glitched && now.is_none_or(|picture| picture.glitch.is_none())
 }
 
 /// La part de sa grille qui montre cette case de sa pose debout.
@@ -498,6 +574,239 @@ mod tests {
             let _ = upload_shown(&mut upload, shown, &grid);
             assert_eq!(given, Some((grid.as_ptr(), grid.len(), grid_size)), "la grille elle-même");
         }
+    }
+
+    /// Un dessin d'elle comme `figure` le fait sans glitch : `rect`, la part `crop` de son image,
+    /// et ses réglages d'avant.
+    fn plain_draw(rect: capri_core::Rect, crop: capri_render::Crop) -> capri_render::SpriteDraw {
+        capri_render::SpriteDraw {
+            min: [rect.min.x, rect.min.y],
+            size: [rect.size.x, rect.size.y],
+            ghost: [4.0, 3.0],
+            ghost_strength: 0.55,
+            boil_seed: 3,
+            boil: 1.0,
+            opacity: 1.0,
+            crop,
+            tint: capri_render::Tint::NONE,
+            turn: Turn::NONE,
+            keep: Keep::ALL,
+        }
+    }
+
+    #[test]
+    fn the_part_of_each_drawing_is_its_cell_in_its_grid_or_her_whole_old_drawing() {
+        use capri_core::look::Drawing;
+        use capri_core::sheets::{self, life};
+
+        use super::part_of;
+        use crate::intro_view::Part;
+
+        let cutout = (220, 420);
+        assert_eq!(
+            part_of(Drawing::Cutout, cutout),
+            Some(Part { origin: (0, 0), size: cutout, texture: cutout })
+        );
+        assert_eq!(part_of(Drawing::Gather(2), cutout), None);
+        let cell = stand::Cell { strip: stand::Strip::StandBlink, index: 7 };
+        let part = part_of(Drawing::Stand(cell), cutout).expect("dans sa grille");
+        let strip = cell.strip;
+        assert_eq!(part.size, (stand::CELL_WIDTH, sheets::CELL_HEIGHT));
+        assert_eq!(part.texture, strip.grid_size());
+        // la même part que celle que lit son dessin sans glitch
+        let crop = stand_crop(cell).expect("dans sa grille");
+        assert_eq!(capri_render::Crop::pixels(part.origin, part.size, part.texture), crop);
+        for (cell, crop) in [
+            (sheets::Cell { strip: sheets::Strip::Perch, index: 33 }, perch_crop),
+            (sheets::Cell { strip: sheets::Strip::PerchGlitch, index: 4 }, perch_crop),
+        ] {
+            let part = part_of(Drawing::Perch(cell), cutout).expect("dans sa grille");
+            assert_eq!(part.size, cell.strip.cell(), "{cell:?}");
+            assert_eq!(Some(capri_render::Crop::pixels(part.origin, part.size, part.texture)), crop(cell));
+        }
+        let cell = life::Cell { strip: life::Strip::Grin, index: 9 };
+        let part = part_of(Drawing::Life(cell), cutout).expect("dans sa grille");
+        assert_eq!(Some(capri_render::Crop::pixels(part.origin, part.size, part.texture)), life_crop(cell));
+    }
+
+    #[test]
+    fn in_her_teleport_glitch_her_drawing_alone_is_drawn_in_bands_of_its_own_cell_with_their_doubles() {
+        use capri_core::intro::glitch::{self, AWAY, GREEN, TELEPORT_BANDS, VIOLET};
+        use capri_core::look::{Drawing, Picture, Teleport};
+        use capri_core::sheets;
+        use capri_core::{Rect, Vec2};
+        use capri_render::{Crop, Tint};
+
+        use super::{part_of, with_glitch};
+
+        let cutout = (220, 420);
+        let rect = Rect::new(Vec2::new(1000.0, 400.0), Vec2::new(181.0, 600.0));
+        let wide = Rect::new(Vec2::new(900.0, 300.0), Vec2::new(374.0, 499.0));
+        let cases = [
+            (Drawing::Stand(stand::Cell { strip: stand::Strip::Stand, index: 12 }), rect),
+            (Drawing::Perch(sheets::Cell { strip: sheets::Strip::Perch, index: 40 }), wide),
+            (Drawing::Perch(sheets::Cell { strip: sheets::Strip::PerchGlitch, index: 2 }), wide),
+            (Drawing::Cutout, rect),
+        ];
+        let mut most = 0;
+        for (drawing, rect) in cases {
+            let part = part_of(drawing, cutout).expect("une part");
+            let cell = Crop::pixels(part.origin, part.size, part.texture);
+            let body = plain_draw(rect, cell);
+            let mouth = plain_draw(rect, Crop::pixels((0, 0), (16, 16), part.texture));
+            // sans glitch : exactement ce qui se dessine d'habitude, sa bouche comprise
+            let picture = Picture {
+                drawing,
+                rect,
+                mouth: None,
+                boil_seed: 3,
+                ghost: Vec2::new(4.0, 3.0),
+                lean: None,
+                glitch: None,
+            };
+            let plain = vec![(1u32, body), (2u32, mouth)];
+            assert_eq!(with_glitch(plain.clone(), &picture, cutout), plain);
+            let k = Vec2::new(rect.size.x / part.size.0 as f32, rect.size.y / part.size.1 as f32);
+            let (reach_x, reach_y) = glitch::teleport_reach(part.size);
+            for seed in 0..60u64 {
+                for step in 0..AWAY.len() {
+                    let teleport = Teleport { drawing: step, seed, strength: glitch::TELEPORT_STRENGTH };
+                    let glitched = Picture { glitch: Some(teleport), ..picture };
+                    let layers = with_glitch(plain.clone(), &glitched, cutout);
+                    let shape = teleport.glitch(part.size);
+                    let at = format!("{drawing:?}, graine {seed}, dessin {step}");
+                    most = most.max(layers.len());
+                    assert!(layers.len() <= 3 * TELEPORT_BANDS, "{at}");
+                    // jamais sa bouche : son dessin seul
+                    assert!(layers.iter().all(|&(id, _)| id == 1), "{at}");
+                    // ses doubles d'abord, de ses couleurs ; elle par-dessus
+                    let first_body =
+                        layers.iter().position(|(_, draw)| draw.tint == Tint::NONE).unwrap_or(layers.len());
+                    assert!(layers[first_body..].iter().all(|(_, draw)| draw.tint == Tint::NONE), "{at}");
+                    for (_, draw) in &layers[..first_body] {
+                        assert!([GREEN, VIOLET].map(|rgb| Tint::of(rgb, 1.0)).contains(&draw.tint), "{at}");
+                    }
+                    let bodies: Vec<_> = layers[first_body..].iter().map(|(_, draw)| *draw).collect();
+                    let shown: Vec<_> = shape.bands.iter().filter(|band| !band.missing).collect();
+                    assert_eq!(bodies.len(), shown.len(), "{at} : une bande manquante n'est pas dessinée");
+                    // son dernier dessin : rien d'elle
+                    if step + 1 == AWAY.len() {
+                        assert!(layers.is_empty(), "{at}");
+                    }
+                    for (draw, band) in bodies.iter().zip(&shown) {
+                        // sa propre case : de toute sa largeur, les lignes de sa bande
+                        let expected = Crop::pixels(
+                            (part.origin.0, part.origin.1 + band.rows.0),
+                            (part.size.0, band.rows.1),
+                            part.texture,
+                        );
+                        assert_eq!(draw.crop, expected, "{at}");
+                        assert!(draw.crop.min[1] >= cell.min[1] - 1e-6, "{at}");
+                        assert!(
+                            draw.crop.min[1] + draw.crop.size[1] <= cell.min[1] + cell.size[1] + 1e-6,
+                            "{at}"
+                        );
+                        // ses réglages d'avant (sa copie violette), à sa largeur ; son trait ne bout pas
+                        assert_eq!(
+                            (draw.ghost, draw.ghost_strength, draw.size[0]),
+                            (body.ghost, body.ghost_strength, rect.size.x),
+                            "{at}"
+                        );
+                        assert_eq!((draw.boil, draw.boil_seed), (0.0, body.boil_seed), "{at}");
+                        let top =
+                            rect.min.y + band.rows.0 as f32 * k.y + (shape.shake.1 as f32 * k.y).round();
+                        assert!((draw.min[1] - top).abs() < 1e-3, "{at}");
+                    }
+                    // jamais plus loin que ses bornes
+                    let (slack_x, slack_y) = (reach_x as f32 * k.x + 2.0, reach_y as f32 * k.y + 2.0);
+                    for (_, draw) in &layers {
+                        assert!(
+                            draw.min[0] >= rect.min.x - slack_x
+                                && draw.min[0] + draw.size[0] <= rect.max().x + slack_x,
+                            "{at}"
+                        );
+                        assert!(
+                            draw.min[1] >= rect.min.y - slack_y
+                                && draw.min[1] + draw.size[1] <= rect.max().y + slack_y,
+                            "{at}"
+                        );
+                        assert_eq!(
+                            (draw.min[0] - rect.min.x).fract(),
+                            0.0,
+                            "{at} : décalée en pixels entiers"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(most > 3 * 6, "des bandes et leurs doubles : {most}");
+    }
+
+    #[test]
+    fn when_another_image_is_drawn_in_place_of_her_cell_it_is_drawn_whole_without_glitch() {
+        use capri_core::look::{Drawing, Picture, Teleport};
+        use capri_core::sheets;
+        use capri_core::{Rect, Vec2};
+        use capri_render::Crop;
+
+        use super::{part_of, with_glitch};
+
+        // sa case debout ou assise manque à la carte graphique : son dessin d'avant est dessiné à sa
+        // place, entier (`Crop::WHOLE`) ; découpé avec les coordonnées de l'autre grille, il serait
+        // en morceaux de travers : dessiné tel quel, sans glitch
+        let cutout = (220, 420);
+        let rect = Rect::new(Vec2::new(1000.0, 400.0), Vec2::new(181.0, 600.0));
+        for drawing in [
+            Drawing::Stand(stand::Cell { strip: stand::Strip::Stand, index: 12 }),
+            Drawing::Perch(sheets::Cell { strip: sheets::Strip::Perch, index: 40 }),
+        ] {
+            let fallback = vec![(9u32, plain_draw(rect, Crop::WHOLE))];
+            for step in 0..5 {
+                let picture = Picture {
+                    drawing,
+                    rect,
+                    mouth: None,
+                    boil_seed: 3,
+                    ghost: Vec2::new(4.0, 3.0),
+                    lean: None,
+                    glitch: Some(Teleport { drawing: step, seed: 7, strength: 1.0 }),
+                };
+                assert_eq!(with_glitch(fallback.clone(), &picture, cutout), fallback, "{drawing:?}, {step}");
+                // une autre case de la même grille non plus
+                let part = part_of(drawing, cutout).expect("une part");
+                let other =
+                    Crop::pixels((part.origin.0 + part.size.0, part.origin.1), part.size, part.texture);
+                let elsewhere = vec![(9u32, plain_draw(rect, other))];
+                assert_eq!(
+                    with_glitch(elsewhere.clone(), &picture, cutout),
+                    elsewhere,
+                    "{drawing:?}, {step}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn once_her_glitch_is_over_its_settings_are_given_back_once() {
+        use capri_core::look::{Drawing, Picture, Teleport};
+        use capri_core::{Rect, Vec2};
+
+        use super::glitch_over;
+
+        let plain = Picture {
+            drawing: Drawing::Cutout,
+            rect: Rect::new(Vec2::ZERO, Vec2::new(10.0, 10.0)),
+            mouth: None,
+            boil_seed: 0,
+            ghost: Vec2::ZERO,
+            lean: None,
+            glitch: None,
+        };
+        let glitched = Picture { glitch: Some(Teleport { drawing: 2, seed: 1, strength: 1.0 }), ..plain };
+        assert!(glitch_over(true, Some(&plain)), "fini : elle est là");
+        assert!(glitch_over(true, None), "fini : partie, ou le film");
+        assert!(!glitch_over(true, Some(&glitched)), "pas encore");
+        assert!(!glitch_over(false, Some(&plain)) && !glitch_over(false, None), "une fois seulement");
     }
 
     #[test]

@@ -8,18 +8,24 @@
 //! ([`Busy`], et ce qu'elle sait déjà d'elle-même). Le hasard vient d'un générateur à graine écrit
 //! ici ([`Rng`]) : la même graine donne la même vie, ce qui rend les essais déterministes.
 //!
-//! **Le voyage** : elle s'efface là où elle est, puis apparaît là où elle va ([`Look::travel`],
+//! **Le voyage** : elle s'en va de là où elle est, puis apparaît là où elle va ([`Look::travel`],
 //! [`Look::arrive`]), sans que la fenêtre de l'overlay se cache : elle n'est pas « cachée ».
-//! Assise, ce sont ses dessins assis ; debout, ses planches de vie. Juste avant qu'elle apparaisse
+//! **Elle se téléporte dans un glitch** (décidé le 29 novembre 2026 ; ce que ça dessine : `look`) :
+//! dès qu'un bout de son trajet est debout (elle part debout, ou va debout en bas de l'écran), tout
+//! le trajet ([`Way::Glitch`]) ; d'un bord où elle est assise à un autre (ou vers un côté où elle
+//! guettera, ou depuis lui), **une fois sur deux** au sort ([`GLITCH_SEATED`]), sinon les dessins
+//! de départ et d'arrivée de son artiste ([`Way::Drawn`]), comme avant ; guettant, ses glissades ne
+//! changent pas. Ce sort vient d'un hasard à part ([`WAY_SEED`], de la même graine) : il ne
+//! change rien au hasard de ses départs, ni à aucune de ses durées. Juste avant qu'elle apparaisse
 //! sur un bord, sa fenêtre est relue ([`World::recheck`]) : bougée, elle la suit ; partie, elle
 //! apparaît debout là où elle allait, et se choisit vite une autre place ([`LOST`]). Jamais
 //! invisible : effacée pour changer de place, elle est déplacée et apparaît dans le même pas. Si
 //! on lui parle pendant qu'elle s'efface pour partir (le champ de saisie ou le micro, ouverts là où
 //! elle est), elle revient sur ses pas et n'ira pas plus loin ([`Look::turn_back`]).
 //!
-//! **Où** ([`choose`]) : elle préfère être assise. Ses dessins assis sont de son nouveau dessin,
-//! comme sa boucle debout ; ses planches de vie, qui la font apparaître debout, montrent un dessin
-//! plus ancien : d'un bord à un autre, on ne voit que le nouveau. Un bord est donc tiré au sort,
+//! **Où** ([`choose`]) : elle préfère être assise (ses dessins assis sont de son nouveau dessin ;
+//! ses planches de vie, d'un dessin plus ancien, ne se montrent plus pendant un trajet depuis sa
+//! téléportation, mais assise reste son premier choix). Un bord est donc tiré au sort,
 //! avec des poids, parmi ceux où elle tient : jamais celui où elle est quand un autre existe,
 //! moins souvent un autre morceau de sa propre fenêtre ([`SAME_WINDOW`]), un peu plus souvent un
 //! long morceau, et jamais là où le curseur serait sur elle ([`AVOID`]). Sans aucun bord, elle va
@@ -103,7 +109,7 @@
 
 use crate::body::{Capri, GLIDE, Stance};
 use crate::geom::{Rect, Vec2};
-use crate::look::{Look, Rest, Unsettled};
+use crate::look::{Look, Rest, Unsettled, Way};
 use crate::perch::{self, Bench, Flank, Lurk, LurkStature, Perch, Reach, Seen, Side, Stature, Support};
 use crate::sheets::life;
 
@@ -177,6 +183,13 @@ pub const LIE_LONGEST: f64 = 3600.0;
 /// Le hasard de son repos : sa graine, mêlée à ce nombre (« repos »), pour ne rien changer au
 /// hasard de ses départs ni de ses éclats.
 pub const NAP_SEED: u64 = 0x0072_6570_6f73;
+/// D'un bord où elle est assise à un autre (sans bout debout), la chance qu'elle y aille dans un
+/// glitch plutôt que par les dessins de son artiste : une fois sur deux (décidé par l'utilisateur le
+/// 29 novembre 2026).
+pub const GLITCH_SEATED: f64 = 0.5;
+/// Le hasard de ce sort : sa graine, mêlée à ce nombre (« facon »), pour ne rien changer au hasard
+/// de ses départs, de ses éclats ni de son repos.
+pub const WAY_SEED: u64 = 0x0066_6163_6f6e;
 
 /// Elle n'apparaît pas sous la main de l'utilisateur : le curseur reste à plus de cette marge
 /// (0,5 de sa hauteur debout) de la place qu'elle occupera.
@@ -742,8 +755,17 @@ pub enum Event {
     /// l'écran ; jamais `Choice::Stay`) ; `benches` : les morceaux de bord où elle tiendrait ;
     /// `flanks` : les côtés de fenêtres où elle guetterait ; `edges` : les bords de l'écran d'où elle
     /// guetterait ; `asked` : « Changer de place » ; `walking` : elle y va en marchant (sinon elle
-    /// s'efface, ou se retire derrière son bord).
-    Leaves { to: Choice, benches: usize, flanks: usize, edges: usize, asked: bool, walking: bool },
+    /// s'en va, ou se retire derrière son bord) ; `way` : la façon de son trajet ([`Way`] ; aucune
+    /// en marchant, ni d'un côté où elle guette à un autre, qu'elle fait en glissant).
+    Leaves {
+        to: Choice,
+        benches: usize,
+        flanks: usize,
+        edges: usize,
+        asked: bool,
+        walking: bool,
+        way: Option<Way>,
+    },
     /// Aucune autre place : elle reste.
     Stays { benches: usize, flanks: usize, edges: usize, asked: bool },
     /// Guettant, le curseur s'approche : elle se retire derrière son bord, pour ressortir en `to`
@@ -804,6 +826,9 @@ pub struct Roamer {
     /// Retirée sans autre place où ressortir : elle attend derrière son bord que le curseur
     /// s'éloigne, jusqu'à cette heure au plus.
     lying_low: Option<f64>,
+    /// Le sort de la façon de ses trajets d'un bord à un autre ([`GLITCH_SEATED`]) : un hasard à
+    /// part ([`WAY_SEED`]).
+    ways: Rng,
 }
 
 /// Sa timidité (voir le module) : depuis quand le curseur est près d'elle, si elle le laisse
@@ -903,6 +928,7 @@ impl Roamer {
             },
             shy: Shy::default(),
             lying_low: None,
+            ways: Rng::new(seed ^ WAY_SEED),
         }
     }
 
@@ -1373,7 +1399,8 @@ impl Roamer {
         let rng = &mut self.roam.rng;
         let elsewhere =
             along(rng, &flanks, lurking, cursor, own).or_else(|| along(rng, &edges, lurking, cursor, own));
-        if !look.travel(capri, frame) {
+        // d'un côté où elle guette à un autre : elle glisse aux deux bouts, la façon n'y fait rien
+        if !look.travel(capri, frame, Way::Glitch) {
             return Vec::new();
         }
         let again = elsewhere.is_none();
@@ -1479,20 +1506,68 @@ impl Roamer {
                 edges: rims,
                 asked,
                 walking: true,
+                way: None,
             }];
         }
-        if choice == Choice::Stay || !look.travel(capri, frame) {
+        if choice == Choice::Stay {
+            self.roam.stay(now, Stay::Nowhere);
+            return vec![Event::Stays { benches: count, flanks: sides, edges: rims, asked }];
+        }
+        let way = self.way(look, capri, choice);
+        if !look.travel(capri, frame, way.unwrap_or(Way::Glitch)) {
             self.roam.stay(now, Stay::Nowhere);
             return vec![Event::Stays { benches: count, flanks: sides, edges: rims, asked }];
         }
         self.trip = Some(choice);
-        let leaves =
-            Event::Leaves { to: choice, benches: count, flanks: sides, edges: rims, asked, walking: false };
-        // sans ses planches de vie, elle est déjà effacée : elle apparaît là-bas tout de suite
+        let leaves = Event::Leaves {
+            to: choice,
+            benches: count,
+            flanks: sides,
+            edges: rims,
+            asked,
+            walking: false,
+            way,
+        };
+        // partie d'un coup (à force nulle, ou assise sans ses planches de vie) : elle apparaît là-bas
+        // tout de suite
         if look.is_between() {
             return vec![leaves, self.arrive(look, capri, world, now, frame)];
         }
         vec![leaves]
+    }
+
+    /// La façon de son trajet vers `to` (voir le module) : dans un glitch dès qu'un de ses bouts est
+    /// debout (elle est dessinée debout là où elle est ; ou elle va debout en bas de l'écran, ou sur un
+    /// bord sans ses planches assises) ; d'un bord où elle est assise (ou allongée) vers un bord ou un
+    /// côté où elle guettera, ou d'un côté vers un bord, le sort ([`GLITCH_SEATED`]) ; d'un côté à un
+    /// autre, aucune : elle y glisse. Le sort n'est tiré que là, d'un hasard à part ([`WAY_SEED`]).
+    fn way(&mut self, look: &Look, capri: &Capri, to: Choice) -> Option<Way> {
+        /// Un bout de son trajet.
+        #[derive(PartialEq)]
+        enum End {
+            Slide,
+            Seated,
+            Standing,
+        }
+        let here = if capri.lurking().is_some() {
+            End::Slide
+        } else if look.is_seated(capri) {
+            End::Seated
+        } else {
+            End::Standing
+        };
+        let there = match to {
+            Choice::Ledge(_) if look.has_perch() => End::Seated,
+            Choice::Flank(_) => End::Slide,
+            Choice::Ledge(_) | Choice::Floor(_) | Choice::Stay => End::Standing,
+        };
+        if here == End::Standing || there == End::Standing {
+            return Some(Way::Glitch);
+        }
+        if here == End::Slide && there == End::Slide {
+            return None;
+        }
+        Some(if self.ways.unit() < GLITCH_SEATED { Way::Glitch } else { Way::Drawn })
     }
 
     /// Peut-elle aller en marchant jusqu'à `to` ? Debout en flottant, déjà en bas de l'écran (ses
@@ -2197,7 +2272,9 @@ mod tests {
 
     #[test]
     fn talked_to_while_she_fades_to_leave_she_comes_back_on_her_steps() {
-        for frames in [10, 24] {
+        // debout, elle se défait dans un glitch, en une demi-seconde : au milieu, et au pas exact où
+        // elle devient « partie », où elle doit revenir sur ses pas avant d'être déplacée (`decide`)
+        for frames in [5, crate::intro::glitch::AWAY.frames()] {
             let (mut roamer, mut look, mut capri) = launched(4, false);
             let mut desk = world();
             run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), 1..100);
@@ -2243,7 +2320,7 @@ mod tests {
     }
 
     #[test]
-    fn without_her_life_sheets_she_arrives_at_once_and_says_so() {
+    fn without_her_life_sheets_she_teleports_all_the_same_and_says_so() {
         let mut look = dressed_with(false);
         let mut capri = body(&look);
         capri.step(0.0, 0);
@@ -2252,11 +2329,124 @@ mod tests {
         let mut desk = world();
         run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), 1..10);
         roamer.ask();
+        // debout : dans un glitch, même sans ses planches de vie
         let events = run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), 10..11);
-        assert_eq!(events.len(), 2, "{events:?}");
-        let Event::Leaves { to: Choice::Ledge(perch), .. } = events[0] else { panic!("{events:?}") };
-        assert_eq!(events[1], Event::Arrived { seated: true, lurking: false, lost: false });
+        let [Event::Leaves { to: Choice::Ledge(perch), way: Some(Way::Glitch), .. }] = events[..] else {
+            panic!("{events:?}")
+        };
+        assert!(look.is_traveling() && look.picture(&capri).glitch.is_some());
+        let frames = crate::intro::glitch::AWAY.frames();
+        let events = run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), 11..10 + frames + 1);
+        assert_eq!(events, [Event::Arrived { seated: true, lurking: false, lost: false }]);
         assert_eq!(capri.seat(), Some(perch.feet));
+        assert!(look.picture(&capri).glitch.is_some(), "elle s'y refait");
+        // d'un bord à un autre par les dessins de son artiste, sans ses planches de vie : d'un coup,
+        // comme avant (le sort tiré pour chaque graine, jusqu'à ces dessins)
+        let drawn = (0..40).find_map(|seed| {
+            let mut look = dressed_with(false);
+            let mut capri = body(&look);
+            capri.step(0.0, 0);
+            capri.set_on(perch);
+            look.update(&mut capri, 0, false, false);
+            let mut roamer = Roamer::new(seed, 0.0, false);
+            roamer.ask();
+            let mut desk = world();
+            let events = run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), 1..2);
+            let drawn = matches!(events.first(), Some(Event::Leaves { way: Some(Way::Drawn), .. }));
+            drawn.then_some((events, look.is_here()))
+        });
+        let (events, here) = drawn.expect("une fois sur deux, les dessins de son artiste");
+        assert!(
+            matches!(events[..], [Event::Leaves { .. }, Event::Arrived { seated: true, .. }]),
+            "{events:?}"
+        );
+        assert!(here, "partie et arrivée d'un coup");
+    }
+
+    #[test]
+    fn the_way_of_her_trip_is_a_glitch_as_soon_as_an_end_stands_and_else_once_in_two() {
+        let look = dressed();
+        let perch = perch::benches(&desk(), SCREEN, look.stature())[0].at(700.0);
+        let floor = Choice::Floor(Vec2::new(1500.0, 1800.0));
+        let edge = perch::edges(SCREEN, look.lurk_stature().expect("debout"))[0];
+        let lurk = edge.at((edge.lo + edge.hi) / 2.0);
+        let ends = [Choice::Ledge(perch), floor, Choice::Flank(lurk)];
+        // debout, assise, guettant
+        let mut standing = body(&look);
+        standing.step(0.0, 0);
+        let mut seated_look = dressed();
+        let mut seated = body(&seated_look);
+        seated.step(0.0, 0);
+        seated.set_on(perch);
+        seated_look.update(&mut seated, 0, false, false);
+        assert!(seated_look.is_seated(&seated));
+        let mut lurking = body(&look);
+        lurking.lurk_on(lurk, look.lurk_fit().expect("debout"));
+        let mut roamer = Roamer::new(9, 0.0, true);
+        let (departures, ways) = (roamer.roam.rng.clone(), roamer.ways.clone());
+        // un bout debout : toujours un glitch, sans tirer le sort
+        for to in ends {
+            assert_eq!(roamer.way(&look, &standing, to), Some(Way::Glitch), "debout vers {to:?}");
+        }
+        assert_eq!(roamer.way(&seated_look, &seated, floor), Some(Way::Glitch), "assise vers debout");
+        assert_eq!(roamer.way(&look, &lurking, floor), Some(Way::Glitch), "guettant vers debout");
+        // sur un bord sans ses planches assises, elle y serait debout
+        let bare = Look::new(Wardrobe { perch: None, ..wardrobe_of(&look) }, HEIGHT);
+        assert_eq!(roamer.way(&bare, &lurking, Choice::Ledge(perch)), Some(Way::Glitch));
+        // d'un côté à un autre : elle glisse, aucune façon
+        assert_eq!(roamer.way(&look, &lurking, Choice::Flank(lurk)), None);
+        assert_eq!(roamer.ways, ways, "aucun sort tiré jusqu'ici");
+        // d'un bord à un autre, vers un côté ou depuis lui : une fois sur deux, au sort
+        let mut glitch = 0;
+        for _ in 0..1000 {
+            for (look, capri, to) in [
+                (&seated_look, &seated, Choice::Ledge(perch)),
+                (&seated_look, &seated, Choice::Flank(lurk)),
+                (&look, &lurking, Choice::Ledge(perch)),
+            ] {
+                match roamer.way(look, capri, to) {
+                    Some(Way::Glitch) => glitch += 1,
+                    Some(Way::Drawn) => {}
+                    None => panic!("{to:?}"),
+                }
+            }
+        }
+        assert!((1400..=1600).contains(&glitch), "{glitch} glitchs sur 3000");
+        assert_ne!(roamer.ways, ways);
+        // jamais du hasard de ses départs : ses durées et ses places restent celles d'avant
+        assert_eq!(roamer.roam.rng, departures);
+        // un hasard à part, de sa graine : ni celui de ses départs, ni ceux de ses éclats et de son
+        // repos, ni sa graine telle quelle (deux suites identiques)
+        for seed in [0u64, 9, 1_763_900_000_000_000_123] {
+            let fresh = Roamer::new(seed, 0.0, true);
+            for other in [Rng::new(seed), Rng::new(seed ^ FIDGET_SEED), Rng::new(seed ^ NAP_SEED)] {
+                assert_ne!(fresh.ways, other, "graine {seed}");
+            }
+            let firsts = |mut rng: Rng| (0..16).map(|_| rng.next_u64()).collect::<Vec<_>>();
+            assert_ne!(firsts(fresh.ways.clone()), firsts(Rng::new(seed)));
+        }
+        // le même sort pour la même graine
+        let mut again = Roamer::new(9, 0.0, true);
+        let draws = |roamer: &mut Roamer| -> Vec<Option<Way>> {
+            (0..50).map(|_| roamer.way(&seated_look, &seated, Choice::Ledge(perch))).collect()
+        };
+        let mut first = Roamer::new(9, 0.0, true);
+        assert_eq!(draws(&mut first), draws(&mut again));
+        assert_ne!(draws(&mut Roamer::new(10, 0.0, true)), draws(&mut Roamer::new(9, 0.0, true)));
+    }
+
+    /// Les planches de `look`, pour en faire une autre garde-robe (ses masques, des pleins).
+    fn wardrobe_of(look: &Look) -> Wardrobe {
+        Wardrobe {
+            cutout: full(220, 420),
+            stand: look.has_stand().then(|| full(stand::CELL_WIDTH, sheets::CELL_HEIGHT)),
+            perch: look.has_perch().then(|| PerchMasks {
+                narrow: full(sheets::NARROW, sheets::CELL_HEIGHT),
+                wide: full(sheets::WIDE, sheets::CELL_HEIGHT),
+            }),
+            life: look.has_life().then(|| full(life::CELL_WIDTH, sheets::CELL_HEIGHT)),
+            moves: Moves::default(),
+        }
     }
 
     #[test]
@@ -2475,6 +2665,7 @@ mod tests {
                 edges: 2,
                 asked: false,
                 walking: false,
+                way: Some(Way::Glitch),
             },
         ] = events[..]
         else {

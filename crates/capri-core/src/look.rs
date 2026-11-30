@@ -56,13 +56,28 @@
 //! [`Look::take_performed`]. Après l'intro du lancement, tant que son bonjour attend, elle ne
 //! commence aucun geste d'elle-même ([`Look::set_greeting_due`]).
 //!
-//! **Changer de place** ([`crate::roam`]) : elle s'efface où elle est, de la même façon
-//! ([`Look::travel`]), mais elle n'est pas cachée : la fenêtre reste montrée. Une fois effacée
-//! ([`Look::is_between`]), on la déplace, puis elle apparaît là-bas ([`Look::arrive`]), assise si
-//! elle y est posée, debout sinon. Cachée en chemin, elle finit de s'effacer là où elle était et n'ira
-//! pas plus loin : montrée, elle y réapparaît. « Cachée » ([`Look::is_hidden`]) et « en chemin »
-//! ([`Look::is_traveling`]) ne se confondent jamais ; ni l'une ni l'autre n'est libre
-//! ([`Look::is_away`]).
+//! **Changer de place** ([`crate::roam`]) : elle s'en va d'où elle est ([`Look::travel`]), mais elle
+//! n'est pas cachée : la fenêtre reste montrée. Une fois partie ([`Look::is_between`]), on la
+//! déplace, puis elle apparaît là-bas ([`Look::arrive`]), assise si elle y est posée, debout sinon.
+//! **Elle se téléporte dans un glitch** (décidé le 29 novembre 2026) : à chaque bout de son trajet
+//! où elle est debout, toujours, et à chaque bout où elle est assise selon la façon du trajet
+//! ([`Way`], que `crate::roam` décide : le glitch dès qu'un bout est debout, une fois sur deux d'un
+//! bord à un autre), **son dessin du moment se défait** là où elle est, figé (sa case debout, son
+//! tour arrêté ; sa case assise ; son dessin d'avant sans ses planches), et se refait de même
+//! là-bas (sa boucle à l'image où elle reprendra) : [`Clip::Glitch`], le glitch de son dessin
+//! ([`Picture::glitch`], [`Teleport`]) que `capri-app` calcule sur sa case
+//! (`crate::intro::glitch::Glitch::teleport`), tenu en deux, une demi-seconde à chaque bout
+//! (`glitch::AWAY`), son dernier dessin vide. Ses planches `arrive` et `leave` (un dessin plus
+//! ancien) ne se montrent donc jamais pendant un changement de place ; il ne dépend pas d'elles :
+//! sans ses planches de vie, elle se téléporte quand même. Sinon, assise, les dessins de son artiste
+//! ([`sheets::leaving`], [`sheets::arriving`]), comme avant (d'un coup sans ses planches de vie) ;
+//! allongée, son départ allongé ; guettant, sa glissade. À force nulle
+//! (`glitch::TELEPORT_STRENGTH`, [`Look::set_teleport_strength`]), elle disparaît et apparaît
+//! d'un coup. Cachée en chemin, elle finit de se défaire, ou de s'effacer, là où elle était et
+//! n'ira pas plus loin : montrée, elle y réapparaît, comme quand on la montre (`arrive`). On lui
+//! parle en chemin ([`Look::turn_back`]) : elle revient sur ses pas, le glitch rejoué à l'envers
+//! depuis où il en est. « Cachée » ([`Look::is_hidden`]) et « en chemin » ([`Look::is_traveling`])
+//! ne se confondent jamais ; ni l'une ni l'autre n'est libre ([`Look::is_away`]).
 //!
 //! **Elle guette** de derrière le côté d'une fenêtre, ou depuis un bord de l'écran, dans la même
 //! pose (`Stance::Lurking`, où et quand : `perch` et `roam` ; ce qui suit vaut pour les deux, le bord
@@ -161,7 +176,7 @@ use crate::anim::Sheet;
 use crate::body::{Capri, LurkFit, Stance};
 use crate::geom::{Rect, Vec2};
 use crate::input::Grab;
-use crate::intro::{self, Act, End, act};
+use crate::intro::{self, Act, End, act, glitch};
 use crate::mask::AlphaMask;
 use crate::pace::Changes;
 use crate::perch::{FOOT, LurkStature, Reach, Side, Stature};
@@ -375,6 +390,48 @@ pub struct Picture {
     /// Elle guette : penchée et coupée net au bord de sa fenêtre, sa bouche avec elle ; `None` :
     /// dessinée telle quelle.
     pub lean: Option<Lean>,
+    /// Elle se défait ou se refait dans un glitch pour changer de place : quel dessin de son glitch
+    /// (jamais avec sa bouche) ; `None` : dessinée telle quelle.
+    pub glitch: Option<Teleport>,
+}
+
+/// Comment elle change de place ([`Look::travel`] ; décidé par `crate::roam`) : à chaque bout où elle
+/// est assise, un glitch, ou les dessins de son artiste. Un bout où elle est debout est toujours un
+/// glitch, un bout où elle guette une glissade, et son départ allongé reste le sien.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    /// Sa téléportation : son dessin du moment se défait, et se refait là-bas.
+    Glitch,
+    /// Assise, ses dessins de départ et d'arrivée ([`sheets::leaving`], [`sheets::arriving`]).
+    Drawn,
+}
+
+impl Way {
+    /// Pour le journal.
+    pub fn describe(self) -> &'static str {
+        match self {
+            Way::Glitch => "dans un glitch",
+            Way::Drawn => "par les dessins de son artiste",
+        }
+    }
+}
+
+/// Le glitch de sa téléportation sur son dessin : le dessin n° `drawing` de `glitch::AWAY` (0, à
+/// peine déchirée ; le dernier, plus rien), tiré de la graine `seed` (celle de sa vie, mêlée à
+/// l'image où ce bout de son trajet a commencé), à la force `strength`. `capri-app` le calcule sur
+/// sa case (`glitch::Glitch::teleport`) : il ne change qu'avec lui, tous les `TELEPORT_HOLD`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Teleport {
+    pub drawing: u32,
+    pub seed: u64,
+    pub strength: f32,
+}
+
+impl Teleport {
+    /// Son glitch, sur son dessin de `size` pixels.
+    pub fn glitch(&self, size: (u32, u32)) -> glitch::Glitch {
+        glitch::Glitch::teleport(self.drawing, size, self.seed, self.strength)
+    }
 }
 
 /// Guettant, comment son dessin se montre, calculé à l'affichage (ses images ne sont jamais
@@ -471,6 +528,18 @@ enum Clip {
     /// position glisse (`Capri::emerge`, `Capri::withdraw`), ses dessins restent sa boucle debout ;
     /// c'est son corps qui dit quand c'est fini, pas une feuille d'exposition.
     Slide,
+    /// Elle change de place dans un glitch ([`Way::Glitch`]) : son dessin `drawing`, figé, se défait
+    /// (à l'endroit) ou se refait (à l'envers), chaque dessin de son glitch tenu
+    /// `glitch::TELEPORT_HOLD` ; assise (`seat`), posé sur son bord, debout, à la place de son image
+    /// debout. `stamp` : l'image où ce bout de son trajet a commencé (la graine de son glitch) ;
+    /// `pose` : assise, où en était sa pose assise à cette image-là, pour qu'elle reprenne au dessin
+    /// figé quand elle se refait (voir [`Look::resume_after`]).
+    Glitch {
+        drawing: Drawing,
+        seat: Option<Vec2>,
+        stamp: u64,
+        pose: Seat,
+    },
 }
 
 /// Guettant, sa glissade, à l'image `frame` : elle sort de derrière sa fenêtre (`out`) ou s'y
@@ -531,8 +600,14 @@ impl Run {
     fn seat(self) -> Option<Vec2> {
         match self.clip {
             Clip::PerchArrive { at } | Clip::PerchLeave { at } | Clip::LieLeave { at } => Some(at),
+            Clip::Glitch { seat, .. } => seat,
             Clip::Arrive | Clip::Leave | Clip::Slide => None,
         }
+    }
+
+    /// Un glitch de sa téléportation.
+    fn glitches(self) -> bool {
+        matches!(self.clip, Clip::Glitch { .. })
     }
 
     /// Allongée.
@@ -546,9 +621,9 @@ impl Run {
 enum Exit {
     /// On la cache : une fois partie, la fenêtre peut se cacher.
     Hidden,
-    /// Elle change de place : la fenêtre reste montrée ; une fois effacée, on la déplace, puis
-    /// elle apparaît là-bas ([`Look::arrive`]).
-    Trip,
+    /// Elle change de place, de cette façon : la fenêtre reste montrée ; une fois partie, on la
+    /// déplace, puis elle apparaît là-bas ([`Look::arrive`]).
+    Trip(Way),
     /// « Voir une intro » : la fenêtre reste montrée ; une fois effacée ([`Look::is_offstage`]),
     /// une intro se joue, puis elle revient.
     Encore,
@@ -686,6 +761,10 @@ pub struct Look {
     /// Son repos allongée s'est arrêté sans qu'on s'occupe d'elle, et endormie ou non, depuis que
     /// `roam` l'a demandé ([`Look::take_unsettled`]).
     unsettled: Option<(Unsettled, bool)>,
+    /// La graine de sa vie, celle du glitch de sa téléportation ([`Look::set_seed`]).
+    seed: u64,
+    /// La force de sa téléportation (`glitch::TELEPORT_STRENGTH`) ; 0 : d'un coup.
+    teleport: f32,
     sheets: Sheets,
 }
 
@@ -719,6 +798,8 @@ impl Look {
             nap_wish: None,
             attended: false,
             unsettled: None,
+            seed: 0,
+            teleport: glitch::TELEPORT_STRENGTH,
             sheets: Sheets {
                 standing: stand::standing(false),
                 standing_blink: stand::standing(true),
@@ -756,6 +837,19 @@ impl Look {
         self.wardrobe.life.is_some() && self.has_stand()
     }
 
+    /// La graine de sa vie (celle de `crate::roam`, prise au lancement) : celle du glitch de sa
+    /// téléportation, mêlée à l'image où chaque bout de son trajet commence. 0 sans elle.
+    pub fn set_seed(&mut self, seed: u64) {
+        self.seed = seed;
+    }
+
+    /// La force de sa téléportation : `glitch::TELEPORT_STRENGTH` (l'app n'en change jamais) ; à
+    /// zéro (ou moins, ou pas un nombre), elle disparaît et apparaît d'un coup, là où le glitch se
+    /// serait joué. Pour les essais.
+    pub fn set_teleport_strength(&mut self, strength: f32) {
+        self.teleport = strength;
+    }
+
     /// Elle entre en scène (au lancement), à l'image `frame` : elle apparaît, debout, ou assise si
     /// elle est posée.
     pub fn enter(&mut self, capri: &mut Capri, frame: u64) {
@@ -791,20 +885,43 @@ impl Look {
     }
 
     /// Elle revient sur ses pas, là où elle était : la suite qui l'efface, repartie à l'envers du
-    /// dessin où elle en est ; partie, elle réapparaît.
+    /// dessin où elle en est ; partie, elle réapparaît (en chemin, comme elle serait arrivée
+    /// là-bas : jamais ses planches de vie).
     fn reverse(&mut self, capri: &mut Capri, frame: u64) {
+        // en chemin : elle revient comme elle allait arriver ; sinon (cachée), comme d'habitude
+        let trip = match self.presence {
+            Presence::Vanishing(_, Exit::Trip(way)) | Presence::Gone(_, Exit::Trip(way)) => Some(way),
+            _ => None,
+        };
+        let back = |look: &mut Self, capri: &mut Capri| match trip {
+            Some(way) => look.trip_arrival(capri, frame, way),
+            None => look.entrance(capri, frame),
+        };
         self.presence = match self.presence {
             Presence::Here | Presence::Appearing(_) | Presence::Entering(_) => return,
-            Presence::Gone(..) => self.entrance(capri, frame),
+            Presence::Gone(..) => back(self, capri),
+            // elle se défaisait sur son bord, qu'elle a quitté depuis : elle se refait debout, d'où
+            // en est son glitch
+            Presence::Vanishing(run, _)
+                if run.glitches() && run.seat().is_some() && capri.seat().is_none() =>
+            {
+                let Clip::Glitch { stamp, .. } = run.clip else { return };
+                self.seat = Seat::Standing;
+                let drawing = self.standing(capri).drawing;
+                let clip = Clip::Glitch { drawing, seat: None, stamp, pose: Seat::Standing };
+                let run = Run { clip, ..run }.turned(frame);
+                self.resume_after(capri, run, frame);
+                Presence::Appearing(run)
+            }
             // elle s'effaçait de son bord, qu'elle a quitté depuis : elle se matérialise debout
             Presence::Vanishing(run, _) if run.seat().is_some() && capri.seat().is_none() => {
-                self.entrance(capri, frame)
+                back(self, capri)
             }
             // elle se retirait derrière sa fenêtre : elle en ressort, d'où elle en est ; plus sur son
             // côté (son côté parti), elle apparaît comme d'habitude
             Presence::Vanishing(run, _) if run.clip == Clip::Slide => match capri.lurking() {
                 Some(_) => Presence::Appearing(slide(capri, true, frame)),
-                None => self.entrance(capri, frame),
+                None => back(self, capri),
             },
             Presence::Vanishing(run, _) => {
                 let run = run.turned(frame);
@@ -831,8 +948,8 @@ impl Look {
         }
         self.presence = match self.presence {
             Presence::Vanishing(_, Exit::Hidden) | Presence::Gone(_, Exit::Hidden) => return,
-            Presence::Vanishing(run, Exit::Trip | Exit::Encore) => Presence::Vanishing(run, Exit::Hidden),
-            Presence::Gone(run, Exit::Trip | Exit::Encore) => Presence::Gone(run, Exit::Hidden),
+            Presence::Vanishing(run, Exit::Trip(_) | Exit::Encore) => Presence::Vanishing(run, Exit::Hidden),
+            Presence::Gone(run, Exit::Trip(_) | Exit::Encore) => Presence::Gone(run, Exit::Hidden),
             // une intro qu'elle joue : coupée net, et elle est cachée
             Presence::Entering(entrance) => {
                 self.finish(entrance, Some(intro::Cut::Hidden), frame);
@@ -870,32 +987,72 @@ impl Look {
         self.presence = Presence::Gone(None, Exit::Hidden);
     }
 
-    /// Elle change de place, à l'image `frame` : elle s'efface de là où elle est dessinée, comme
-    /// cachée, mais la fenêtre reste montrée. Une fois effacée ([`Look::is_between`]), on la
-    /// déplace, puis elle apparaît là-bas ([`Look::arrive`]). Seulement si elle est là
-    /// ([`Look::is_here`]) : rend `false` sinon, et rien ne change. Sans ses planches de vie, elle
-    /// est effacée tout de suite.
-    pub fn travel(&mut self, capri: &mut Capri, frame: u64) -> bool {
+    /// Elle change de place à l'image `frame`, de la façon `way` (décidée par `crate::roam`) : elle
+    /// s'en va de là où elle est dessinée, mais la fenêtre reste montrée. Debout, son dessin du moment
+    /// se défait dans un glitch, quelle que soit `way` ; assise, de même pour [`Way::Glitch`], ou son
+    /// départ assis pour [`Way::Drawn`] (d'un coup sans ses planches de vie, comme avant) ; allongée,
+    /// son départ allongé ; guettant, elle se retire derrière son bord. Une fois partie
+    /// ([`Look::is_between`]), on la déplace, puis elle apparaît là-bas ([`Look::arrive`]), de la même
+    /// façon (un départ debout fait un trajet dans un glitch). Seulement si elle est là
+    /// ([`Look::is_here`]) : rend `false` sinon, et rien ne change.
+    pub fn travel(&mut self, capri: &mut Capri, frame: u64, way: Way) -> bool {
         if !self.is_here() {
             return false;
         }
         let picture = self.picture(capri);
         self.frame = self.frame.max(frame);
         self.stop(capri);
-        self.presence = match self.leaving(capri, picture.drawing, frame) {
-            Some(run) => Presence::Vanishing(run, Exit::Trip),
-            None => Presence::Gone(None, Exit::Trip),
+        let (run, way) = self.departure(capri, picture.drawing, way, frame);
+        self.presence = match run {
+            Some(run) => Presence::Vanishing(run, Exit::Trip(way)),
+            None => Presence::Gone(None, Exit::Trip(way)),
         };
         true
     }
 
-    /// Effacée pour changer de place ([`Look::is_between`]), elle apparaît à l'image `frame` là où
-    /// `capri` est maintenant : assise si elle y est posée (avec ses planches assises), debout
-    /// sinon ; d'un coup sans ses planches de vie. Sans effet si elle n'est pas entre deux places.
-    pub fn arrive(&mut self, capri: &mut Capri, frame: u64) {
-        if !self.is_between() {
-            return;
+    /// Comment elle s'en va pour changer de place, d'après ce qui est dessiné (`drawing`) et la
+    /// façon voulue (`way`) : la suite qui l'efface (aucune : partie d'un coup), et la façon de son
+    /// trajet (un départ debout, ou dans un glitch, en fait un trajet dans un glitch).
+    fn departure(&mut self, capri: &mut Capri, drawing: Drawing, way: Way, frame: u64) -> (Option<Run>, Way) {
+        if capri.lurking().is_some() {
+            return (Some(slide(capri, false, frame)), way);
         }
+        match (drawing, self.seated_at(capri)) {
+            // allongée : son départ allongé ; assise, par les dessins de son artiste : son départ assis
+            (Drawing::Lie(_), _) => (self.has_life().then(|| self.exit(capri, drawing, frame)), way),
+            (Drawing::Perch(_), Some(_)) if way == Way::Drawn => {
+                (self.has_life().then(|| self.exit(capri, drawing, frame)), way)
+            }
+            // assise, dans un glitch : sa case du moment, figée sur son bord
+            (Drawing::Perch(_), Some(at)) => (self.glitch_run(drawing, Some(at), frame), Way::Glitch),
+            // debout, toujours dans un glitch : son image debout, son tour arrêté (sa boucle figée)
+            _ => {
+                let run = self.glitch_run(self.standing(capri).drawing, None, frame);
+                if run.is_some() {
+                    capri.still(None);
+                }
+                (run, Way::Glitch)
+            }
+        }
+    }
+
+    /// Un bout de son trajet dans un glitch, sur le dessin `drawing` (assise sur le bord en `seat`,
+    /// ou debout), à partir de l'image `frame`, qui se défait (à l'endroit) ; aucun à force nulle.
+    fn glitch_run(&self, drawing: Drawing, seat: Option<Vec2>, frame: u64) -> Option<Run> {
+        (self.teleport > 0.0).then(|| {
+            Run::new(
+                Clip::Glitch { drawing, seat, stamp: frame, pose: self.seat },
+                frame,
+                glitch::AWAY.frames(),
+            )
+        })
+    }
+
+    /// Partie pour changer de place ([`Look::is_between`]), elle apparaît à l'image `frame` là où
+    /// `capri` est maintenant, de la façon de son trajet : assise si elle y est posée (avec ses
+    /// planches assises), debout sinon. Sans effet si elle n'est pas entre deux places.
+    pub fn arrive(&mut self, capri: &mut Capri, frame: u64) {
+        let Presence::Gone(_, Exit::Trip(way)) = self.presence else { return };
         self.frame = self.frame.max(frame);
         self.act = None;
         self.walking = None;
@@ -909,7 +1066,42 @@ impl Look {
             }
             None => self.seat = Seat::Standing,
         }
-        self.presence = self.entrance(capri, frame);
+        self.presence = self.trip_arrival(capri, frame, way);
+    }
+
+    /// Comment elle apparaît au bout d'un trajet fait de la façon `way`, à l'image `frame`, là où
+    /// `capri` est : guettant, elle sort de derrière son bord ; assise, par les dessins de son
+    /// artiste pour [`Way::Drawn`] ([`Look::entrance`], comme avant) ; sinon, debout ou assise, sa
+    /// boucle se refait dans un glitch, à l'image où elle reprendra (jamais ses planches de vie) ; à
+    /// force nulle, elle est là d'un coup.
+    fn trip_arrival(&mut self, capri: &mut Capri, frame: u64, way: Way) -> Presence {
+        let seat = capri.seat().filter(|_| self.has_perch());
+        if capri.lurking().is_some() || (seat.is_some() && way == Way::Drawn) {
+            return self.entrance(capri, frame);
+        }
+        self.act = None;
+        self.wake_up(capri);
+        let drawing = match seat {
+            Some(at) => {
+                self.last_seat = Some(at);
+                self.seat = Seat::Sitting { since: frame };
+                // sa boucle assise, à son premier dessin : là où elle reprendra
+                Drawing::Perch(self.sitting_loop(0).at(0))
+            }
+            None => {
+                self.seat = Seat::Standing;
+                self.standing(capri).drawing
+            }
+        };
+        match self.glitch_run(drawing, seat, frame) {
+            Some(run) => {
+                // à l'envers : de rien jusqu'à elle
+                let run = Run { from: run.len - 1, backward: true, ..run };
+                self.resume_after(capri, run, frame);
+                Presence::Appearing(run)
+            }
+            None => Presence::Here,
+        }
     }
 
     /// Est-elle là, ni en train d'apparaître ni de s'effacer ? Sinon, elle n'est pas libre : ce
@@ -938,13 +1130,13 @@ impl Look {
     /// En chemin vers une autre place : elle s'efface pour y aller, ou elle est effacée et attend
     /// d'être déplacée.
     pub fn is_traveling(&self) -> bool {
-        matches!(self.presence, Presence::Vanishing(_, Exit::Trip) | Presence::Gone(_, Exit::Trip))
+        matches!(self.presence, Presence::Vanishing(_, Exit::Trip(_)) | Presence::Gone(_, Exit::Trip(_)))
     }
 
     /// Effacée pour changer de place : il est temps de la déplacer, puis de la faire apparaître
     /// ([`Look::arrive`]).
     pub fn is_between(&self) -> bool {
-        matches!(self.presence, Presence::Gone(_, Exit::Trip))
+        matches!(self.presence, Presence::Gone(_, Exit::Trip(_)))
     }
 
     /// Guettant, se retire-t-elle derrière son bord pour changer de place (sa vie, ou sa timidité :
@@ -952,7 +1144,7 @@ impl Look {
     /// quand elle s'efface, on peut encore l'attraper ([`Look::is_over`], [`Look::hold`]) : elle se
     /// redresse alors sous le curseur, sans saut, et ne va pas plus loin.
     pub fn is_retreating(&self) -> bool {
-        matches!(self.presence, Presence::Vanishing(run, Exit::Trip) if run.clip == Clip::Slide)
+        matches!(self.presence, Presence::Vanishing(run, Exit::Trip(_)) if run.clip == Clip::Slide)
     }
 
     /// Peut-on l'attraper ? Là, ou en train d'apparaître ; ou en train de se retirer derrière son
@@ -1225,6 +1417,7 @@ impl Look {
                 boil_seed: 0,
                 ghost: Vec2::ZERO,
                 lean: None,
+                glitch: None,
             },
         }
     }
@@ -1269,6 +1462,8 @@ impl Look {
             return Presence::Appearing(slide(capri, true, frame));
         }
         if !self.has_life() {
+            // là d'un coup : son tour reprend (le glitch d'un trajet l'avait peut-être arrêté)
+            capri.unstill();
             return Presence::Here;
         }
         let run = match capri.seat().filter(|_| self.has_perch()) {
@@ -1288,12 +1483,24 @@ impl Look {
     /// Ce qui reprend une fois la suite `run` finie : son tour, toujours, là où il s'était
     /// arrêté (même assise : il a pu s'arrêter pendant qu'elle s'effaçait debout, avant d'être
     /// posée, et doit tourner quand elle repartira de son bord) ; assise, sa boucle aussi, au
-    /// dessin 0, que la fin de l'arrivée et le début du départ recouvrent.
+    /// dessin 0, que la fin de l'arrivée et le début du départ recouvrent ; assise dans un glitch,
+    /// au dessin figé (sa boucle, ou son arrivée sur son bord, là où elle en était), sans saut.
     fn resume_after(&mut self, capri: &mut Capri, run: Run, frame: u64) {
         let end = frame + run.left(frame);
         capri.still(Some(end));
-        if run.seat().is_some() {
-            self.seat = Seat::Sitting { since: end };
+        match run.clip {
+            // assise, dans un glitch : sa pose assise reprend au dessin où elle s'était figée (sa
+            // boucle, ou son arrivée sur son bord), décalée du temps que son glitch a duré
+            Clip::Glitch { seat: Some(_), pose, stamp, .. } => {
+                let paused = end.saturating_sub(stamp);
+                self.seat = match pose {
+                    Seat::Sitting { since } => Seat::Sitting { since: since + paused },
+                    Seat::Arriving { since } => Seat::Arriving { since: since + paused },
+                    Seat::Standing | Seat::Leaving { .. } => Seat::Sitting { since: end },
+                };
+            }
+            _ if run.seat().is_some() => self.seat = Seat::Sitting { since: end },
+            _ => {}
         }
     }
 
@@ -1872,14 +2079,21 @@ impl Look {
             },
             // attrapée pendant qu'elle se retirait pour changer de place : là, tenue (elle n'ira pas
             // plus loin)
-            Presence::Vanishing(run, Exit::Trip) if run.clip == Clip::Slide && capri.is_held() => {
+            Presence::Vanishing(run, Exit::Trip(_)) if run.clip == Clip::Slide && capri.is_held() => {
                 Presence::Here
             }
             // retirée derrière sa fenêtre, rien ne se voit d'elle : partie ; son côté parti en
-            // chemin, debout, elle s'efface comme d'habitude
+            // chemin, debout, elle s'efface comme d'habitude (pour changer de place : dans un glitch)
             Presence::Vanishing(run, exit) if run.clip == Clip::Slide => match capri.lurk_out() {
                 Some(out) if out > 0.0 => Presence::Vanishing(run, exit),
                 Some(_) => Presence::Gone(Some(run), exit),
+                None if matches!(exit, Exit::Trip(_)) => {
+                    let (run, way) = self.departure(capri, Drawing::Cutout, Way::Glitch, frame);
+                    match run {
+                        Some(run) => Presence::Vanishing(run, Exit::Trip(way)),
+                        None => Presence::Gone(None, Exit::Trip(way)),
+                    }
+                }
                 None => match self.leaving(capri, Drawing::Cutout, frame) {
                     Some(run) => Presence::Vanishing(run, exit),
                     None => Presence::Gone(None, exit),
@@ -2066,17 +2280,12 @@ impl Look {
                         return self.seated(at, cell);
                     }
                     let f = frame.saturating_sub(since);
-                    let tour = f / TOUR;
                     let sheet = if self.talking {
                         &self.sheets.talking
                     } else if self.grooving {
                         &self.sheets.music
-                    } else if blinks_glitchy(tour) && self.wardrobe.moves.perch_blink_glitch {
-                        &self.sheets.sitting_glitchy
-                    } else if blinks(tour) {
-                        &self.sheets.sitting_blink
                     } else {
-                        &self.sheets.sitting
+                        self.sitting_loop(f / TOUR)
                     };
                     return self.seated(at, sheet.at(f));
                 }
@@ -2090,6 +2299,18 @@ impl Look {
             }
         }
         self.standing(capri)
+    }
+
+    /// Sa boucle assise au tour n° `tour`, ni parlante ni en musique : ses clignements aux tours de
+    /// [`BLINKS`] (la variante glitchée à son tour, si elle est là).
+    fn sitting_loop(&self, tour: u64) -> &Sheet<sheets::Cell> {
+        if blinks_glitchy(tour) && self.wardrobe.moves.perch_blink_glitch {
+            &self.sheets.sitting_glitchy
+        } else if blinks(tour) {
+            &self.sheets.sitting_blink
+        } else {
+            &self.sheets.sitting
+        }
     }
 
     /// Allongée sur son bord en `at` (ses planches là) : son éclat, sa boucle (parlante, ou ses
@@ -2306,6 +2527,7 @@ impl Look {
                 boil_seed: pose.boil_seed,
                 ghost: pose.ghost,
                 lean: None,
+                glitch: None,
             };
         }
         // en marche, ou un geste : ses planches de vie, par-dessus son image debout
@@ -2349,6 +2571,7 @@ impl Look {
             boil_seed: 0,
             ghost: Vec2::ZERO,
             lean: lean(capri, pose.rect),
+            glitch: None,
         }
     }
 
@@ -2370,6 +2593,46 @@ impl Look {
             Clip::LieLeave { at: was } => self.seated(seat(was), self.sheets.leaving.at(at)),
             // sa boucle debout, penchée et coupée, là où sa glissade la met
             Clip::Slide => self.standing(capri),
+            // son dessin figé, dans le dessin de son glitch où elle en est ; jamais sa bouche
+            Clip::Glitch { drawing, seat: was, stamp, .. } => {
+                let picture = match (drawing, was) {
+                    (Drawing::Perch(cell), Some(was)) => self.seated(seat(was), cell),
+                    _ => self.standing_as(capri, drawing),
+                };
+                let teleport = Teleport {
+                    drawing: (at / u64::from(glitch::TELEPORT_HOLD)) as u32,
+                    seed: self.seed ^ stamp.wrapping_mul(0x9e37_79b9_7f4a_7c15),
+                    strength: self.teleport,
+                };
+                Picture { mouth: None, glitch: Some(teleport), ..picture }
+            }
+        }
+    }
+
+    /// Debout, son dessin `drawing` (une case de sa boucle, ou son dessin d'avant) là où `body.rs`
+    /// met son image debout, sans bouche ni penchée ; tout autre dessin : sa boucle telle qu'elle est.
+    fn standing_as(&self, capri: &Capri, drawing: Drawing) -> Picture {
+        let pose = capri.pose();
+        match drawing {
+            Drawing::Stand(_) => Picture {
+                drawing,
+                rect: pose.rect,
+                mouth: None,
+                boil_seed: 0,
+                ghost: Vec2::ZERO,
+                lean: None,
+                glitch: None,
+            },
+            Drawing::Cutout => Picture {
+                drawing,
+                rect: pose.rect,
+                mouth: None,
+                boil_seed: pose.boil_seed,
+                ghost: pose.ghost,
+                lean: None,
+                glitch: None,
+            },
+            _ => self.standing(capri),
         }
     }
 
@@ -2388,6 +2651,7 @@ impl Look {
             boil_seed: 0,
             ghost: Vec2::ZERO,
             lean: None,
+            glitch: None,
         }
     }
 
@@ -2401,6 +2665,7 @@ impl Look {
             boil_seed: 0,
             ghost: Vec2::ZERO,
             lean: None,
+            glitch: None,
         }
     }
 
@@ -2418,6 +2683,7 @@ impl Look {
             boil_seed: 0,
             ghost: Vec2::ZERO,
             lean: None,
+            glitch: None,
         }
     }
 }
@@ -3434,7 +3700,7 @@ mod tests {
         land(&mut look, &mut c, 0);
         at(&mut look, &mut c, 100, false, false);
         // d'un bord à un autre : son départ assis là où elle est, la fenêtre montrée
-        assert!(look.travel(&mut c, 100));
+        assert!(look.travel(&mut c, 100, Way::Drawn));
         let leave = sheets::leaving().len();
         for frame in 100..100 + leave {
             let picture = at(&mut look, &mut c, frame, false, false);
@@ -3446,7 +3712,7 @@ mod tests {
             assert!(look.is_traveling() && look.is_away() && !look.is_hidden() && !look.is_gone());
             assert!(!look.is_over(&c, seat_line(&picture) - Vec2::new(0.0, 40.0)), "rien ne l'attrape");
         }
-        assert!(!look.travel(&mut c, 110), "déjà en chemin");
+        assert!(!look.travel(&mut c, 110, Way::Drawn), "déjà en chemin");
         at(&mut look, &mut c, 100 + leave, false, false);
         assert!(look.is_between() && !look.is_gone(), "effacée, pas cachée : la fenêtre reste");
         // déplacée sur un autre bord : elle y apparaît assise, puis sa boucle, du début
@@ -3468,10 +3734,11 @@ mod tests {
         assert_eq!(seated.drawing, Drawing::Perch(sheets::Cell { strip: Strip::Perch, index: 0 }));
         assert!(look.is_here());
 
-        // d'un bord à debout : son départ assis, puis ses planches de vie, et son tour reprend
+        // son départ assis, puis debout ailleurs (le bord où elle allait parti) : son arrivée debout
+        // est un glitch quand même, jamais ses planches de vie ; son tour reprend à la fin
         let start = start + arrive + 50;
         at(&mut look, &mut c, start, false, false);
-        assert!(look.travel(&mut c, start));
+        assert!(look.travel(&mut c, start, Way::Drawn));
         at(&mut look, &mut c, start + leave, false, false);
         assert!(look.is_between());
         let feet = Vec2::new(600.0, 1800.0);
@@ -3479,12 +3746,547 @@ mod tests {
         look.arrive(&mut c, start + leave);
         let start = start + leave;
         let first = at(&mut look, &mut c, start, false, false);
-        assert_eq!(life_cell(&first), Some(life::Cell { strip: life::Strip::Arrive, index: 0 }));
+        assert!(matches!(first.drawing, Drawing::Stand(_)) && first.glitch.is_some(), "{first:?}");
         assert!((c.feet() - feet).length() < 0.5);
         let tour = c.tour();
-        let standing = at(&mut look, &mut c, start + life::arriving().len() + 30, false, false);
-        assert!(matches!(standing.drawing, Drawing::Stand(_)) && look.is_here());
+        let standing = at(&mut look, &mut c, start + glitch::AWAY.frames() + 30, false, false);
+        assert!(matches!(standing.drawing, Drawing::Stand(_)) && look.is_here() && standing.glitch.is_none());
         assert_eq!(c.tour(), tour + 30, "son tour a repris à la fin de son arrivée");
+    }
+
+    /// Le dessin de son glitch, s'il y en a un.
+    fn glitch_of(picture: &Picture) -> Option<u32> {
+        picture.glitch.map(|teleport| teleport.drawing)
+    }
+
+    #[test]
+    fn standing_her_drawing_comes_apart_in_a_glitch_then_comes_together_there_never_her_life_sheets() {
+        for way in [Way::Glitch, Way::Drawn] {
+            let mut look = dressed(true, true);
+            look.set_seed(77);
+            let mut c = capri(&look);
+            let before = entered(&mut look, &mut c, 100);
+            let Drawing::Stand(cell) = before.drawing else { panic!("{before:?}") };
+            let (place, tour) = (before.rect, c.tour());
+            // debout : toujours dans un glitch, quelle que soit la façon voulue
+            assert!(look.travel(&mut c, 100, way));
+            let frames = glitch::AWAY.frames();
+            assert_eq!(frames, 12, "une demi-seconde");
+            for frame in 100..100 + frames {
+                // (on lui parle à une image : roam la ferait revenir sur ses pas, mais sa bouche ne
+                // se pose jamais sur son glitch)
+                let picture = at(&mut look, &mut c, frame, frame == 104, false);
+                // son dessin du moment, figé, là où il était (son tour arrêté), sans bouche
+                assert_eq!(
+                    (picture.drawing, picture.rect, picture.mouth),
+                    (Drawing::Stand(cell), place, None)
+                );
+                // chaque dessin de son glitch tenu deux images, du premier au dernier (vide)
+                assert_eq!(glitch_of(&picture), Some(((frame - 100) / 2) as u32), "image {frame}");
+                assert!(look.is_traveling() && look.is_away() && !look.is_hidden() && !look.is_gone());
+                assert!(!look.is_over(&c, place.min + place.size * 0.5), "rien ne l'attrape");
+                assert_eq!(c.tour(), tour, "son tour arrêté");
+            }
+            // le dessin vide, le dernier : plus rien d'elle
+            let last = glitch::Glitch::teleport(5, (stand::CELL_WIDTH, sheets::CELL_HEIGHT), 1, 1.0);
+            assert!(last.is_empty());
+            at(&mut look, &mut c, 100 + frames, false, false);
+            assert!(look.is_between() && !look.is_gone(), "partie, pas cachée : la fenêtre reste");
+            // déplacée : elle s'y refait, de rien jusqu'à sa boucle, à l'image où elle reprendra
+            let feet = Vec2::new(600.0, 1800.0);
+            c.set_at(feet);
+            look.arrive(&mut c, 100 + frames);
+            let start = 100 + frames;
+            let mut stamp = None;
+            for frame in start..start + frames {
+                let picture = at(&mut look, &mut c, frame, false, false);
+                assert_eq!(glitch_of(&picture), Some(5 - ((frame - start) / 2) as u32), "image {frame}");
+                assert_eq!(picture.drawing, Drawing::Stand(cell), "sa boucle, là où son tour s'est arrêté");
+                assert!((c.feet() - feet).length() < 0.5 && !look.is_here() && !look.is_traveling());
+                // l'autre bout de son trajet : une autre graine que celle de son départ
+                let seed = picture.glitch.map(|teleport| teleport.seed);
+                assert!(stamp.is_none_or(|was| Some(was) == seed));
+                stamp = seed;
+            }
+            let here = at(&mut look, &mut c, start + frames, false, false);
+            assert!(look.is_here() && here.glitch.is_none() && here.drawing == Drawing::Stand(cell));
+            assert_eq!(c.tour(), tour, "son tour reprend là où il s'était arrêté");
+            let next = at(&mut look, &mut c, start + frames + 1, false, false);
+            assert_eq!(c.tour(), tour + 1);
+            assert_ne!(next.drawing, Drawing::Stand(cell), "sa boucle reprend");
+        }
+    }
+
+    #[test]
+    fn seated_in_a_glitch_her_seated_drawing_comes_apart_on_her_edge_and_together_on_the_next() {
+        let mut look = dressed(true, true);
+        let mut c = capri(&look);
+        land(&mut look, &mut c, 0);
+        let before = at(&mut look, &mut c, 105, false, false);
+        let Drawing::Perch(cell) = before.drawing else { panic!("{before:?}") };
+        assert!(look.travel(&mut c, 105, Way::Glitch));
+        let frames = glitch::AWAY.frames();
+        for frame in 105..105 + frames {
+            let picture = at(&mut look, &mut c, frame, false, false);
+            // sa case du moment, figée, sur son bord
+            assert_eq!(picture.drawing, Drawing::Perch(cell), "image {frame}");
+            assert_eq!(picture.rect, before.rect);
+            assert!((seat_line(&picture) - EDGE).length() <= 1.0);
+            assert_eq!(glitch_of(&picture), Some(((frame - 105) / 2) as u32));
+        }
+        at(&mut look, &mut c, 105 + frames, false, false);
+        assert!(look.is_between());
+        // sur un autre bord : sa boucle assise à son premier dessin se refait là-bas, puis repart de lui
+        let there = Vec2::new(2000.0, 900.0);
+        c.set_on(Perch { spot: Spot { window: 9, ..SPOT }, feet: there });
+        let start = 105 + frames;
+        look.arrive(&mut c, start);
+        let first = sheets::sitting(true).at(0);
+        for frame in start..start + frames {
+            let picture = at(&mut look, &mut c, frame, false, false);
+            assert_eq!(picture.drawing, Drawing::Perch(first), "image {frame}");
+            assert!((seat_line(&picture) - there).length() <= 1.0, "là-bas, jamais ici");
+            assert_eq!(glitch_of(&picture), Some(5 - ((frame - start) / 2) as u32));
+        }
+        let seated = at(&mut look, &mut c, start + frames, false, false);
+        assert!(look.is_here() && seated.glitch.is_none() && seated.drawing == Drawing::Perch(first));
+        let next = at(&mut look, &mut c, start + frames + 1, false, false);
+        assert_eq!(next.drawing, Drawing::Perch(sheets::sitting(true).at(1)), "sa boucle repart de là");
+        // d'un bord vers debout : le glitch aux deux bouts (son départ assis dans un glitch)
+        let start = start + frames + 50;
+        at(&mut look, &mut c, start, false, false);
+        assert!(look.travel(&mut c, start, Way::Glitch));
+        let leaving = at(&mut look, &mut c, start, false, false);
+        assert!(matches!(leaving.drawing, Drawing::Perch(_)) && glitch_of(&leaving) == Some(0));
+    }
+
+    #[test]
+    fn on_a_trip_her_life_sheets_never_show_whatever_happens_on_the_way() {
+        // chaque façon, chaque bout, avec ou sans ses planches de vie, cachée ou parlée en chemin
+        for life in [true, false] {
+            for way in [Way::Glitch, Way::Drawn] {
+                for seated_here in [true, false] {
+                    for seated_there in [true, false] {
+                        for turn in [None, Some(3u64), Some(15)] {
+                            let mut look = Look::new(wardrobe(true, true, life), HEIGHT);
+                            let mut c = capri(&look);
+                            if seated_here {
+                                land(&mut look, &mut c, 0);
+                                at(&mut look, &mut c, 100, false, false);
+                            } else {
+                                entered(&mut look, &mut c, 100);
+                            }
+                            assert!(look.travel(&mut c, 100, way));
+                            let mut frame = 100;
+                            let mut moved = false;
+                            while !look.is_here() {
+                                if look.is_between() && !moved {
+                                    moved = true;
+                                    if seated_there {
+                                        c.set_on(Perch {
+                                            spot: Spot { window: 9, ..SPOT },
+                                            feet: Vec2::new(2000.0, 900.0),
+                                        });
+                                    } else {
+                                        c.set_at(Vec2::new(600.0, 1800.0));
+                                    }
+                                    look.arrive(&mut c, frame);
+                                }
+                                if turn == Some(frame - 100) {
+                                    look.turn_back(&mut c, frame);
+                                }
+                                let picture = at(&mut look, &mut c, frame, false, false);
+                                let case =
+                                    format!("vie {life}, {way:?}, {seated_here} → {seated_there}, {turn:?}");
+                                if let Drawing::Life(cell) = picture.drawing {
+                                    panic!("{case}, image {frame} : {cell:?}");
+                                }
+                                // debout, toujours un glitch ; assise, la façon voulue
+                                let standing = !matches!(picture.drawing, Drawing::Perch(_));
+                                let glitched = picture.glitch.is_some();
+                                if standing && !look.is_here() {
+                                    assert!(glitched, "{case}, image {frame} : {picture:?}");
+                                }
+                                if !standing && way == Way::Drawn && seated_here && !look.is_here() {
+                                    assert!(!glitched, "{case}, image {frame} : {picture:?}");
+                                }
+                                frame += 1;
+                                assert!(frame < 200, "{case}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn talked_to_while_she_comes_apart_she_comes_back_together_from_where_her_glitch_is() {
+        for seated in [false, true] {
+            let mut look = dressed(true, true);
+            let mut c = capri(&look);
+            if seated {
+                land(&mut look, &mut c, 0);
+                at(&mut look, &mut c, 100, false, false);
+            } else {
+                entered(&mut look, &mut c, 100);
+            }
+            let before = look.picture(&c);
+            assert!(look.travel(&mut c, 100, Way::Glitch));
+            assert_eq!(glitch_of(&at(&mut look, &mut c, 107, false, false)), Some(3));
+            look.turn_back(&mut c, 107);
+            assert!(!look.is_traveling() && !look.is_hidden() && !look.is_here());
+            // à l'envers, d'où il en est, sans saut : le même dessin, à la même place
+            let mut last = 3;
+            for frame in 108..115 {
+                let picture = at(&mut look, &mut c, frame, false, false);
+                let Some(drawing) = glitch_of(&picture) else { break };
+                assert!(drawing <= last, "image {frame} : {drawing} après {last}");
+                last = drawing;
+                assert_eq!((picture.drawing, picture.rect), (before.drawing, before.rect), "{seated}");
+            }
+            // là où elle était, à l'image où son glitch finit (son tour reprend alors)
+            let back = at(&mut look, &mut c, 115, false, false);
+            assert!(look.is_here() && back.glitch.is_none() && back.rect == before.rect, "là où elle était");
+        }
+        // assise, son bord parti pendant qu'elle se défaisait : elle se refait debout, d'où il en est
+        let mut look = dressed(true, true);
+        let mut c = capri(&look);
+        land(&mut look, &mut c, 0);
+        at(&mut look, &mut c, 100, false, false);
+        assert!(look.travel(&mut c, 100, Way::Glitch));
+        at(&mut look, &mut c, 106, false, false);
+        c.take_off();
+        look.turn_back(&mut c, 106);
+        let picture = at(&mut look, &mut c, 106, false, false);
+        assert!(
+            matches!(picture.drawing, Drawing::Stand(_)) && glitch_of(&picture) == Some(3),
+            "{picture:?}"
+        );
+        // son dessin debout figé le temps qu'elle se refait (son tour arrêté), puis son tour reprend
+        let (tour, rect) = (c.tour(), picture.rect);
+        let mut frame = 106;
+        while !look.is_here() {
+            frame += 1;
+            let picture = at(&mut look, &mut c, frame, false, false);
+            if look.is_here() {
+                break;
+            }
+            assert_eq!((c.tour(), picture.rect), (tour, rect), "image {frame} : figée");
+            assert!(frame < 130);
+        }
+        assert_eq!(c.tour(), tour, "là : son tour reprend d'où il s'était arrêté");
+        at(&mut look, &mut c, frame + 5, false, false);
+        assert_eq!(c.tour(), tour + 5, "et tourne");
+        // partie, pas encore déplacée : elle se refait là, de rien
+        let mut look = dressed(true, true);
+        let mut c = capri(&look);
+        entered(&mut look, &mut c, 100);
+        assert!(look.travel(&mut c, 100, Way::Glitch));
+        at(&mut look, &mut c, 112, false, false);
+        assert!(look.is_between());
+        look.turn_back(&mut c, 112);
+        assert_eq!(glitch_of(&at(&mut look, &mut c, 112, false, false)), Some(5));
+    }
+
+    #[test]
+    fn seated_and_brought_back_in_her_glitch_her_loop_goes_on_from_the_drawing_it_froze_on() {
+        let arrive = sheets::arriving().len();
+        // assise depuis un moment (sa boucle au dessin 13, 17, 25, 42), ou en train d'arriver sur son
+        // bord ; on lui parle, ou on la cache puis on la montre, son bord toujours là
+        for (at, sitting) in
+            [(arrive + 13, true), (arrive + 17, true), (arrive + 25, true), (arrive + 42, true), (10, false)]
+        {
+            for hidden in [false, true] {
+                let mut look = dressed(true, true);
+                let mut c = capri(&look);
+                land(&mut look, &mut c, 0);
+                let before = at_frame(&mut look, &mut c, at);
+                let Drawing::Perch(frozen) = before.drawing else { panic!("{before:?}") };
+                assert!(look.travel(&mut c, at, Way::Glitch));
+                at_frame(&mut look, &mut c, at + 5);
+                if hidden {
+                    look.vanish(&mut c, at + 5);
+                    look.appear(&mut c, at + 5);
+                } else {
+                    look.turn_back(&mut c, at + 5);
+                }
+                let mut frame = at + 5;
+                let mut last = before;
+                while !look.is_here() {
+                    frame += 1;
+                    last = at_frame(&mut look, &mut c, frame);
+                    assert!(frame < at + 40);
+                }
+                let case = format!("assise {sitting}, à l'image {at}, cachée {hidden}");
+                // là : exactement le dessin où elle s'était figée, sans saut, puis la suite de sa boucle
+                // (ou de son arrivée)
+                assert_eq!(last.drawing, Drawing::Perch(frozen), "{case} : {last:?}");
+                let next = |look: &mut Look, c: &mut Capri, frame| match at_frame(look, c, frame).drawing {
+                    Drawing::Perch(cell) => cell,
+                    other => panic!("{case} : {other:?}"),
+                };
+                if sitting {
+                    let f0 = at - arrive;
+                    let expected: Vec<_> =
+                        (1..=2).map(|k| look.sitting_loop((f0 + k) / TOUR).at(f0 + k)).collect();
+                    assert_eq!(next(&mut look, &mut c, frame + 1), expected[0], "{case}");
+                    assert_eq!(next(&mut look, &mut c, frame + 2), expected[1], "{case}");
+                } else {
+                    assert_eq!(next(&mut look, &mut c, frame + 2), sheets::arriving().at(12), "{case}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn lying_she_leaves_by_her_lying_drawings_whatever_the_way() {
+        for way in [Way::Glitch, Way::Drawn] {
+            let (mut look, mut c, frame) = lying();
+            assert!(look.travel(&mut c, frame, way));
+            for f in frame..frame + 6 {
+                let picture = at(&mut look, &mut c, f, false, false);
+                let Drawing::Lie(cell) = picture.drawing else { panic!("{way:?}, image {f} : {picture:?}") };
+                assert_eq!(cell.strip, lie::Strip::LieLeave, "{way:?}");
+                assert!(picture.glitch.is_none(), "{way:?} : son départ allongé, jamais un glitch");
+            }
+        }
+    }
+
+    #[test]
+    fn on_a_ledge_without_her_seated_sheets_she_comes_together_standing() {
+        // posée sur un bord, sans ses planches assises : elle s'y refait debout, dans un glitch
+        for way in [Way::Glitch, Way::Drawn] {
+            let mut look = dressed(true, false);
+            let mut c = capri(&look);
+            let before = entered(&mut look, &mut c, 100);
+            let Drawing::Stand(_) = before.drawing else { panic!("{before:?}") };
+            assert!(look.travel(&mut c, 100, way));
+            at(&mut look, &mut c, 112, false, false);
+            assert!(look.is_between());
+            c.set_on(Perch { spot: Spot { window: 9, ..SPOT }, feet: Vec2::new(2000.0, 900.0) });
+            look.arrive(&mut c, 112);
+            for frame in 112..124 {
+                let picture = at(&mut look, &mut c, frame, false, false);
+                assert!(matches!(picture.drawing, Drawing::Stand(_)), "{way:?}, image {frame} : {picture:?}");
+                assert!(picture.glitch.is_some(), "{way:?}, image {frame}");
+            }
+            let here = at(&mut look, &mut c, 124, false, false);
+            assert!(look.is_here() && matches!(here.drawing, Drawing::Stand(_)) && here.glitch.is_none());
+        }
+    }
+
+    #[test]
+    fn hidden_while_she_leaves_her_edge_by_her_drawings_she_finishes_there_and_comes_back_there() {
+        let mut look = dressed(true, true);
+        let mut c = capri(&look);
+        land(&mut look, &mut c, 0);
+        at(&mut look, &mut c, 100, false, false);
+        assert!(look.travel(&mut c, 100, Way::Drawn));
+        let leaving = |picture: Picture| match picture.drawing {
+            Drawing::Perch(cell) if cell.strip == Strip::PerchLeave => cell.index,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(leaving(at(&mut look, &mut c, 104, false, false)), 2);
+        // cachée : son départ assis continue, cachée, sur son bord, sans glitch
+        look.vanish(&mut c, 104);
+        assert!(look.is_hidden() && !look.is_traveling());
+        let mut frame = 104;
+        let mut last = 2;
+        while !look.is_gone() {
+            frame += 1;
+            let picture = at(&mut look, &mut c, frame, false, false);
+            if look.is_gone() {
+                break;
+            }
+            assert!(picture.glitch.is_none() && (seat_line(&picture) - EDGE).length() <= 1.0);
+            let index = leaving(picture);
+            assert!(index >= last, "image {frame} : {index} après {last}");
+            last = index;
+            assert!(frame < 200);
+        }
+        assert_eq!(last as u64 + 1, sheets::leaving().len() / 2, "jusqu'au bout de son départ");
+        // montrée : sur son bord, toujours là, par son arrivée assise (comme quand on la montre)
+        look.appear(&mut c, 300);
+        let back = at(&mut look, &mut c, 300, false, false);
+        assert_eq!(back.drawing, Drawing::Perch(sheets::Cell { strip: Strip::PerchArrive, index: 0 }));
+        assert!((seat_line(&back) - EDGE).length() <= 1.0 && back.glitch.is_none());
+    }
+
+    /// Fait avancer Capri et son dessin jusqu'à l'image `frame` (ni parole ni musique).
+    fn at_frame(look: &mut Look, c: &mut Capri, frame: u64) -> Picture {
+        at(look, c, frame, false, false)
+    }
+
+    #[test]
+    fn hidden_on_a_glitched_trip_she_comes_apart_where_she_was_and_nothing_of_her_stays() {
+        // cachée en se défaisant : le même glitch continue, cachée ; son dernier dessin, vide, puis partie
+        let mut look = dressed(true, true);
+        let mut c = capri(&look);
+        let before = entered(&mut look, &mut c, 100);
+        let position = c.position();
+        assert!(look.travel(&mut c, 100, Way::Glitch));
+        assert_eq!(glitch_of(&at(&mut look, &mut c, 104, false, false)), Some(2));
+        look.vanish(&mut c, 104);
+        assert!(look.is_hidden() && !look.is_traveling());
+        assert_eq!(glitch_of(&at(&mut look, &mut c, 106, false, false)), Some(3));
+        let last = at(&mut look, &mut c, 111, false, false);
+        assert_eq!(glitch_of(&last), Some(5), "le dernier dessin présenté : vide");
+        at(&mut look, &mut c, 112, false, false);
+        assert!(look.is_gone());
+        // montrée : elle réapparaît là où elle était, comme quand on la montre (ses planches de vie)
+        look.appear(&mut c, 200);
+        let back = at(&mut look, &mut c, 200, false, false);
+        assert!(life_cell(&back).is_some() && c.position() == position && back.glitch.is_none());
+        assert_eq!(back.rect.min.x, life::over_stand(before.rect).min.x);
+        // cachée en se refaisant là-bas : elle se défait de nouveau, d'où elle en est, puis partie
+        let mut look = dressed(true, true);
+        let mut c = capri(&look);
+        entered(&mut look, &mut c, 100);
+        assert!(look.travel(&mut c, 100, Way::Glitch));
+        at(&mut look, &mut c, 112, false, false);
+        c.set_at(Vec2::new(600.0, 1800.0));
+        look.arrive(&mut c, 112);
+        assert_eq!(glitch_of(&at(&mut look, &mut c, 118, false, false)), Some(2));
+        look.vanish(&mut c, 118);
+        let mut drawn = Vec::new();
+        for frame in 119..140 {
+            let picture = at(&mut look, &mut c, frame, false, false);
+            if look.is_gone() {
+                break;
+            }
+            drawn.push(glitch_of(&picture).expect("son glitch"));
+        }
+        assert!(look.is_gone() && drawn.windows(2).all(|pair| pair[0] <= pair[1]), "{drawn:?}");
+        assert_eq!(drawn.last(), Some(&5), "le dernier dessin présenté : vide");
+        // montrée pendant qu'elle se défait (cachée) : elle se refait d'où elle en est
+        let mut look = dressed(true, true);
+        let mut c = capri(&look);
+        entered(&mut look, &mut c, 100);
+        assert!(look.travel(&mut c, 100, Way::Glitch));
+        at(&mut look, &mut c, 106, false, false);
+        look.vanish(&mut c, 106);
+        look.appear(&mut c, 106);
+        assert!(!look.is_hidden() && !look.is_traveling());
+        assert_eq!(glitch_of(&at(&mut look, &mut c, 107, false, false)), Some(2));
+    }
+
+    #[test]
+    fn at_zero_strength_she_leaves_and_appears_at_once_and_her_drawn_way_is_unchanged() {
+        for strength in [0.0, -1.0, f32::NAN] {
+            let mut look = dressed(true, true);
+            look.set_teleport_strength(strength);
+            let mut c = capri(&look);
+            entered(&mut look, &mut c, 100);
+            assert!(look.travel(&mut c, 100, Way::Glitch) && look.is_between(), "partie d'un coup");
+            c.set_at(Vec2::new(600.0, 1800.0));
+            look.arrive(&mut c, 100);
+            let here = at(&mut look, &mut c, 100, false, false);
+            assert!(look.is_here() && here.glitch.is_none() && matches!(here.drawing, Drawing::Stand(_)));
+            // assise, dans un glitch : d'un coup aussi ; par les dessins de son artiste : comme avant
+            land(&mut look, &mut c, 200);
+            at(&mut look, &mut c, 300, false, false);
+            assert!(look.travel(&mut c, 300, Way::Glitch) && look.is_between());
+            c.set_on(Perch { spot: Spot { window: 9, ..SPOT }, feet: Vec2::new(2000.0, 900.0) });
+            look.arrive(&mut c, 300);
+            let seated = at(&mut look, &mut c, 300, false, false);
+            assert!(look.is_here() && seated.drawing == Drawing::Perch(sheets::sitting(true).at(0)));
+            at(&mut look, &mut c, 400, false, false);
+            assert!(look.travel(&mut c, 400, Way::Drawn));
+            let leaving = at(&mut look, &mut c, 401, false, false);
+            assert_eq!(leaving.drawing, Drawing::Perch(sheets::Cell { strip: Strip::PerchLeave, index: 0 }));
+        }
+    }
+
+    #[test]
+    fn without_her_sheets_she_teleports_all_the_same_with_the_drawing_she_has() {
+        // sans ses planches de vie, debout, et son dessin d'avant sans aucune planche
+        for (stand_sheets, perch_sheets) in [(true, true), (false, true), (false, false), (true, false)] {
+            let mut look = Look::new(wardrobe(stand_sheets, perch_sheets, false), HEIGHT);
+            let mut c = capri(&look);
+            at(&mut look, &mut c, 100, false, false);
+            assert!(look.travel(&mut c, 100, Way::Glitch));
+            let picture = at(&mut look, &mut c, 100, false, false);
+            let expected = if stand_sheets {
+                matches!(picture.drawing, Drawing::Stand(_))
+            } else {
+                picture.drawing == Drawing::Cutout
+            };
+            assert!(
+                expected && glitch_of(&picture) == Some(0),
+                "{stand_sheets} {perch_sheets} : {picture:?}"
+            );
+            // son dessin d'avant garde son trait qui bout et sa copie violette
+            if !stand_sheets {
+                assert!(picture.ghost != Vec2::ZERO);
+            }
+            at(&mut look, &mut c, 112, false, false);
+            assert!(look.is_between());
+            c.set_at(Vec2::new(600.0, 1800.0));
+            look.arrive(&mut c, 112);
+            assert_eq!(glitch_of(&at(&mut look, &mut c, 112, false, false)), Some(5));
+            assert!(!look.is_here());
+        }
+    }
+
+    #[test]
+    fn without_her_life_sheets_hidden_in_her_glitch_then_shown_her_tour_goes_on() {
+        // (trouvé par les gestes au hasard : son tour, arrêté par son glitch, restait figé)
+        for (stand_sheets, arriving) in [(true, true), (true, false), (false, true), (false, false)] {
+            let mut look = Look::new(wardrobe(stand_sheets, true, false), HEIGHT);
+            let mut c = capri(&look);
+            at(&mut look, &mut c, 100, false, false);
+            assert!(look.travel(&mut c, 100, Way::Glitch));
+            let mut frame = 100;
+            if arriving {
+                at(&mut look, &mut c, 112, false, false);
+                c.set_at(Vec2::new(600.0, 1800.0));
+                look.arrive(&mut c, 112);
+                frame = 115;
+            } else {
+                frame += 3;
+            }
+            at(&mut look, &mut c, frame, false, false);
+            look.vanish(&mut c, frame);
+            while !look.is_gone() {
+                frame += 1;
+                at(&mut look, &mut c, frame, false, false);
+                assert!(frame < 200);
+            }
+            // montrée : là d'un coup (sans ses planches de vie), et son tour reprend
+            look.appear(&mut c, 300);
+            at(&mut look, &mut c, 300, false, false);
+            assert!(look.is_here());
+            let tour = c.tour();
+            at(&mut look, &mut c, 310, false, false);
+            assert_eq!(c.tour(), tour + 10, "{stand_sheets} {arriving} : son tour figé");
+        }
+    }
+
+    #[test]
+    fn her_glitch_is_the_same_for_the_same_frames_and_another_on_each_end_and_trip() {
+        let trip = |seed: u64, from: u64| {
+            let mut look = dressed(true, true);
+            look.set_seed(seed);
+            let mut c = capri(&look);
+            entered(&mut look, &mut c, from);
+            assert!(look.travel(&mut c, from, Way::Glitch));
+            let mut seen = Vec::new();
+            for frame in from..from + 24 {
+                if look.is_between() {
+                    c.set_at(Vec2::new(600.0, 1800.0));
+                    look.arrive(&mut c, frame);
+                }
+                seen.push(at(&mut look, &mut c, frame, false, false).glitch.expect("son glitch"));
+            }
+            seen
+        };
+        assert_eq!(trip(5, 100), trip(5, 100), "la même vie, le même glitch");
+        let one = trip(5, 100);
+        assert_ne!(one[0].seed, one[23].seed, "son départ et son arrivée");
+        assert_ne!(one[0].seed, trip(5, 300)[0].seed, "un autre trajet");
+        assert_ne!(one[0].seed, trip(6, 100)[0].seed, "une autre vie");
+        assert!(one.iter().all(|teleport| teleport.strength == glitch::TELEPORT_STRENGTH));
     }
 
     /// Sur le côté `side` d'une fenêtre (n° 4), son point d'accroche en (1500, 900).
@@ -3503,7 +4305,7 @@ mod tests {
     /// arrive à l'image rendue.
     fn to_a_side(look: &mut Look, c: &mut Capri, side: Side) -> u64 {
         entered(look, c, 100);
-        assert!(look.travel(c, 100));
+        assert!(look.travel(c, 100, Way::Glitch));
         let mut frame = 100;
         while !look.is_between() {
             frame += 1;
@@ -3581,7 +4383,7 @@ mod tests {
             assert!(talking.mouth.is_some() && talking.lean == Some(lean));
             // elle repart : elle se retire derrière la fenêtre, toujours sa boucle, jamais sa vie
             frame += 2;
-            assert!(look.travel(&mut c, frame));
+            assert!(look.travel(&mut c, frame, Way::Glitch));
             let mut steps = 0;
             while !look.is_between() {
                 frame += 1;
@@ -3661,18 +4463,40 @@ mod tests {
             frame += 1;
             glide(&mut look, &mut c, frame);
         }
-        assert!(look.travel(&mut c, frame));
+        assert!(look.travel(&mut c, frame, Way::Glitch));
+        frame += 2;
+        glide(&mut look, &mut c, frame);
+        c.take_off();
+        frame += 1;
+        // (pour changer de place : debout, elle se défait dans un glitch, jamais ses planches de vie)
+        let picture = glide(&mut look, &mut c, frame);
+        assert!(
+            matches!(picture.drawing, Drawing::Stand(_))
+                && picture.glitch.is_some()
+                && picture.lean.is_none(),
+            "{picture:?}"
+        );
+        while !look.is_between() {
+            frame += 1;
+            let picture = glide(&mut look, &mut c, frame);
+            assert!(life_cell(&picture).is_none() && look.is_traveling());
+            assert!(frame < 1000);
+        }
+        // cachée en se retirant, son côté parti : debout, elle s'efface comme quand on la cache
+        let mut look = dressed(true, true);
+        let mut c = capri(&look);
+        let mut frame = to_a_side(&mut look, &mut c, Side::Right);
+        while !look.is_here() {
+            frame += 1;
+            glide(&mut look, &mut c, frame);
+        }
+        look.vanish(&mut c, frame);
         frame += 2;
         glide(&mut look, &mut c, frame);
         c.take_off();
         frame += 1;
         let picture = glide(&mut look, &mut c, frame);
         assert!(life_cell(&picture).is_some_and(|cell| cell.strip == life::Strip::Leave), "{picture:?}");
-        while !look.is_between() {
-            frame += 1;
-            glide(&mut look, &mut c, frame);
-            assert!(frame < 1000);
-        }
         // partie derrière sa fenêtre, qui s'en va : rien à montrer, comme d'habitude
         let mut look = dressed(true, true);
         let mut c = capri(&look);
@@ -3807,7 +4631,7 @@ mod tests {
         let mut look = Look::new(wardrobe(true, true, true), height);
         let mut c = capri(&look);
         entered(&mut look, &mut c, 100);
-        assert!(look.travel(&mut c, 100));
+        assert!(look.travel(&mut c, 100, Way::Glitch));
         let mut frame = 100;
         while !look.is_between() {
             frame += 1;
@@ -3895,7 +4719,7 @@ mod tests {
                     }
                     assert!(!look.is_retreating());
                     // elle se retire pour changer de place : partie pour son bandeau, mais pas pour la main
-                    assert!(look.travel(&mut c, frame));
+                    assert!(look.travel(&mut c, frame, Way::Glitch));
                     assert!(look.is_retreating() && look.is_away() && look.is_traveling());
                     for _ in 0..6 {
                         frame += 1;
@@ -3936,7 +4760,7 @@ mod tests {
             frame += 1;
             glide(&mut look, &mut c, frame);
         }
-        assert!(look.travel(&mut c, frame));
+        assert!(look.travel(&mut c, frame, Way::Glitch));
         while !look.is_between() {
             frame += 1;
             glide(&mut look, &mut c, frame);
@@ -3950,11 +4774,17 @@ mod tests {
         let mut look = Look::new(wardrobe(true, true, false), HEIGHT);
         let mut c = capri(&look);
         at(&mut look, &mut c, 0, false, false);
-        assert!(look.travel(&mut c, 0) && look.is_between(), "partie d'un coup");
-        c.lurk_on(side_of(Side::Right), look.lurk_fit().unwrap());
-        look.arrive(&mut c, 0);
-        assert!(!look.is_here(), "elle glisse quand même");
+        // debout, elle se défait dans un glitch, même sans ses planches de vie
+        assert!(look.travel(&mut c, 0, Way::Glitch) && !look.is_between());
         let mut frame = 0;
+        while !look.is_between() {
+            frame += 1;
+            at(&mut look, &mut c, frame, false, false);
+            assert!(frame < 40);
+        }
+        c.lurk_on(side_of(Side::Right), look.lurk_fit().unwrap());
+        look.arrive(&mut c, frame);
+        assert!(!look.is_here(), "elle glisse quand même");
         while !look.is_here() {
             frame += 1;
             glide(&mut look, &mut c, frame);
@@ -3999,39 +4829,39 @@ mod tests {
     }
 
     #[test]
-    fn hidden_on_the_way_she_finishes_fading_where_she_was_and_comes_back_there() {
+    fn hidden_on_the_way_she_finishes_leaving_where_she_was_and_comes_back_there() {
         let mut look = dressed(true, true);
         let mut c = capri(&look);
         let before = entered(&mut look, &mut c, 100);
         let position = c.position();
-        assert!(look.travel(&mut c, 100));
-        let leave = |index| Some(life::Cell { strip: life::Strip::Leave, index });
-        assert_eq!(life_cell(&at(&mut look, &mut c, 110, false, false)), leave(5));
-        // cachée : la même suite continue (elle ne revient pas sur ses pas), cachée cette fois
-        look.vanish(&mut c, 110);
+        assert!(look.travel(&mut c, 100, Way::Glitch));
+        assert_eq!(at(&mut look, &mut c, 106, false, false).glitch.map(|t| t.drawing), Some(3));
+        // cachée : le même glitch continue (elle ne revient pas sur ses pas), cachée cette fois
+        look.vanish(&mut c, 106);
         assert!(look.is_hidden() && !look.is_traveling());
-        assert_eq!(life_cell(&at(&mut look, &mut c, 112, false, false)), leave(6));
-        // montrée de nouveau pendant qu'elle s'efface : elle revient sur ses pas, là où elle était
-        look.appear(&mut c, 112);
+        assert_eq!(at(&mut look, &mut c, 108, false, false).glitch.map(|t| t.drawing), Some(4));
+        // montrée de nouveau pendant qu'elle se défait : elle revient sur ses pas, là où elle était
+        look.appear(&mut c, 108);
         assert!(!look.is_hidden() && !look.is_traveling());
-        assert_eq!(life_cell(&at(&mut look, &mut c, 114, false, false)), leave(5));
+        assert_eq!(at(&mut look, &mut c, 110, false, false).glitch.map(|t| t.drawing), Some(3));
         at(&mut look, &mut c, 140, false, false);
         assert!(look.is_here() && c.position() == position, "pas déplacée");
-        // cachée une fois effacée, entre deux places : partie, et elle réapparaîtra ici
-        assert!(look.travel(&mut c, 200));
-        at(&mut look, &mut c, 224, false, false);
+        // cachée une fois partie, entre deux places : partie, et elle réapparaîtra ici
+        assert!(look.travel(&mut c, 200, Way::Glitch));
+        at(&mut look, &mut c, 200 + glitch::AWAY.frames(), false, false);
         assert!(look.is_between());
-        look.vanish(&mut c, 224);
+        look.vanish(&mut c, 212);
         assert!(look.is_gone() && !look.is_between());
-        look.arrive(&mut c, 225);
+        look.arrive(&mut c, 213);
         assert!(look.is_gone(), "cachée, elle n'apparaît pas ailleurs");
+        // montrée : comme quand on la montre, ses planches de vie, là où elle était
         look.appear(&mut c, 300);
         let back = at(&mut look, &mut c, 300, false, false);
         assert!(life_cell(&back).is_some() && c.position() == position, "elle réapparaît là où elle était");
         assert_eq!(back.rect.min.x, life::over_stand(before.rect).min.x);
         // montrer ce qui n'est pas caché ne change rien, en chemin non plus
         at(&mut look, &mut c, 400, false, false);
-        assert!(look.travel(&mut c, 400));
+        assert!(look.travel(&mut c, 400, Way::Glitch));
         look.appear(&mut c, 401);
         assert!(look.is_traveling());
     }
@@ -4043,7 +4873,7 @@ mod tests {
         let mut c = capri(&look);
         land(&mut look, &mut c, 0);
         at(&mut look, &mut c, 100, false, false);
-        assert!(look.travel(&mut c, 100));
+        assert!(look.travel(&mut c, 100, Way::Drawn));
         let cell = |picture: Picture| match picture.drawing {
             Drawing::Perch(cell) => (cell.strip, cell.index),
             other => panic!("{other:?}"),
@@ -4055,7 +4885,7 @@ mod tests {
         let back = at(&mut look, &mut c, 130, false, false);
         assert!(look.is_here() && (seat_line(&back) - EDGE).length() <= 1.0, "sur son bord");
         // effacée, pas encore déplacée : elle réapparaît là ; ni cachée, ni en chemin, sans effet
-        assert!(look.travel(&mut c, 200));
+        assert!(look.travel(&mut c, 200, Way::Drawn));
         at(&mut look, &mut c, 200 + sheets::leaving().len(), false, false);
         assert!(look.is_between());
         look.turn_back(&mut c, 224);
@@ -4071,33 +4901,44 @@ mod tests {
     }
 
     #[test]
-    fn without_her_life_sheets_she_changes_place_at_once_and_leaves_nothing_behind() {
+    fn without_her_life_sheets_she_leaves_her_edge_at_once_and_teleports_standing() {
         let mut look = Look::new(wardrobe(true, true, false), HEIGHT);
         let mut c = capri(&look);
         land(&mut look, &mut c, 0);
         at(&mut look, &mut c, 100, false, false);
-        assert!(look.travel(&mut c, 100));
+        // assise, par les dessins de son artiste : d'un coup, comme avant
+        assert!(look.travel(&mut c, 100, Way::Drawn));
         assert!(look.is_between(), "effacée d'un coup");
-        // debout ailleurs : rien de sa pose assise ne reste à finir là où elle était
+        // debout ailleurs : rien de sa pose assise ne reste à finir là où elle était ; elle s'y refait
+        // dans un glitch, puis sa boucle debout
         c.set_at(Vec2::new(600.0, 1800.0));
         look.arrive(&mut c, 100);
-        assert!(look.is_here());
         for frame in 100..130 {
-            assert!(
-                matches!(at(&mut look, &mut c, frame, false, false).drawing, Drawing::Stand(_)),
-                "{frame}"
-            );
+            let picture = at(&mut look, &mut c, frame, false, false);
+            assert!(matches!(picture.drawing, Drawing::Stand(_)), "{frame}");
+            assert_eq!(picture.glitch.is_some(), frame < 100 + glitch::AWAY.frames(), "{frame}");
         }
-        // assise ailleurs : sa boucle assise, d'un coup, là-bas
-        assert!(look.travel(&mut c, 130));
+        assert!(look.is_here());
+        // debout vers un bord : dans un glitch aux deux bouts, puis sa boucle assise de son début
+        assert!(look.travel(&mut c, 130, Way::Drawn));
+        let mut frame = 130;
+        while !look.is_between() {
+            frame += 1;
+            at(&mut look, &mut c, frame, false, false);
+        }
+        assert_eq!(frame, 130 + glitch::AWAY.frames());
         let there = Vec2::new(2000.0, 900.0);
         c.set_on(Perch { spot: SPOT, feet: there });
-        look.arrive(&mut c, 130);
-        // sa boucle de son début : le dessin 0 à l'image où elle arrive, puis le suivant
-        let seated = at(&mut look, &mut c, 130, false, false);
+        look.arrive(&mut c, frame);
+        let arriving = at(&mut look, &mut c, frame, false, false);
+        assert!(matches!(arriving.drawing, Drawing::Perch(_)) && arriving.glitch.is_some());
+        let start = frame + glitch::AWAY.frames();
+        // sa boucle de son début : le dessin 0 à l'image où elle est là, puis le suivant
+        let seated = at(&mut look, &mut c, start, false, false);
+        assert!(look.is_here() && seated.glitch.is_none());
         assert_eq!(seated.drawing, Drawing::Perch(sheets::Cell { strip: Strip::Perch, index: 0 }));
         assert!((seat_line(&seated) - there).length() <= 1.0);
-        let next = at(&mut look, &mut c, 131, false, false);
+        let next = at(&mut look, &mut c, start + 1, false, false);
         assert_eq!(next.drawing, Drawing::Perch(sheets::Cell { strip: Strip::Perch, index: 1 }));
         assert_eq!(next.rect, seated.rect, "au même endroit");
     }

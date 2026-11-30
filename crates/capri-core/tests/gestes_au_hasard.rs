@@ -74,10 +74,11 @@ use std::hash::{Hash, Hasher};
 
 use capri_core::body::GLIDE;
 use capri_core::input::{Hand, Let};
+use capri_core::intro::glitch::AWAY;
 use capri_core::intro::{self, Act, After, End, Entry, Part, Play, Suite};
 use capri_core::look::{
     Drawing, Gesture, LONGEST_GESTURE, LieMasks, Look, Moves, NapMasks, PerchMasks, Rest, Unsettled, Wants,
-    Wardrobe,
+    Wardrobe, Way,
 };
 use capri_core::perch::{self, LurkStature, Seen, Stature, Support};
 use capri_core::roam::{
@@ -529,6 +530,14 @@ struct Tally {
     lying_low_steps: usize,
     grabbed_retreating: usize,
     near_but_calm: usize,
+    /// Sa téléportation : des pas où elle se défait ou se refait dans un glitch ; ses trajets d'un
+    /// bord où elle est assise à un autre, dans un glitch et par les dessins de son artiste ; ses
+    /// trajets dans un glitch cachée, ou parlée, en chemin.
+    glitch_steps: usize,
+    seated_glitch: usize,
+    seated_drawn: usize,
+    glitch_hidden: usize,
+    glitch_turned: usize,
 }
 
 /// Une entrée est-elle possible avec ses planches ?
@@ -661,6 +670,13 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
     let mut again_at: Option<f64> = None;
     // après une dérobade, le curseur la poursuit un moment : il revient près d'elle dès qu'elle ressort
     let mut chasing = false;
+    // sa téléportation : l'image où ce qui l'a fait commencer (un départ, une arrivée, revenir sur
+    // ses pas, la cacher ou la montrer, un nouveau glitch) a eu lieu, et sa graine ; en train
+    // d'arriver au bout d'un trajet ; la façon du trajet en cours d'un bord à un autre
+    let mut glitch_anchor = 0u64;
+    let mut glitch_seed: Option<u64> = None;
+    let mut arriving_trip = false;
+    let mut seated_trip: Option<Way> = None;
     let mut frame = 0u64;
     capri.step(0.0, frame);
     // une vie commence par la suite de l'intro : le film, quand ses images sont là (deux vies sur
@@ -974,12 +990,17 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
             hidden = !hidden;
             toggled_at = frame;
             away_since = None;
+            glitch_anchor = frame;
+            arriving_trip = false;
+            seated_trip = None;
             if hidden {
                 hand.cancel();
                 pressing = None;
                 if look.is_traveling() {
                     tally.hidden_on_the_way += 1;
                 }
+                tally.glitch_hidden +=
+                    usize::from((!look.is_gone()).then(|| look.picture(&capri).glitch).flatten().is_some());
                 if matches!(look.rest(), Rest::Lying | Rest::Asleep { lying: true }) {
                     tally.hidden_lying += 1;
                 }
@@ -1564,6 +1585,8 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
         let (here, grooving, held_back) = (look.is_here(), look.is_grooving(), carried(&capri));
         let walking_before = look.is_walking(&capri);
         let seated_before = look.is_seated(&capri) && capri.perched().is_some();
+        // dessinée sur son bord (assise, allongée, ou en train de s'en effacer, sa fenêtre partie)
+        let drawn_seated_before = look.is_seated(&capri);
         let perched_before = capri.perched().is_some();
         let rest_before = look.rest();
         let lurked_window_before = capri.lurking().filter(|lurk| lurk.spot.window().is_some());
@@ -1597,6 +1620,73 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
             // elle part, ou apparaît : une nouvelle suite commence
             if matches!(event, Event::Leaves { .. } | Event::Arrived { .. } | Event::TurnedBack) {
                 away_since = None;
+            }
+            // sa téléportation : ce qui fait commencer un glitch, ou le fait finir
+            if matches!(
+                event,
+                Event::Leaves { walking: false, .. }
+                    | Event::Arrived { .. }
+                    | Event::TurnedBack
+                    | Event::Shies { .. }
+            ) {
+                glitch_anchor = frame;
+            }
+            match event {
+                Event::Leaves { to: Choice::Ledge(_), walking: false, way, .. } if seated_before => {
+                    match way {
+                        Some(Way::Glitch) => tally.seated_glitch += 1,
+                        Some(Way::Drawn) => tally.seated_drawn += 1,
+                        None => {
+                            return fail(format!("image {frame} : d'un bord à un autre, sans façon"), &story);
+                        }
+                    }
+                    seated_trip = way;
+                    // son départ, s'il n'est pas déjà fini : de la façon tirée
+                    if look.is_traveling() && !look.is_gone() {
+                        let departure = look.picture(&capri);
+                        let glitched = departure.glitch.is_some();
+                        let lying = matches!(departure.drawing, Drawing::Lie(_));
+                        if !lying && glitched != (way == Some(Way::Glitch)) {
+                            return fail(
+                                format!("image {frame} : d'un bord, {way:?}, et dessinée {departure:?}"),
+                                &story,
+                            );
+                        }
+                    }
+                }
+                Event::Leaves { walking: false, way, .. } => {
+                    seated_trip = None;
+                    // dessinée debout là où elle est : toujours dans un glitch
+                    if !drawn_seated_before && lurked_before.is_none() && way != Some(Way::Glitch) {
+                        return fail(format!("image {frame} : partie debout, {way:?}"), &story);
+                    }
+                }
+                Event::Arrived { seated: true, lost: false, .. } => {
+                    arriving_trip = true;
+                    // au bout d'un trajet d'un bord à un autre : de la même façon
+                    if let Some(way) = seated_trip.take()
+                        && !look.is_here()
+                        && look.has_perch()
+                    {
+                        let arrival = look.picture(&capri);
+                        if arrival.glitch.is_some() != (way == Way::Glitch) {
+                            return fail(
+                                format!("image {frame} : arrivée assise, {way:?}, et {arrival:?}"),
+                                &story,
+                            );
+                        }
+                    }
+                }
+                Event::Arrived { .. } => {
+                    arriving_trip = true;
+                    seated_trip = None;
+                }
+                Event::TurnedBack => {
+                    arriving_trip = false;
+                    seated_trip = None;
+                    tally.glitch_turned += usize::from(look.picture(&capri).glitch.is_some());
+                }
+                _ => {}
             }
             format!("{event:?}").hash(&mut print);
             match event {
@@ -2027,6 +2117,44 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
         }
         if roamer.heading().is_some() && !look.is_traveling() {
             return fail(format!("image {frame} : une destination, mais pas en chemin"), &story);
+        }
+        // sa téléportation : un glitch seulement en chemin, en train d'apparaître ou de s'effacer, jamais
+        // là ; il finit toujours, moins d'une demi-seconde après ce qui l'a fait commencer (un nouveau
+        // glitch, d'une autre graine, compris) ; et ses planches `arrive` et `leave` ne se montrent
+        // jamais pendant un changement de place, ni à son départ, ni à son arrivée
+        if look.is_here() || capri.is_held() {
+            arriving_trip = false;
+        }
+        if !look.is_gone() {
+            let picture = look.picture(&capri);
+            match picture.glitch {
+                Some(teleport) => {
+                    tally.glitch_steps += 1;
+                    if glitch_seed != Some(teleport.seed) {
+                        glitch_seed = Some(teleport.seed);
+                        glitch_anchor = glitch_anchor.max(frame);
+                    }
+                    if look.is_here() || teleport.drawing >= AWAY.len() || picture.mouth.is_some() {
+                        return fail(format!("image {frame} : là, et dans un glitch : {picture:?}"), &story);
+                    }
+                    if frame >= glitch_anchor + AWAY.frames() {
+                        return fail(
+                            format!(
+                                "image {frame} : un glitch qui ne finit pas (depuis l'image {glitch_anchor})"
+                            ),
+                            &story,
+                        );
+                    }
+                }
+                None => glitch_seed = None,
+            }
+            let old_drawing = matches!(
+                picture.drawing,
+                Drawing::Life(cell) if matches!(cell.strip, life::Strip::Arrive | life::Strip::Leave)
+            );
+            if old_drawing && (look.is_traveling() || arriving_trip) {
+                return fail(format!("image {frame} : en chemin, son ancien dessin : {picture:?}"), &story);
+            }
         }
         if desk.reads > decisions {
             return fail(format!("{} lectures pour {decisions} décisions", desk.reads), &story);
@@ -2643,6 +2771,16 @@ fn random_gestures_never_leave_her_stuck_hidden_or_off_her_edge() {
         total.near_but_calm += tally.near_but_calm;
         // « Voir une intro », servi et refusé, dans chaque garde-robe
         assert!(tally.encores_started > 30 && tally.encores_refused > 10, "{wardrobe:?} : {tally:?}");
+        // sa téléportation dans chaque garde-robe, ses planches de vie là ou non ; et, assise, d'un bord
+        // à un autre, les deux façons, chacune bien des fois
+        assert!(tally.glitch_steps > 500, "{wardrobe:?} : {tally:?}");
+        assert!(
+            !perch_sheets || (tally.seated_glitch > 20 && tally.seated_drawn > 20),
+            "{wardrobe:?} : {tally:?}"
+        );
+        assert!(perch_sheets || tally.seated_glitch + tally.seated_drawn == 0, "{wardrobe:?} : {tally:?}");
+        total.glitch_hidden += tally.glitch_hidden;
+        total.glitch_turned += tally.glitch_turned;
     }
     println!("en tout : {total:?}");
     assert!(failures.is_empty(), "{} vies en échec sur {}", failures.len(), SEEDS as usize * WARDROBES.len());
@@ -2710,6 +2848,8 @@ fn random_gestures_never_leave_her_stuck_hidden_or_off_her_edge() {
     );
     // timide sans autre place : elle a attendu derrière son bord
     assert!(total.dodges_again > 5 && total.lying_low_steps > 5, "{total:?}");
+    // sa téléportation cachée, et parlée, en chemin
+    assert!(total.glitch_hidden > 5 && total.glitch_turned > 5, "{total:?}");
     // prise en partie hors de l'écran sans saut, tenue dehors, revenue dedans ; entrée en marchant
     assert!(
         total.grabbed_outside > 10

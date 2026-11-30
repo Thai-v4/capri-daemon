@@ -410,7 +410,8 @@ confirmé point par point.
 Le troisième lot. Tu n'as plus à la déposer : elle choisit seule où aller.
 
 - **Ce qu'elle fait** : après un moment, elle choisit un morceau visible du bord haut d'une de
-  tes fenêtres, s'efface là où elle est et apparaît assise dessus. Quelques minutes plus tard,
+  tes fenêtres, s'efface là où elle est et apparaît assise dessus (depuis le onzième lot, une fois sur deux
+  dans un glitch : voir plus bas). Quelques minutes plus tard,
   elle va ailleurs. La fenêtre où elle vit ne se cache pas pendant le trajet ;
 - **elle préfère être assise** : d'un bord à un autre, on ne voit que ses dessins assis, de son
   nouveau dessin. Elle ne se tient debout, en bas de l'écran, que si elle part debout et
@@ -672,6 +673,34 @@ essayés ; sous Windows et Linux, rien n'a été exécuté.
 Écrit et testé sans écran le 30 novembre 2026, relu à part puis corrigé, images fixes rendues et
 regardées ; **pas encore regardé en mouvement** : la liste est dans « État de validation ».
 
+### Elle se téléporte dans un glitch
+
+Le onzième lot, demandé le 29 novembre 2026. Quand elle changeait de place debout, elle
+s'effaçait et apparaissait avec deux planches de son ancien dessin, de face : on voyait un autre
+dessin d'elle le temps du trajet.
+
+- **Ce qu'on voit** : son dessin du moment se déchire en bandes décalées, avec ses doubles
+  violet et vert, part en lambeaux, puis plus rien ; et l'inverse là où elle arrive. Une
+  demi-seconde à chaque bout ;
+- **calculé à l'affichage**, comme le glitch de l'intro : aucune image générée ni modifiée. Le
+  glitch de l'intro, lui, n'a pas changé d'un pixel ;
+- **debout** à un bout du trajet ou aux deux : toujours le glitch. Son ancien dessin ne se
+  montre plus quand elle change de place ;
+- **d'un bord à un autre, assise** : une fois sur deux le glitch, une fois sur deux les dessins
+  de départ et d'arrivée de son artiste ;
+- **si on lui parle pendant qu'elle se défait**, elle se refait sur place, le glitch à l'envers,
+  et sa boucle reprend au dessin où elle s'était figée ;
+- **ce qui ne change pas** : son rythme, sa marche, sa glissade quand elle guette, la masquer et
+  la montrer (⌃⌥C), qui gardent leurs dessins, son apparition au lancement et l'intro.
+
+Ses haltes gardent leur durée, mais ses départs ne tombent plus exactement aux mêmes instants
+qu'avant : un trajet dure une demi-seconde à chaque bout au lieu d'une seconde.
+
+Écrit et testé sans écran le 30 novembre 2026, relu à part puis corrigé (un saut de dessin
+assise quand on la ramenait, une attente de la carte graphique à chaque fin de trajet), images
+fixes rendues et regardées ; **pas encore regardé en mouvement** : la liste est dans « État de
+validation ».
+
 ### Son rythme : ce qu'elle fait d'elle-même, et quand
 
 Tout ce qui suit, elle le fait sans qu'on le lui demande. Les durées sont tirées au sort entre
@@ -709,7 +738,8 @@ Où elle va : sur un bord tiré au sort (les plus larges ont plus de chances, ja
 fois de suite quand un autre existe, de préférence sur une autre fenêtre, loin du curseur) ;
 sans bord, derrière le côté d'une fenêtre, sinon à un bord de l'écran, et environ une fois sur
 quatre debout en bas de l'écran.
-Comment : elle s'efface et apparaît là-bas ; debout, pour un trajet court vers la gauche (10 s
+Comment : elle se téléporte, dans un glitch dès qu'elle est debout à un bout du trajet, une fois
+sur deux d'un bord à un autre ; debout, pour un trajet court vers la gauche (10 s
 de marche au plus, `WALK_LONGEST`), elle y va en marchant ; vers un côté, elle sort de derrière
 la fenêtre en 0,6 s (`body::GLIDE`).
 
@@ -1744,9 +1774,9 @@ Règle : tout ce qui peut être testé sans écran va dans `capri-core`, `capri-
 
 Vérifié automatiquement :
 
-- formatage, `clippy -D warnings` et 912 tests sur **macOS Apple Silicon** (le 24 novembre 2026 ;
-  911 en version optimisée, un essai de la répétition de la musique n'existant qu'en version de
-  débogage ; plus 32 qui ne
+- formatage, `clippy -D warnings` et 936 tests sur **macOS Apple Silicon** (le 24 novembre 2026 ;
+  935 en version optimisée, un essai de la répétition de la musique n'existant qu'en version de
+  débogage ; plus 34 qui ne
   tournent qu'à la main : ils écrivent des images ou dessinent sur la vraie carte graphique,
   lisent un vrai `settings.json`, touchent au vrai trousseau, créent de vraies voix et un vrai
   moteur audio, sans bruit, lisent la vraie liste des fenêtres, guettent une annonce d'essai
@@ -2578,6 +2608,23 @@ d'après son journal, et aucun de ces points n'a été confirmé un par un). Il 
 11. **« La faire taire » pendant l'intro** : l'intro continue, et elle ne dit pas bonjour ensuite ;
 12. **les dix phrases de bonjour** : dire si le ton lui va, et lesquelles retirer.
 
+**Sa téléportation dans un glitch : à regarder à la main** (écrit et testé sans écran le 30
+novembre 2026 ; rien n'a encore été vu en mouvement) :
+
+1. **« Changer de place » debout**, vers un bord et vers le bas de l'écran : elle se défait puis
+   se refait, une demi-seconde à chaque bout ; on la reconnaît au début ; jamais son ancien
+   dessin ;
+2. **d'un bord à un autre**, une dizaine de fois : les deux façons se voient, et son journal le
+   dit (« dans un glitch », « par les dessins de son artiste ») ;
+3. **⌃⌥P pendant qu'elle se défait** : elle se refait sur place, à l'envers, sans saut de dessin ;
+4. **⌃⌥C pendant qu'elle se défait ou se refait** : aucun reste d'image quand on la montre ;
+5. **la prendre pendant qu'elle se refait** : tenue tout de suite, sans saut ;
+6. **aucun à-coup** au moment où elle réapparaît ;
+7. **ce qui ne doit pas avoir changé** : sa marche à gauche, sa glissade et sa timidité quand
+   elle guette, l'intro et son glitch ;
+8. **à 40 % et à 140 %** de sa taille ;
+9. **le processeur** pendant un glitch, puis son retour au repos.
+
 **Les bords de l'écran et sa timidité : à regarder à la main** (écrit et testé sans écran le 30
 novembre 2026 ; rien n'a encore été vu en mouvement). Avec une app agrandie sous la barre des
 menus, puis « Changer de place » :
@@ -2960,7 +3007,7 @@ Points à surveiller :
    sans écran le 30 novembre 2026 ; reste à regarder en mouvement). Avant de publier la 0.3.0,
    décidé le 29 et le 30 novembre 2026, dans cet ordre : ~~guetter depuis les bords de l'écran et
    se retirer quand la souris approche~~ (écrit et testé sans écran le 30 novembre 2026 ; reste
-   à regarder en mouvement) ; se téléporter dans un glitch ; venir te chercher quand
+   à regarder en mouvement) ; ~~se téléporter dans un glitch~~ (de même, le même jour) ; venir te chercher quand
    Claude Code attend, et encaisser ses erreurs ; se tourner des deux côtés ; bouger avec son
    élan ; la caresser.
 

@@ -29,6 +29,23 @@
 //! (une déchirure, un tremblement et un double ensemble), et ses bandes couvrent toujours toute la
 //! hauteur de l'image, sans trou ni chevauchement ; deux bandes voisines qui ne bougent ni ne
 //! manquent n'en font qu'une (pas de bord droit dessiné pour rien).
+//!
+//! **Sa téléportation** ([`Glitch::teleport`], décidé le 29 novembre 2026) : quand elle change de
+//! place, elle se défait dans un glitch là où elle est, et se refait de même là où elle va
+//! (`crate::look`). Le même effet, avec les mêmes doubles violet et vert (ce sont ceux de ses propres
+//! dessins), calculé sur **son dessin du moment** (une case de ses planches, ou son dessin d'avant),
+//! jamais sur une image de plus. Il ne le déchire pas de place en place comme le film : toute la
+//! hauteur de son dessin est découpée en bandes ([`TELEPORT_BANDS`] au plus), dont une part de plus
+//! en plus grande manque, dessin après dessin, jusqu'à ce qu'il n'en reste rien ; ses doubles et son
+//! tremblement suivent la force de chaque dessin. Son enveloppe : [`AWAY`] (lisible : d'abord à
+//! peine déchirée, elle entière, puis en lambeaux, puis plus rien) ; à l'envers, elle se refait. Ses
+//! décalages se mesurent sur la hauteur de son dessin (ses cases n'ont pas toutes la même largeur),
+//! bornés par [`teleport_reach`]. **Sa force a sa propre constante**, [`TELEPORT_STRENGTH`] (à zéro,
+//! elle disparaît et apparaît d'un coup), à part de celle du film, [`STRENGTH`], qui ne change rien à
+//! la sienne. Déterministe de même : une graine (celle de sa vie, mêlée à l'image où ce bout de son
+//! trajet a commencé) et le numéro du dessin, rien d'autre. Ses bandes, ses doubles et son tremblement
+//! sont tirés par le même code que ceux du film ; le film, lui, est exactement celui d'avant (une
+//! empreinte de ses glitchs, relevée avant, le vérifie).
 
 use super::Film;
 use crate::roam::Rng;
@@ -81,6 +98,72 @@ pub const BURST: f32 = 0.9;
 /// La graine de ses rafales, et celle de chaque dessin : celle de sa vie, mêlée à ces nombres.
 const BURST_SEED: u64 = 0x7261_6661_6c65;
 const DRAWING_SEED: u64 = 0x676c_6974_6368;
+
+/// **La force de sa téléportation** (voir le module) : la seule constante qui la règle, à part de
+/// celle du film. 1 : l'effet tel qu'écrit ici ; 0 : aucun glitch, elle disparaît là où elle est et
+/// apparaît là où elle va d'un coup (`crate::look`) ; plus de 1 : plus fort, chaque dessin plafonnant
+/// à pleine force (les bornes ne changent pas). Sa part qui manque, dessin après dessin, ne dépend
+/// pas d'elle : c'est la téléportation même.
+pub const TELEPORT_STRENGTH: f32 = 1.0;
+/// Chaque dessin de sa téléportation est tenu tant d'images, comme ses apparitions et ses départs
+/// (`crate::sheets::HOLD`) : 12 par seconde.
+pub const TELEPORT_HOLD: u32 = 2;
+/// Toute la hauteur de son dessin est découpée en tant de bandes au plus (autant que le film : ses
+/// calques sont bornés de même, trois par bande).
+pub const TELEPORT_BANDS: usize = MAX_BANDS;
+/// Leurs hauteurs : chacune tirée entre ces deux poids, puis toutes ramenées à la hauteur du dessin
+/// (la plus fine fait au moins le tiers de la plus haute).
+pub const TELEPORT_ROWS: (f32, f32) = (0.3, 1.0);
+/// Le plus grand décalage d'une de ses bandes, en part de la hauteur de son dessin (à pleine force) :
+/// 27 pixels de ses planches debout, 47 à l'écran à sa taille d'origine sur un écran Retina.
+pub const TELEPORT_SHIFT: f32 = 0.07;
+/// La chance qu'une de ses bandes soit décalée : de la première valeur (force nulle) à la seconde
+/// (pleine force).
+pub const TELEPORT_TORN: (f32, f32) = (0.3, 1.0);
+/// Le décalage de côté de ses doubles, en part de la hauteur de son dessin (à pleine force, comme
+/// ceux du film : il suit la racine de la force).
+pub const TELEPORT_DOUBLE: (f32, f32) = (0.01, 0.03);
+/// Leur décalage vers le haut ou le bas, au plus, en part de la hauteur de son dessin.
+pub const TELEPORT_DOUBLE_RISE: f32 = 0.006;
+/// Son tremblement, au plus : de côté, en hauteur, en part de la hauteur de son dessin (sa chance,
+/// celle du film : [`SHAKE_CHANCE`]).
+pub const TELEPORT_SHAKE: (f32, f32) = (0.025, 0.01);
+/// La graine de chaque dessin de sa téléportation : celle qu'on lui donne, mêlée à ce nombre
+/// (« teleport »).
+const TELEPORT_SEED: u64 = 0x7465_6c65_706f_7274;
+
+/// L'enveloppe de sa téléportation quand elle se défait, dessin par dessin (à l'envers quand elle se
+/// refait) : la force de ses déchirures, de ses doubles et de son tremblement, et la part de ses
+/// bandes qui manque.
+#[derive(Debug, PartialEq)]
+pub struct Dissolve {
+    pub force: &'static [f32],
+    pub gone: &'static [f32],
+}
+
+impl Dissolve {
+    /// Combien de dessins.
+    pub fn len(&self) -> u32 {
+        self.force.len().min(self.gone.len()) as u32
+    }
+
+    /// Jamais vide ([`AWAY`] a six dessins) ; pour `clippy`.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Combien d'images dure un bout de son trajet : chaque dessin tenu [`TELEPORT_HOLD`].
+    pub fn frames(&self) -> u64 {
+        u64::from(self.len() * TELEPORT_HOLD)
+    }
+}
+
+/// Elle se défait (regardés un à un sur ses portraits) : d'abord à peine déchirée, entière, ses
+/// doubles qui apparaissent ; puis déchirée de partout, un peu d'elle qui manque ; puis en lambeaux ;
+/// puis plus rien (le dernier dessin est vide : quand on la cache pendant son trajet, rien d'elle ne
+/// reste à l'écran). Six dessins tenus en deux : une demi-seconde à chaque bout de son trajet.
+pub const AWAY: Dissolve =
+    Dissolve { force: &[0.5, 0.8, 1.0, 1.0, 1.0, 1.0], gone: &[0.0, 0.12, 0.35, 0.6, 0.85, 1.0] };
 
 /// L'enveloppe du glitch d'un film : sa force à chaque dessin de sa feuille, où ses rafales peuvent
 /// tomber, et où son visage doit rester lisible.
@@ -214,6 +297,52 @@ pub fn reach(size: (u32, u32)) -> (i32, i32) {
     (limit(SHIFT, w) + limit(SHAKE.0, w) + limit(DOUBLE.1, w), limit(SHAKE.1, h) + limit(DOUBLE_RISE, h))
 }
 
+/// De même pour sa téléportation, sur son dessin de `size` pixels (tout s'y mesure sur sa hauteur).
+pub fn teleport_reach(size: (u32, u32)) -> (i32, i32) {
+    let h = size.1.max(1);
+    (
+        limit(TELEPORT_SHIFT, h) + limit(TELEPORT_SHAKE.0, h) + limit(TELEPORT_DOUBLE.1, h),
+        limit(TELEPORT_SHAKE.1, h) + limit(TELEPORT_DOUBLE_RISE, h),
+    )
+}
+
+/// Ajoute `band` sous les bandes déjà là : deux bandes voisines qui ne bougent ni ne manquent n'en
+/// font qu'une.
+fn push_band(bands: &mut Vec<Band>, band: Band) {
+    match bands.last_mut() {
+        Some(last) if last.is_plain() && band.is_plain() => last.rows.1 += band.rows.1,
+        _ => bands.push(band),
+    }
+}
+
+/// Ses doubles, le violet à gauche puis le vert à droite, à la force `force`, tirés par `unit` : de
+/// côté, au plus `far` pixels (au moins `near` fois autant), et en hauteur au plus `rise` ; ils
+/// suivent la racine de la force, pour se voir encore quand le reste se tait.
+fn doubles(unit: &mut impl FnMut() -> f32, force: f32, far: i32, near: f32, rise: i32) -> [Double; 2] {
+    let presence = force.sqrt();
+    let opacity = DOUBLE_OPACITY * (force * 3.0).min(1.0).sqrt();
+    let mut double = |color: [u8; 3], side: i32| {
+        let x = side * (far as f32 * presence * (near + (1.0 - near) * unit())).round() as i32;
+        let y = (rise as f32 * presence * (2.0 * unit() - 1.0)).round() as i32;
+        let opacity = if (x, y) == (0, 0) { 0.0 } else { opacity };
+        Double { color, offset: (x, y), opacity }
+    };
+    [double(VIOLET, -1), double(GREEN, 1)]
+}
+
+/// Un tremblement de toute l'image, une fois sur tant (`chance` fois la force), tiré par `unit` : au
+/// plus `most` pixels, de côté et en hauteur.
+fn shaken(unit: &mut impl FnMut() -> f32, force: f32, chance: f32, most: (i32, i32)) -> (i32, i32) {
+    let sign = |u: f32| if u < 0.5 { -1 } else { 1 };
+    if unit() < chance * force {
+        let x = sign(unit()) * (most.0 as f32 * force * (0.5 + 0.5 * unit())).round() as i32;
+        let y = (most.1 as f32 * force * (2.0 * unit() - 1.0)).round() as i32;
+        (x, y)
+    } else {
+        (0, 0)
+    }
+}
+
 impl Glitch {
     /// Aucun glitch, sur une image de `size` pixels : une seule bande, toute l'image.
     pub fn none(size: (u32, u32)) -> Self {
@@ -276,11 +405,6 @@ impl Glitch {
         cuts.sort_by_key(|band| band.rows.0);
         // toute la hauteur, de haut en bas : ce qui reste entre elles ne bouge pas
         let mut bands: Vec<Band> = Vec::with_capacity(MAX_BANDS);
-        let mut push = |band: Band| match bands.last_mut() {
-            // deux bandes qui ne bougent pas n'en font qu'une
-            Some(last) if last.is_plain() && band.is_plain() => last.rows.1 += band.rows.1,
-            _ => bands.push(band),
-        };
         let mut y = 0;
         for cut in cuts {
             let start = cut.rows.0.max(y);
@@ -289,38 +413,105 @@ impl Glitch {
                 continue;
             }
             if start > y {
-                push(Band { rows: (y, start - y), shift: 0, missing: false });
+                push_band(&mut bands, Band { rows: (y, start - y), shift: 0, missing: false });
             }
-            push(Band { rows: (start, end - start), ..cut });
+            push_band(&mut bands, Band { rows: (start, end - start), ..cut });
             y = end;
         }
         if y < h {
-            push(Band { rows: (y, h - y), shift: 0, missing: false });
+            push_band(&mut bands, Band { rows: (y, h - y), shift: 0, missing: false });
         }
 
-        // ses doubles : le violet à gauche, le vert à droite ; ils suivent la racine de la force,
-        // pour se voir encore quand le reste se tait
-        let presence = force.sqrt();
-        let opacity = DOUBLE_OPACITY * (force * 3.0).min(1.0).sqrt();
-        let near = DOUBLE.0 / DOUBLE.1;
-        let mut double = |color: [u8; 3], side: i32| {
-            let x =
-                side * (limit(DOUBLE.1, w) as f32 * presence * (near + (1.0 - near) * unit())).round() as i32;
-            let y = (limit(DOUBLE_RISE, h) as f32 * presence * (2.0 * unit() - 1.0)).round() as i32;
-            let opacity = if (x, y) == (0, 0) { 0.0 } else { opacity };
-            Double { color, offset: (x, y), opacity }
-        };
-        let doubles = [double(VIOLET, -1), double(GREEN, 1)];
-
+        // ses doubles : le violet à gauche, le vert à droite
+        let doubles =
+            doubles(&mut unit, force, limit(DOUBLE.1, w), DOUBLE.0 / DOUBLE.1, limit(DOUBLE_RISE, h));
         // un tremblement de toute l'image, sur certains dessins
-        let shake = if unit() < SHAKE_CHANCE * force {
-            let x = sign(unit()) * (limit(SHAKE.0, w) as f32 * force * (0.5 + 0.5 * unit())).round() as i32;
-            let y = (limit(SHAKE.1, h) as f32 * force * (2.0 * unit() - 1.0)).round() as i32;
-            (x, y)
-        } else {
-            (0, 0)
-        };
+        let shake = shaken(&mut unit, force, SHAKE_CHANCE, (limit(SHAKE.0, w), limit(SHAKE.1, h)));
         Self { force, shake, bands, doubles }
+    }
+
+    /// Le dessin n° `drawing` de sa téléportation ([`AWAY`] : 0, à peine déchirée ; le dernier, plus
+    /// rien), sur son dessin du moment de `size` pixels, tiré avec la graine `seed`, à la force
+    /// `strength` ([`TELEPORT_STRENGTH`] dans l'app) : la force du dessin dans l'enveloppe, fois
+    /// `strength`, plafonnée à 1. Toute la hauteur découpée en bandes, dont exactement la part de
+    /// l'enveloppe manque (arrondie au nombre de bandes) ; les autres décalées de côté au hasard,
+    /// d'autant plus souvent et plus loin que la force est grande ; ses doubles et son tremblement
+    /// comme ceux du film, mesurés sur sa hauteur. Un numéro au-delà de l'enveloppe vaut son dernier
+    /// dessin.
+    pub fn teleport(drawing: u32, size: (u32, u32), seed: u64, strength: f32) -> Self {
+        let step = drawing.min(AWAY.len().saturating_sub(1)) as usize;
+        let strength = if strength.is_nan() { 0.0 } else { strength.max(0.0) };
+        let force = (AWAY.force[step] * strength).min(1.0);
+        let gone = AWAY.gone[step].clamp(0.0, 1.0);
+        if force <= 0.0 && gone <= 0.0 {
+            return Self::none(size);
+        }
+        let h = size.1.max(1);
+        let mut rng = Rng::new(seed ^ TELEPORT_SEED ^ u64::from(drawing).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let mut unit = move || rng.unit() as f32;
+
+        // toute sa hauteur, découpée en bandes de hauteurs tirées au sort
+        let count = TELEPORT_BANDS.min(h as usize);
+        let weights: Vec<f32> =
+            (0..count).map(|_| TELEPORT_ROWS.0 + (TELEPORT_ROWS.1 - TELEPORT_ROWS.0) * unit()).collect();
+        let total: f32 = weights.iter().sum();
+        let mut edges = Vec::with_capacity(count + 1);
+        edges.push(0u32);
+        let mut sum = 0.0;
+        for weight in &weights {
+            sum += weight;
+            edges.push(((sum / total) * h as f32).round().clamp(0.0, h as f32) as u32);
+        }
+        edges[count] = h;
+        // celles qui manquent : exactement la part de l'enveloppe, tirées au sort
+        let missing_count = ((gone * count as f32).round() as usize).min(count);
+        let mut order: Vec<(f32, usize)> = (0..count).map(|index| (unit(), index)).collect();
+        order.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut missing = vec![false; count];
+        for &(_, index) in &order[..missing_count] {
+            missing[index] = true;
+        }
+        // les autres, décalées de côté au hasard
+        let torn = TELEPORT_TORN.0 + (TELEPORT_TORN.1 - TELEPORT_TORN.0) * force;
+        let reach = limit(TELEPORT_SHIFT, h) as f32;
+        let mut bands: Vec<Band> = Vec::with_capacity(count);
+        for index in 0..count {
+            // trois tirages par bande, toujours : la suite ne dépend pas de ce qui manque
+            let (chance, side, length) = (unit(), unit(), unit());
+            let rows = (edges[index], edges[index + 1].saturating_sub(edges[index]));
+            if rows.1 == 0 {
+                continue;
+            }
+            let shift = if missing[index] || force <= 0.0 || chance >= torn {
+                0
+            } else {
+                let side = if side < 0.5 { -1 } else { 1 };
+                side * (reach * force * (0.3 + 0.7 * length)).round() as i32
+            };
+            push_band(&mut bands, Band { rows, shift, missing: missing[index] });
+        }
+
+        // ses doubles (aucun quand il ne reste rien d'elle), et son tremblement
+        let near = TELEPORT_DOUBLE.0 / TELEPORT_DOUBLE.1;
+        let doubles = if gone >= 1.0 {
+            Double::NONE
+        } else {
+            doubles(&mut unit, force, limit(TELEPORT_DOUBLE.1, h), near, limit(TELEPORT_DOUBLE_RISE, h))
+        };
+        let shake =
+            shaken(&mut unit, force, SHAKE_CHANCE, (limit(TELEPORT_SHAKE.0, h), limit(TELEPORT_SHAKE.1, h)));
+        Self { force, shake, bands, doubles }
+    }
+
+    /// Rien d'elle ne se voit : toutes ses bandes manquent.
+    pub fn is_empty(&self) -> bool {
+        self.bands.iter().all(|band| band.missing)
+    }
+
+    /// La part de la hauteur de l'image qui se voit encore (ses bandes qui ne manquent pas), de 0 à 1.
+    pub fn shown(&self, size: (u32, u32)) -> f32 {
+        let rows: u32 = self.bands.iter().filter(|band| !band.missing).map(|band| band.rows.1).sum();
+        rows as f32 / size.1.max(1) as f32
     }
 
     /// Ce que ses déchirures et ses bandes manquantes dérangent de l'image, de 0 à 1 environ : la
@@ -564,5 +755,197 @@ mod tests {
         assert!(one > 300 && two > 200, "{one} {two}");
         // au-delà de sa feuille, rien
         assert_eq!(UP_CLOSE.at(99, 0), 0.0);
+    }
+
+    /// Ses cases debout et assises, larges ou non, et son dessin d'avant (420 px de haut) ; et des
+    /// tailles qui n'existent pas, pour les bornes.
+    const HER: [(u32, u32); 6] = [(116, 384), (148, 384), (288, 384), (220, 420), (3, 2), (1, 1)];
+
+    #[test]
+    fn her_teleport_comes_apart_from_whole_to_nothing_in_half_a_second() {
+        // l'enveloppe : six dessins tenus en deux, de plus en plus forts, de plus en plus absents
+        assert_eq!((AWAY.len(), AWAY.frames(), TELEPORT_HOLD), (6, 12, 2));
+        assert!(!AWAY.is_empty() && AWAY.force.len() == AWAY.gone.len());
+        assert!(AWAY.force.windows(2).all(|pair| pair[0] <= pair[1]));
+        assert!(AWAY.gone.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!((AWAY.gone[0], AWAY.gone[5]), (0.0, 1.0));
+        let size = HER[0];
+        let mut shown = [0.0f32; 6];
+        let mut tears = [0usize; 6];
+        let mut doubled = [0usize; 6];
+        let seeds = 500u64;
+        for seed in 0..seeds {
+            for drawing in 0..AWAY.len() {
+                let glitch = Glitch::teleport(drawing, size, seed, TELEPORT_STRENGTH);
+                let at = drawing as usize;
+                shown[at] += glitch.shown(size) / seeds as f32;
+                if drawing == 0 {
+                    assert!(glitch.bands.iter().all(|band| !band.missing), "graine {seed} : entière");
+                }
+                tears[at] += glitch.bands.iter().filter(|band| band.shift != 0).count();
+                doubled[at] += usize::from(glitch.doubles.iter().any(|double| double.opacity > 0.0));
+            }
+        }
+        println!("ce qui se voit d'elle, dessin par dessin : {shown:?} ; déchirures : {tears:?}");
+        // d'abord entière et déchirée, ses doubles là : on voit que c'est elle qui se défait
+        assert!((shown[0] - 1.0).abs() < 1e-4, "{shown:?}");
+        assert!(tears[0] as u64 > 3 * seeds && doubled[0] as u64 == seeds, "{tears:?} {doubled:?}");
+        // puis de moins en moins d'elle, puis plus rien
+        assert!(shown.windows(2).all(|pair| pair[1] < pair[0]), "{shown:?}");
+        assert!(shown[2] > 0.5 && shown[4] < 0.3, "{shown:?}");
+        assert_eq!((shown[5], doubled[5]), (0.0, 0));
+        for seed in 0..seeds {
+            let last = Glitch::teleport(5, size, seed, TELEPORT_STRENGTH);
+            assert!(last.is_empty() && !last.is_still(), "rien d'elle, et pas l'image telle quelle");
+            // au-delà de l'enveloppe : son dernier dessin
+            assert!(Glitch::teleport(99, size, seed, TELEPORT_STRENGTH).is_empty());
+        }
+    }
+
+    #[test]
+    fn her_teleport_is_bounded_and_its_bands_cover_her_drawing_without_gap_or_overlap() {
+        let mut most = 0;
+        for size in HER {
+            let (reach_x, reach_y) = teleport_reach(size);
+            for seed in 0..200u64 {
+                for strength in [TELEPORT_STRENGTH, 0.4, 5.0] {
+                    for drawing in 0..AWAY.len() {
+                        let glitch = Glitch::teleport(drawing, size, seed, strength);
+                        let at = format!("{size:?}, graine {seed}, force {strength}, dessin {drawing}");
+                        assert!((0.0..=1.0).contains(&glitch.force), "{at}");
+                        assert!(!glitch.bands.is_empty() && glitch.bands.len() <= TELEPORT_BANDS, "{at}");
+                        most = most.max(glitch.bands.len());
+                        let mut y = 0;
+                        for band in &glitch.bands {
+                            assert_eq!(band.rows.0, y, "{at} : sans trou ni chevauchement");
+                            assert!(band.rows.1 > 0, "{at}");
+                            y += band.rows.1;
+                            assert!(band.shift.abs() <= limit(TELEPORT_SHIFT, size.1), "{at} : {band:?}");
+                            assert!(
+                                !(band.missing && band.shift != 0),
+                                "{at} : une bande manquante ne bouge pas"
+                            );
+                        }
+                        assert_eq!(y, size.1, "{at} : toute la hauteur");
+                        for pair in glitch.bands.windows(2) {
+                            assert!(
+                                !(pair[0].is_plain() && pair[1].is_plain()),
+                                "{at} : deux bandes immobiles"
+                            );
+                        }
+                        for (index, double) in glitch.doubles.iter().enumerate() {
+                            assert_eq!(double.color, [VIOLET, GREEN][index], "{at}");
+                            assert!((0.0..=1.0).contains(&double.opacity), "{at}");
+                            let side = if index == 0 { -1 } else { 1 };
+                            assert!(double.offset.0 * side >= 0, "{at} : {double:?}");
+                        }
+                        let widest = glitch.bands.iter().map(|band| band.shift.abs()).max().unwrap_or(0)
+                            + glitch.shake.0.abs()
+                            + glitch.doubles.iter().map(|double| double.offset.0.abs()).max().unwrap_or(0);
+                        let tallest = glitch.shake.1.abs()
+                            + glitch.doubles.iter().map(|double| double.offset.1.abs()).max().unwrap_or(0);
+                        assert!(widest <= reach_x && tallest <= reach_y, "{at}");
+                    }
+                }
+            }
+        }
+        assert_eq!(most, TELEPORT_BANDS, "toute la hauteur, découpée au plus fin");
+        // et jusqu'à ses bornes, mesurées sur la hauteur de son dessin (pas sur sa largeur, plus
+        // étroite) : à pleine force, ses déchirures, ses doubles et son tremblement vont presque
+        // jusqu'au bout, et ses doubles jamais moins que leur plus près
+        for size in &HER[..4] {
+            let h = size.1;
+            let (mut shift, mut double, mut shake) = (0, 0, 0);
+            for seed in 0..300u64 {
+                for drawing in 1..AWAY.len() - 1 {
+                    let glitch = Glitch::teleport(drawing, *size, seed, TELEPORT_STRENGTH);
+                    shift = shift.max(glitch.bands.iter().map(|band| band.shift.abs()).max().unwrap_or(0));
+                    shake = shake.max(glitch.shake.0.abs());
+                    for found in glitch.doubles {
+                        double = double.max(found.offset.0.abs());
+                        if glitch.force >= 1.0 {
+                            let nearest = (TELEPORT_DOUBLE.0 * h as f32).floor() as i32;
+                            assert!(found.offset.0.abs() >= nearest, "{size:?}, graine {seed} : {found:?}");
+                        }
+                    }
+                }
+            }
+            let near_end = |found: i32, most: i32| found * 10 >= most * 9;
+            assert!(near_end(shift, limit(TELEPORT_SHIFT, h)), "{size:?} : {shift}");
+            assert!(near_end(double, limit(TELEPORT_DOUBLE.1, h)), "{size:?} : {double}");
+            assert!(near_end(shake, limit(TELEPORT_SHAKE.0, h)), "{size:?} : {shake}");
+        }
+        // ses cases debout : 27 pixels de côté au plus pour une bande, 49 en tout
+        assert_eq!(teleport_reach(HER[0]), (27 + 10 + 12, 4 + 2));
+    }
+
+    #[test]
+    fn her_teleport_is_the_same_for_the_same_seed_and_drawing_and_its_strength_is_its_own() {
+        for seed in [0u64, 3, 1_763_900_000_000_000_123] {
+            for drawing in 0..AWAY.len() {
+                let one = Glitch::teleport(drawing, HER[0], seed, TELEPORT_STRENGTH);
+                assert_eq!(one, Glitch::teleport(drawing, HER[0], seed, TELEPORT_STRENGTH));
+            }
+        }
+        // chaque dessin tire son propre hasard : ses bandes ne sont pas découpées aux mêmes lignes
+        // d'un dessin à l'autre (le dernier, où toutes manquent, les montre toutes)
+        let mut same = 0;
+        for seed in 0..200u64 {
+            let lines = |glitch: &Glitch| glitch.bands.iter().map(|band| band.rows.0).collect::<Vec<_>>();
+            let all = lines(&Glitch::teleport(5, HER[0], seed, 1.0));
+            for drawing in 2..5 {
+                let some = lines(&Glitch::teleport(drawing, HER[0], seed, 1.0));
+                same += usize::from(some.iter().all(|line| all.contains(line)));
+            }
+        }
+        assert!(same < 30, "{same} dessins sur 600 découpés comme le dernier");
+        // d'une graine à l'autre, et d'un dessin au suivant, un autre glitch
+        assert_ne!(Glitch::teleport(1, HER[0], 1, 1.0), Glitch::teleport(1, HER[0], 2, 1.0));
+        assert_ne!(Glitch::teleport(1, HER[0], 1, 1.0), Glitch::teleport(2, HER[0], 1, 1.0));
+        // sa force : à zéro, rien ne bouge (sa part qui manque, c'est la téléportation même) ; au-delà
+        // de 1, plafonnée ; pas un nombre, comme zéro
+        for drawing in 0..AWAY.len() {
+            for strength in [0.0, -2.0, f32::NAN] {
+                let calm = Glitch::teleport(drawing, HER[0], 5, strength);
+                assert!(calm.bands.iter().all(|band| band.shift == 0) && calm.shake == (0, 0));
+                assert!(calm.doubles.iter().all(|double| double.opacity == 0.0));
+                assert_eq!(calm.shown(HER[0]), Glitch::teleport(drawing, HER[0], 5, 1.0).shown(HER[0]));
+            }
+            assert_eq!(
+                Glitch::teleport(drawing, HER[0], 5, 9.0).force,
+                1.0f32.min(9.0 * AWAY.force[drawing as usize])
+            );
+        }
+        assert_eq!(
+            Glitch::teleport(0, HER[0], 5, 0.0),
+            Glitch::none(HER[0]),
+            "entière : l'image telle quelle"
+        );
+        // le film ne dépend pas de sa force, ni elle de celle du film
+        assert_eq!(TELEPORT_STRENGTH, 1.0);
+        assert_eq!(STRENGTH, 1.0);
+    }
+
+    /// L'empreinte (FNV-1a sur 64 bits) d'un texte.
+    fn fingerprint(text: &str) -> u64 {
+        text.bytes()
+            .fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3))
+    }
+
+    /// Le glitch du film n'a pas changé d'un pixel quand sa téléportation est venue s'ajouter à ce
+    /// module : chacun de ses dessins, pour 64 graines et trois forces, décrit exactement comme avant
+    /// (l'empreinte relevée le 30 novembre 2026 sur le code d'avant, `b9b0c9c`). La façon dont l'app
+    /// le dessine est vérifiée de même dans `intro_view`, et ses portraits, pixel à pixel.
+    #[test]
+    fn the_film_glitch_is_exactly_what_it_was_before_her_teleport() {
+        let mut all = String::new();
+        for seed in 0..64u64 {
+            for strength in [STRENGTH, 0.5, 3.0] {
+                for glitch in glitches(seed, strength) {
+                    all.push_str(&format!("{glitch:?}"));
+                }
+            }
+        }
+        assert_eq!((fingerprint(&all), all.len()), (0xf564_63c5_31ab_66f2, 1_896_670));
     }
 }

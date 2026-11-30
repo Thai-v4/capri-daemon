@@ -30,10 +30,13 @@
 //! ce qu'elle a à dire ou à montrer (`Busy::showing`, de `BannerView::has_something`).
 //!
 //! Le journal n'en dit que ce qu'elle décide et des nombres (« elle change de place : 4 bords
-//! possibles »), jamais rien d'une fenêtre.
+//! possibles », et la façon de son trajet : « dans un glitch », « par les dessins de son
+//! artiste »), jamais rien d'une fenêtre.
 
 use capri_claude::Tone;
 use capri_core::look::Look;
+#[cfg(test)]
+use capri_core::look::Way;
 use capri_core::perch::{Lurk, LurkStature, Seen, Stature, Support};
 use capri_core::roam::{Busy, Choice, Event, Hold, Roamer, World};
 use capri_core::{Capri, Rect, Vec2};
@@ -176,9 +179,9 @@ fn tell(event: Event) -> Option<(&'static str, Tone)> {
         )
     };
     match event {
-        Event::Leaves { to, benches: count, flanks, edges, asked, walking } => {
+        Event::Leaves { to, benches: count, flanks, edges, asked, walking, way } => {
             log::info!(
-                "elle change de place{} : {}, {}, {}, {}",
+                "elle change de place{} : {}, {}, {}, {}{}",
                 if asked { " (demandé)" } else { "" },
                 benches(count),
                 sides(flanks),
@@ -188,7 +191,8 @@ fn tell(event: Event) -> Option<(&'static str, Tone)> {
                     (Choice::Flank(lurk), _) => format!("elle va {}", lurking(&lurk)),
                     (_, true) => "elle va en marchant ailleurs en bas de l'écran".to_owned(),
                     (_, false) => "elle va se tenir debout en bas de l'écran".to_owned(),
-                }
+                },
+                way.map_or_else(String::new, |way| format!(", {}", way.describe()))
             );
             None
         }
@@ -286,10 +290,26 @@ mod tests {
                 flanks: 0,
                 edges: 2,
                 asked: true,
-                walking: true
+                walking: true,
+                way: None
             }),
             None
         );
+        for way in [None, Some(Way::Glitch), Some(Way::Drawn)] {
+            let leaves = Event::Leaves {
+                to: Choice::Floor(Vec2::ZERO),
+                benches: 1,
+                flanks: 0,
+                edges: 0,
+                asked: false,
+                walking: false,
+                way,
+            };
+            assert_eq!(tell(leaves), None, "{way:?}");
+        }
+        // la façon de son trajet, pour le journal : rien d'autre que nos mots
+        assert_eq!(Way::Glitch.describe(), "dans un glitch");
+        assert_eq!(Way::Drawn.describe(), "par les dessins de son artiste");
         assert_eq!(tell(Event::TurnedBack), None);
         assert_eq!(tell(Event::Halted), None);
         assert_eq!(tell(Event::Fidgeted), None);

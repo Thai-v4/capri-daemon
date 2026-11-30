@@ -116,10 +116,11 @@ des fenêtres : chaque dessin dure 41,7 ms à 2 ms près, et le processeur passe
 treizième (sans bord où s'asseoir ni côté de fenêtre, elle guette depuis un bord de l'écran ou
 va debout, au sort ; et elle est timide : la souris qui s'approche pendant qu'elle guette la
 fait se retirer et ressortir ailleurs) est écrit et testé sans écran le même jour, relu à part
-puis corrigé ; pas regardé en mouvement. À écrire ensuite, dans cet ordre : le onzième (se
-téléporter dans un glitch calculé sur son dessin du moment : il **remplace** son effacement
-debout, où se montre son ancien dessin, et se tire au sort une fois sur deux assise ; son rythme
-ne change pas) ; le quatorzième (venir près du curseur quand Claude Code attend une réponse, et
+puis corrigé ; pas regardé en mouvement. Le onzième (elle se téléporte dans un
+glitch calculé sur son dessin du moment : il **remplace** son effacement quand elle change de
+place debout, où se montrait son ancien dessin, et se tire au sort une fois sur deux d'un bord à
+un autre ; son rythme ne change pas) est écrit et testé sans écran le même jour, relu à part
+puis corrigé ; pas regardé en mouvement. À écrire ensuite, dans cet ordre : le quatorzième (venir près du curseur quand Claude Code attend une réponse, et
 un gros glitch quand une de ses commandes échoue) ; le septième (se tourner des deux côtés, avec
 les planches retournées de son artiste) ; le douzième (bouger avec son élan : penchée quand on
 la lance, quand elle vole, un peu quand elle flotte) ; le quinzième (la caresser : un va-et-vient
@@ -178,7 +179,16 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   (ce ne sont pas le même dessin : ni fondu ni interpolation), `leave` avant que la fenêtre ne se
   cache ; montrée pendant qu'elle s'efface, ou cachée pendant qu'elle apparaît, l'animation est
   rejouée à l'envers depuis le dessin où elle en est ; assise, `perch_leave` et `perch_arrive` ;
-  sans ses planches de vie, tout est immédiat, comme avant. `body` ne connaît que son image
+  sans ses planches de vie, tout est immédiat, comme avant. Depuis le lot 11, **un changement
+  de place se fait dans un glitch** (`Way`, `Teleport`, `Clip::Glitch`, `Picture::glitch` ;
+  `Look::travel(…, way)`, `set_seed`) : son dessin du moment, figé, se défait là où elle est et
+  se refait là où elle va. Debout à un bout du trajet, toujours ; d'un bord à un autre (ou entre
+  un bord et un côté où elle guette), selon la façon tirée par `roam` (`GLITCH_SEATED` : une
+  fois sur deux, d'un hasard à part, `WAY_SEED`, qui ne touche pas à celui de ses départs) :
+  le glitch, ou `perch_leave` et `perch_arrive`. `arrive` et `leave` ne servent plus qu'à la
+  masquer, à la montrer et au lancement : seuls ces cas restent immédiats sans ses planches de
+  vie. Ramenée pendant son glitch (on lui parle, on la cache puis la montre), il se rejoue à
+  l'envers et sa boucle reprend au dessin où elle s'était figée, debout comme assise. `body` ne connaît que son image
   debout, le point posé sur le bord (`Capri::seat`), combien d'images dure son départ, et le tour
   que partagent son flottement et sa boucle debout (`Capri::tour`, `still`, `unstill` : arrêté
   pendant qu'elle apparaît ou s'efface, il reprend où il s'était arrêté). Et son trajet d'une
@@ -241,7 +251,13 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   à la fin, léger quand son visage est à la vitre, une ou deux rafales) et **une seule constante
   qui règle le tout** (`STRENGTH` ; à zéro, la toile se dessine d'un seul tenant, exactement
   comme avant). Déterministe : la graine de sa vie et le numéro du dessin, rien d'autre ; il ne
-  change donc qu'avec le dessin. `Look::hide_unseen` la cache avant qu'elle ne soit apparue.
+  change donc qu'avec le dessin. Le même module porte **le glitch de sa téléportation**
+  (`Glitch::teleport` ; l'enveloppe `AWAY` : 6 dessins tenus deux images, une demi-seconde à
+  chaque bout, d'entière mais déchirée à plus rien ; `TELEPORT_STRENGTH`, sa constante à elle,
+  et les `TELEPORT_*` ; `teleport_reach`) : toute la hauteur de son dessin en 13 bandes au
+  plus, tirées à nouveau à chaque dessin, avec les doubles du film ; son dernier dessin est
+  vide, pour qu'aucune image ne reste. Le glitch du film n'en est pas changé d'un pixel (deux
+  empreintes figées en essais). `Look::hide_unseen` la cache avant qu'elle ne soit apparue.
   Et `scale` : **sa taille**, choisie par l'utilisateur, est une échelle `Scale` rapportée à sa
   hauteur **debout** d'origine (300 points pour sa silhouette, `stand::STATURE`, pas pour la case),
   de 40 % à 140 % (borne choisie pour son dessin d'avant, agrandi 2 fois à 140 % sur un écran
@@ -431,7 +447,9 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   de découpe du rendu (`set_scissor_rect`, ramené dans la surface ; une découpe vide n'est pas
   dessinée) ; `Turn::NONE` et `Keep::ALL`, les valeurs par défaut, rendent exactement le
   résultat d'avant. `settle` ne garde que `SLOTS_KEPT` jeux de réglages : les
-  calques du film ne coûtent plus rien ensuite. `Offscreen` fait le même rendu dans une image en mémoire, pour les essais.
+  calques du film ne coûtent plus rien ensuite. `Renderer::trim` les lâche **sans attendre** la
+  carte graphique : il sert à la fin d'un glitch, quand elle est à l'écran ; `settle`, qui attend,
+  reste pour les moments où plus rien ne se dessine. `Offscreen` fait le même rendu dans une image en mémoire, pour les essais.
   Couleurs prémultipliées de bout en bout.
 - Les appels système et l'`unsafe` lié à l'OS vivent dans **deux crates, et nulle part
   ailleurs** : `capri-platform` (la fenêtre, la voix, le micro, le trousseau, la liste des
@@ -564,7 +582,8 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   (la case « Vivre sa vie » de son menu, cochée par défaut ; la ligne « Changer de place » la
   fait partir sur un geste, case cochée ou non).
   `intro_view` joue le film de l'intro (`capri_core::intro` en donne la feuille et le glitch,
-  que `film_layers` traduit en calques : au plus 39 ; les entrées passent par `look`) : un thread
+  que `film_layers` traduit en calques : au plus 39, par `glitch_layers` et `Part`, qui servent
+  aussi à `figure::with_glitch` pour sa téléportation ; les entrées passent par `look`) : un thread
   « capri-intro »
   décode une image à la fois, à la demande (`assets::intro`, qui ne lit d'abord que les en-têtes),
   la boucle la peint sur une seule toile de la carte graphique et ne bloque jamais sur un
@@ -867,7 +886,8 @@ une fausse commande `security` placée en tête du `PATH`.
   sans leur prêter un auteur. **Jamais une image que ce dépôt crédite à quelqu'un d'autre**
   (`click.png`, `form.png`, l'intro « Peek », les emotes) : une attribution se vérifie dans son
   README, sa licence et l'historique du fichier, pas de mémoire. Sans ses planches de vie, elle
-  apparaît et disparaît d'un coup. Les 22 images de son intro « de tout près » (`assets/capri/intro/`,
+  apparaît et disparaît d'un coup quand on la masque, qu'on la montre et au lancement ; ses
+  changements de place, eux, se font dans un glitch calculé sur son dessin du moment. Les 22 images de son intro « de tout près » (`assets/capri/intro/`,
   l'intro « Up close » de ce dépôt) en viennent aussi, sans auteur nommé non plus, par la même
   décision. Les neuf gros plans de l'intro de mochiiwuff (`intro-*.webp`, téléchargés
   depuis le début) ne servent pas : une intro, « le coucou », les a joués quelques heures, d'un
@@ -877,7 +897,7 @@ une fausse commande `security` placée en tête du `PATH`.
   planche absente, illisible ou refusée par la carte graphique ne fait jamais planter, sa pose
   revient à son dessin d'avant (`look::Wardrobe`), et chaque combinaison (debout, assise, vie :
   les huit) est testée ; chacune des sept planches de ses gestes est facultative à part (sans
-  `dangle`, elle est tenue comme avant ; sans `walk`, elle s'efface et réapparaît ; sans les
+  `dangle`, elle est tenue comme avant ; sans `walk`, elle se téléporte ; sans les
   autres, rien ne se joue), toutes leurs combinaisons essayées.
   Dans un worktree sans images, utiliser `CAPRI_ASSETS=/chemin/vers/assets`.
 - **Une `Capri.app` qui contient les images ne se distribue jamais** : ni téléversée, ni publiée,
@@ -1137,8 +1157,9 @@ une fausse commande `security` placée en tête du `PATH`.
   qu'après `SEATED`. Sur une demande (« Changer de place »), sans autre bord, elle va debout.
   Ses durées sont des constantes nommées, pas des réglages. Limite connue : ses propres panneaux
   ne cachent pas les bords (`perch::sift` écarte ses fenêtres ; les compter pour ce qu'elles
-  cachent la ferait aussi quitter un bord que ses réglages recouvrent : pas décidé). Elle préfère être assise : d'un bord à l'autre on ne voit que son nouveau dessin, et
-  `arrive` et `leave` montrent l'ancien. Le hasard vient d'une graine prise à l'horloge du
+  cachent la ferait aussi quitter un bord que ses réglages recouvrent : pas décidé). Elle préfère être assise. Un changement de place ne montre plus son ancien dessin : debout à
+  un bout du trajet, elle se téléporte dans un glitch ; d'un bord à un autre, une fois sur deux
+  dans un glitch, une fois sur deux par les dessins de son artiste. Le hasard vient d'une graine prise à l'horloge du
   système au lancement, jamais écrite ; les essais ont des graines fixes. Aucun réveil de la
   boucle ni thread de plus : à chaque pas, elle compare une heure (le seul thread de sa vie
   est celui qui charge ses planches de repos, le temps du chargement). Le journal n'en dit que ce
@@ -1154,7 +1175,13 @@ une fausse commande `security` placée en tête du `PATH`.
   une glissade finit toujours, et prise, le point tenu reste sous le curseur ; depuis les bords
   de l'écran et sa timidité : ce qui se voit d'elle dans la part libre de l'écran, jamais trois
   dérobades de suite, son attente derrière un bord bornée, une prise réussit toujours quand le
-  curseur est sur elle, et debout reste tiré quand elle peut guetter). Après un
+  curseur est sur elle, et debout reste tiré quand elle peut guetter ; depuis sa téléportation :
+  un glitch finit toujours, jamais de glitch quand elle est là, jamais `arrive` ni `leave`
+  pendant un trajet, un départ debout toujours dans un glitch). Et
+  `cargo test -p capri-core --test rythme` après tout changement de la durée d'un trajet, de
+  `look` ou de `roam` : pour des graines fixes, ses places et la durée de chacune de ses haltes
+  sont celles d'avant le lot 11 (les instants, eux, ont bougé avec la durée des trajets : une
+  demi-seconde à chaque bout). Après un
   changement de l'inclinaison ou de la coupe d'un calque :
   `cargo test --release -p capri-render gpu_tests -- --ignored` (la vraie carte graphique) et
   les portraits. Ses gestes en font partie : debout et libre, elle marche au

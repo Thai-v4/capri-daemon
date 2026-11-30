@@ -172,9 +172,10 @@ impl Tint {
 /// La force de la copie violette du dessin d'avant et du bandeau.
 pub const GHOST: f32 = 0.55;
 
-/// Combien de jeux de réglages (un par dessin d'une image) [`Renderer::settle`] garde : de quoi
-/// dessiner Capri, sa bouche et son bandeau sans en recréer. Ceux de l'intro (ses bandes et leurs
-/// doubles : 39 au plus, `capri_core::intro::glitch::MAX_BANDS` fois trois) sont rendus avec elle.
+/// Combien de jeux de réglages (un par dessin d'une image) [`Renderer::settle`] et
+/// [`Renderer::trim`] gardent : de quoi dessiner Capri, sa bouche et son bandeau sans en recréer.
+/// Ceux de l'intro et du glitch de sa téléportation (leurs bandes et leurs doubles : 39 au plus,
+/// `capri_core::intro::glitch::MAX_BANDS` fois trois) sont rendus avec eux.
 pub const SLOTS_KEPT: usize = 4;
 
 /// Ce qu'attend au plus [`Renderer::settle`] : la carte graphique finit en quelques millisecondes
@@ -336,9 +337,18 @@ impl Renderer {
     /// Attend que la carte graphique ait fini ce qui lui a été soumis ([`SETTLE`] au plus), et rend
     /// tout de suite ce qu'elle ne tient plus : les images lâchées, les copies faites. Sinon, wgpu
     /// ne le fait qu'à la soumission suivante, et une fenêtre cachée n'en fait plus aucune. Les
-    /// jeux de réglages de plus que [`SLOTS_KEPT`] sont lâchés aussi (recréés au besoin).
+    /// jeux de réglages de plus que [`SLOTS_KEPT`] sont lâchés aussi (recréés au besoin). Il attend :
+    /// seulement quand plus rien ne va se dessiner.
     pub fn settle(&mut self) {
         self.painter.settle();
+    }
+
+    /// Lâche les jeux de réglages de plus que [`SLOTS_KEPT`] (recréés au besoin), **sans attendre**
+    /// la carte graphique : ce qu'une soumission en cours lit encore, wgpu le garde jusqu'à ce
+    /// qu'elle soit finie, et le rend à une soumission suivante. Pour quand elle reste à l'écran (la
+    /// fin du glitch de sa téléportation) : la boucle n'attend jamais.
+    pub fn trim(&mut self) {
+        self.painter.trim();
     }
 
     /// Ce que pèsent les images confiées, en octets de mémoire graphique (le bandeau à part).
@@ -526,10 +536,14 @@ impl Painter {
         }
     }
 
-    fn settle(&mut self) {
-        // ceux d'une intro (ses bandes) ne servent plus ; wgpu garde ce qu'une soumission en cours
-        // lit encore, jusqu'à ce qu'elle soit finie
+    fn trim(&mut self) {
+        // ceux d'une intro, ou du glitch de sa téléportation (leurs bandes), ne servent plus ; wgpu
+        // garde ce qu'une soumission en cours lit encore, jusqu'à ce qu'elle soit finie
         self.slots.truncate(SLOTS_KEPT);
+    }
+
+    fn settle(&mut self) {
+        self.trim();
         let wait = wgpu::PollType::Wait { submission_index: None, timeout: Some(SETTLE) };
         if let Err(err) = self.device.poll(wait) {
             log::debug!("carte graphique pas encore libre : {err}");
@@ -712,6 +726,10 @@ impl Offscreen {
 
     pub fn settle(&mut self) {
         self.painter.settle();
+    }
+
+    pub fn trim(&mut self) {
+        self.painter.trim();
     }
 
     pub fn set_banner(&mut self, image: Option<SpriteImage<'_>>) -> Result<(), RenderError> {
@@ -1158,6 +1176,15 @@ mod gpu_tests {
         assert!(pixels.iter().all(|&byte| byte == 0));
     }
 
+    /// Les essais qui pèsent la mémoire du processus, et celui qui soumet et attend la carte
+    /// graphique sans arrêt (`trimming_…`, qui libère ce qu'ils mesurent), ne tournent jamais en même
+    /// temps : chacun prend ce verrou. Un essai qui échoue ne le laisse pas inutilisable.
+    static WEIGHING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn alone() -> std::sync::MutexGuard<'static, ()> {
+        WEIGHING.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// L'empreinte mémoire de ce processus (`phys_footprint`, mémoire graphique comprise sur un Mac
     /// à puce Apple), lue par `/usr/bin/footprint`.
     #[cfg(target_os = "macos")]
@@ -1181,6 +1208,7 @@ mod gpu_tests {
     #[test]
     #[ignore = "peint sur la vraie carte graphique de cette machine, et lit son empreinte mémoire"]
     fn painting_a_canvas_without_drawing_keeps_at_most_a_few_copies() {
+        let _alone = alone();
         const IMAGE: u64 = 1920 * 1080 * 4;
         let mut offscreen = Offscreen::new(16, 16).expect("une carte graphique");
         let canvas = offscreen.add_canvas(1920, 1080).expect("une toile");
@@ -1204,6 +1232,7 @@ mod gpu_tests {
     #[test]
     #[ignore = "peint sur la vraie carte graphique de cette machine, et lit son empreinte mémoire"]
     fn a_canvas_let_go_is_given_back_once_settled() {
+        let _alone = alone();
         const IMAGE: u64 = 1920 * 1080 * 4;
         let mut offscreen = Offscreen::new(16, 16).expect("une carte graphique");
         let _ = offscreen.render(&[], None).expect("rendue");
@@ -1228,6 +1257,67 @@ mod gpu_tests {
         };
         println!("après settle : +{:.1} Mo", after as f64 / 1e6);
         assert!(after < IMAGE / 4, "+{:.1} Mo : toujours tenue", after as f64 / 1e6);
+    }
+
+    /// Sur la vraie carte graphique : après une image de 39 dessins (le plus que fait un glitch),
+    /// `trim` lâche les réglages en trop sans attendre la carte graphique, juste après un rendu
+    /// (comme l'app à la fin du glitch de sa téléportation) ; `settle`, lui, l'attend. Dit ce que
+    /// dure chacun.
+    #[test]
+    #[ignore = "dessine sur la vraie carte graphique de cette machine"]
+    fn trimming_lets_extra_settings_go_without_waiting_for_the_graphics_card() {
+        let _alone = alone();
+        let mut offscreen = Offscreen::new(32, 32).expect("une carte graphique");
+        let pixel = offscreen
+            .add_image(SpriteImage { width: 1, height: 1, rgba: &[255, 0, 0, 255] })
+            .expect("confiée");
+        let draw = |i: usize| SpriteDraw {
+            min: [(i % 8) as f32, 2.0],
+            size: [20.0, 28.0],
+            ghost: [0.0, 0.0],
+            ghost_strength: 0.0,
+            boil_seed: 0,
+            boil: 0.0,
+            opacity: 0.5,
+            crop: Crop::WHOLE,
+            tint: Tint::NONE,
+            turn: Turn::NONE,
+            keep: Keep::ALL,
+        };
+        let many: Vec<(ImageId, SpriteDraw)> = (0..39).map(|i| (pixel, draw(i))).collect();
+        let view = offscreen.texture.create_view(&wgpu::TextureViewDescriptor::default());
+        // une image soumise, comme l'app la présente (sans la relire)
+        let submit = |offscreen: &mut Offscreen, layers: &[(ImageId, SpriteDraw)]| {
+            let commands = offscreen.painter.encode(&view, [32.0, 32.0], layers, None);
+            offscreen.painter.queue.submit([commands]);
+        };
+        let (mut trims, mut settles) = (Vec::new(), Vec::new());
+        for _ in 0..20 {
+            submit(&mut offscreen, &many);
+            assert_eq!(offscreen.slots(), 39);
+            let started = std::time::Instant::now();
+            offscreen.trim();
+            trims.push(started.elapsed());
+            assert!(offscreen.slots() <= SLOTS_KEPT, "{}", offscreen.slots());
+            // l'image suivante, ses quatre dessins : rien à recréer
+            submit(&mut offscreen, &many[..4]);
+            assert_eq!(offscreen.slots(), SLOTS_KEPT);
+            submit(&mut offscreen, &many);
+            let started = std::time::Instant::now();
+            offscreen.settle();
+            settles.push(started.elapsed());
+        }
+        let most = |times: &[std::time::Duration]| times.iter().max().copied().unwrap_or_default();
+        let mean =
+            |times: &[std::time::Duration]| times.iter().sum::<std::time::Duration>() / times.len() as u32;
+        println!(
+            "trim : {:?} en moyenne, {:?} au plus ; settle : {:?} en moyenne, {:?} au plus",
+            mean(&trims),
+            most(&trims),
+            mean(&settles),
+            most(&settles)
+        );
+        assert!(most(&trims) < std::time::Duration::from_millis(2), "{trims:?}");
     }
 
     /// Sur la vraie carte graphique : une toile naît transparente, se réécrit en place (une seule
