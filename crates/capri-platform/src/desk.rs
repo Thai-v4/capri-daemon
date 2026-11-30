@@ -91,6 +91,19 @@ pub fn main_screen() -> Option<(capri_core::perch::DeskFrame, (u32, u32))> {
     None
 }
 
+/// En version de débogage, pour `capri perch rehearse` : ce que laisseraient la barre des menus,
+/// l'encoche et le Dock d'un overlay couvrant l'écran principal (`Overlay::work_area`), en pixels de
+/// l'overlay. À appeler sur le thread principal ; `None` ailleurs que sur macOS.
+#[cfg(all(debug_assertions, target_os = "macos"))]
+pub fn main_screen_work_area() -> Option<capri_core::geom::Rect> {
+    crate::macos::main_screen_work_area()
+}
+
+#[cfg(all(debug_assertions, not(target_os = "macos")))]
+pub fn main_screen_work_area() -> Option<capri_core::geom::Rect> {
+    None
+}
+
 /// En version de débogage, pour `capri perch window` : une petite fenêtre d'essai, ordinaire et
 /// opaque, qu'on déplace par programme (macOS seulement).
 #[cfg(all(debug_assertions, target_os = "macos"))]

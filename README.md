@@ -635,6 +635,43 @@ qu'un sur deux, chacun tenu deux images.
 regardé en mouvement**, et le processeur pas remesuré dans la vraie app : la liste est dans
 « État de validation ».
 
+### Elle guette depuis les bords de l'écran, et elle est timide
+
+Le treizième lot, choisi le 30 novembre 2026 parmi les idées du projet qui a inspiré Capri
+(mochiiwuff/capri-desktop : des idées seulement, aucune ligne de son code). Avec une app en plein
+écran devant, il n'y a ni bord où s'asseoir ni côté de fenêtre où guetter : en quatre jours
+d'usage, elle était allée debout en bas de l'écran 20 fois sur 31.
+
+- **Depuis un bord de l'écran** : elle sort du bord gauche ou droit, à moitié cachée, penchée vers
+  l'intérieur, en glissant. C'est la pose du lot 9 : au bord gauche on voit sa tête ; au bord
+  droit, sa tête, son épaule et son bras. Elle reste dans la part libre de l'écran : jamais sous
+  la barre des menus ni l'encoche, jamais dans le Dock ;
+- **l'ordre de ses préférences** : un bord où s'asseoir, puis le côté d'une fenêtre, puis un bord
+  de l'écran. Dès qu'elle n'a aucun bord où s'asseoir, **debout reste tiré au sort**, environ une
+  fois sur quatre : c'est debout qu'elle s'endort ;
+- **elle est timide** : ta souris posée à côté d'elle un quart de seconde pendant qu'elle guette
+  la fait se retirer, puis ressortir ailleurs. Une souris qui passe vite ne lui fait rien ;
+- **tu peux toujours l'attraper** : si ton curseur est déjà sur elle, elle reste ; tu peux la
+  prendre pendant qu'elle se retire ; après deux dérobades de suite, elle se laisse approcher
+  pendant trois minutes ;
+- **jamais timide quand elle a quelque chose à dire** : pendant qu'on se parle, ou qu'un message
+  ou l'activité de Claude Code est au-dessus de sa tête ;
+- **les cases** : « Vivre sa vie » cochée ; « S'asseoir sur les fenêtres » ne concerne que les
+  fenêtres, elle guette encore aux bords de l'écran quand elle est décochée.
+
+Simulé sur un écran de 1512 × 982 points avec une seule fenêtre en plein écran, à 80 % de sa
+taille, sur 50 vies de quatre heures : 38 % de ses départs vers chaque bord de l'écran, 24 %
+debout, et elle s'endort debout dans chacune (3 à 5 fois).
+
+Limites connues : prise à un bord de l'écran, elle se redresse sous le curseur et son image
+dépasse de l'écran tant qu'on la tient ; « Vivre sa vie » décochée pendant qu'elle y guette la
+ramène d'un coup dans l'écran ; avec le Dock sur un côté, elle sort du bord intérieur du Dock ;
+elle marche plus rarement ; un espace plein écran natif et plusieurs écrans n'ont pas été
+essayés ; sous Windows et Linux, rien n'a été exécuté.
+
+Écrit et testé sans écran le 30 novembre 2026, relu à part puis corrigé, images fixes rendues et
+regardées ; **pas encore regardé en mouvement** : la liste est dans « État de validation ».
+
 ### Son rythme : ce qu'elle fait d'elle-même, et quand
 
 Tout ce qui suit, elle le fait sans qu'on le lui demande. Les durées sont tirées au sort entre
@@ -655,8 +692,9 @@ des réglages : leur nom est donné pour les retrouver (`capri_core::roam`, sauf
 | Où elle est | Ce qu'elle fait | Constante |
 |---|---|---|
 | assise sur un bord | elle va sur un autre bord après 3 à 8 minutes | `SEATED` |
-| debout en bas de l'écran | elle cherche un bord, ou un côté où guetter, toutes les 30 s à 2 minutes ; sans rien, elle ne change de place debout qu'après 3 à 8 minutes | `STANDING`, `SEATED` |
-| en train de guetter | elle regarde toutes les 30 s à 2 minutes si un bord s'est libéré, et va s'y asseoir ; sinon elle change de côté après 3 à 8 minutes | `LURKING`, `LURK_STAY` |
+| debout en bas de l'écran | elle cherche un bord où s'asseoir toutes les 30 s à 2 minutes ; sans bord, elle ne change de place (vers une place où guetter, ou debout ailleurs) qu'après 3 à 8 minutes | `STANDING`, `SEATED` |
+| en train de guetter | elle regarde toutes les 30 s à 2 minutes si un bord s'est libéré, et va s'y asseoir ; sinon elle change de place après 3 à 8 minutes | `LURKING`, `LURK_STAY` |
+| en train de guetter, ta souris posée à côté d'elle | elle se retire après un quart de seconde et ressort ailleurs ; deux fois de suite au plus, puis elle se laisse approcher 3 minutes | `STARTLE`, `DODGES`, `TAME` |
 | posée ou lâchée par toi, ou descendue par un de tes gestes (sa taille, une case décochée) | elle y reste 5 minutes | `BY_HAND` |
 | son bord ou son côté parti sans geste (fenêtre fermée, recouverte, déplacée) | elle se choisit une autre place en 5 à 20 s | `LOST` |
 | aucune place possible | elle réessaie 30 s plus tard | `NOWHERE` |
@@ -669,7 +707,8 @@ tout de suite.
 
 Où elle va : sur un bord tiré au sort (les plus larges ont plus de chances, jamais le même deux
 fois de suite quand un autre existe, de préférence sur une autre fenêtre, loin du curseur) ;
-sans bord, derrière le côté d'une fenêtre ; sans côté non plus, debout en bas de l'écran.
+sans bord, derrière le côté d'une fenêtre, sinon à un bord de l'écran, et environ une fois sur
+quatre debout en bas de l'écran.
 Comment : elle s'efface et apparaît là-bas ; debout, pour un trajet court vers la gauche (10 s
 de marche au plus, `WALK_LONGEST`), elle y va en marchant ; vers un côté, elle sort de derrière
 la fenêtre en 0,6 s (`body::GLIDE`).
@@ -1705,9 +1744,9 @@ Règle : tout ce qui peut être testé sans écran va dans `capri-core`, `capri-
 
 Vérifié automatiquement :
 
-- formatage, `clippy -D warnings` et 889 tests sur **macOS Apple Silicon** (le 24 novembre 2026 ;
-  888 en version optimisée, un essai de la répétition de la musique n'existant qu'en version de
-  débogage ; plus 31 qui ne
+- formatage, `clippy -D warnings` et 912 tests sur **macOS Apple Silicon** (le 24 novembre 2026 ;
+  911 en version optimisée, un essai de la répétition de la musique n'existant qu'en version de
+  débogage ; plus 32 qui ne
   tournent qu'à la main : ils écrivent des images ou dessinent sur la vraie carte graphique,
   lisent un vrai `settings.json`, touchent au vrai trousseau, créent de vraies voix et un vrai
   moteur audio, sans bruit, lisent la vraie liste des fenêtres, guettent une annonce d'essai
@@ -2539,6 +2578,26 @@ d'après son journal, et aucun de ces points n'a été confirmé un par un). Il 
 11. **« La faire taire » pendant l'intro** : l'intro continue, et elle ne dit pas bonjour ensuite ;
 12. **les dix phrases de bonjour** : dire si le ton lui va, et lesquelles retirer.
 
+**Les bords de l'écran et sa timidité : à regarder à la main** (écrit et testé sans écran le 30
+novembre 2026 ; rien n'a encore été vu en mouvement). Avec une app agrandie sous la barre des
+menus, puis « Changer de place » :
+
+1. **elle sort du bord gauche, puis du droit** : la pose, la glissade, rien au-delà de l'écran,
+   rien sous la barre des menus ni l'encoche, rien dans le Dock (en bas, puis sur un côté) ;
+2. **sa timidité** : le curseur posé à côté d'elle un quart de seconde, elle se retire, son
+   bandeau avec elle, et ressort ailleurs ; un curseur qui passe vite, rien ; amusant ou agaçant ?
+3. **l'attraper** : le curseur sur elle, elle reste ; pendant qu'elle se retire, sans saut ;
+4. **après deux dérobades**, elle se laisse approcher pendant trois minutes ;
+5. **jamais timide** pendant qu'elle parle ou qu'un message est au-dessus de sa tête ;
+6. **prise à un bord** : elle se redresse, déborde de l'écran tant qu'on la tient, puis revient ;
+7. **les cases** : « S'asseoir sur les fenêtres » décochée, elle guette encore aux bords de
+   l'écran ; « Vivre sa vie » décochée, elle est debout, entière ;
+8. **changer la résolution**, afficher, masquer ou déplacer le Dock, changer sa taille pendant
+   qu'elle est à un bord ;
+9. **elle va encore debout** de temps en temps, et peut s'y endormir ;
+10. **un espace plein écran natif**, sur ce Mac à encoche ;
+11. **le processeur** quand elle guette à un bord sans bouger.
+
 **Tous ses dessins, 24 par seconde : à regarder à la main** (écrit et testé sans écran le 30
 novembre 2026 ; rien n'a encore été vu en mouvement) :
 
@@ -2898,8 +2957,9 @@ Points à surveiller :
    quand aucun bord ne convient~~ (écrit et testé sans écran le 24 novembre 2026, vu le même
    jour dans l'ensemble) ; ~~tous les dessins de ses boucles, 24 par seconde~~ (écrit et testé
    sans écran le 30 novembre 2026 ; reste à regarder en mouvement). Avant de publier la 0.3.0,
-   décidé le 29 et le 30 novembre 2026, dans cet ordre : guetter depuis les bords de l'écran et
-   se retirer quand la souris approche ; se téléporter dans un glitch ; venir te chercher quand
+   décidé le 29 et le 30 novembre 2026, dans cet ordre : ~~guetter depuis les bords de l'écran et
+   se retirer quand la souris approche~~ (écrit et testé sans écran le 30 novembre 2026 ; reste
+   à regarder en mouvement) ; se téléporter dans un glitch ; venir te chercher quand
    Claude Code attend, et encaisser ses erreurs ; se tourner des deux côtés ; bouger avec son
    élan ; la caresser.
 

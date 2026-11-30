@@ -153,6 +153,48 @@ fn run() -> i32 {
         );
     }
 
+    // les bords de l'écran, où elle guette sans bord ni côté : ce que laissent la barre des menus,
+    // l'encoche et le Dock (sans lire la liste), et ses deux places
+    let work = desk::main_screen_work_area();
+    let area = perch::edge_area(screen, work, stature.height);
+    match work {
+        Some(work) => println!(
+            "sans barre des menus ni Dock : de ({:.0}, {:.0}) à ({:.0}, {:.0}) px",
+            work.min.x,
+            work.min.y,
+            work.max().x,
+            work.max().y
+        ),
+        None => println!("sans barre des menus ni Dock : le système ne le dit pas ici"),
+    }
+    check(
+        area.min.x >= screen.min.x
+            && area.max().x <= screen.max().x
+            && area.min.y >= screen.min.y
+            && area.max().y <= screen.max().y
+            && area.size.x > 0.0
+            && area.size.y > 0.0,
+        "la part de l'écran où elle guette depuis ses bords est dans l'écran",
+    );
+    if crate::assets::stand::present() {
+        let lurking = capri_core::look::lurking_stature(stature.height);
+        let edges = perch::edges(area, lurking);
+        println!("bords de l'écran où elle guetterait, debout sur ses planches : {}", edges.len());
+        for edge in &edges {
+            println!(
+                "  bord {} : x = {:.0}, son point d'accroche de y = {:.0} à {:.0} px",
+                edge.side.edge(),
+                edge.x(),
+                edge.lo,
+                edge.hi
+            );
+        }
+        check(
+            edges.iter().all(|edge| perch::follow_edge(area, lurking, edge.at(edge.lo).spot).is_ok()),
+            "depuis un bord de l'écran, le même écran la garde au même endroit",
+        );
+    }
+
     // un essai : lâchée au milieu du premier bord qui lui laisse la place, elle s'y pose, et la
     // même lecture la garde au même endroit
     let tried = ledges.iter().find_map(|ledge| {

@@ -64,8 +64,9 @@
 //! ([`Look::is_traveling`]) ne se confondent jamais ; ni l'une ni l'autre n'est libre
 //! ([`Look::is_away`]).
 //!
-//! **Elle guette** de derrière le côté d'une fenêtre (`Stance::Lurking`, où et quand : `perch` et
-//! `roam`) : sa boucle debout, ses clignements (glitché compris) et sa bouche, rien d'autre, penchés
+//! **Elle guette** de derrière le côté d'une fenêtre, ou depuis un bord de l'écran, dans la même
+//! pose (`Stance::Lurking`, où et quand : `perch` et `roam` ; ce qui suit vaut pour les deux, le bord
+//! de l'écran tenant lieu du côté) : sa boucle debout, ses clignements (glitché compris) et sa bouche, rien d'autre, penchés
 //! vers l'extérieur de la fenêtre et coupés net à son bord ([`Lean`], calculé à l'affichage : ses
 //! images ne sont jamais modifiées, ni retournées, le même dessin des deux côtés) ; ce qui se voit
 //! d'elle est dit dans [`stand`] (sa tête et ses cheveux ; à gauche, aussi son épaule, son haut, son
@@ -77,7 +78,9 @@
 //! un clic sur elle n'y fait rien. Seul ce qui se voit d'elle attrape le curseur
 //! ([`Look::is_over`]) ; attrapée, elle se redresse autour de ce que tient le curseur
 //! ([`Look::grab_origin`]) ; son bandeau se place au-dessus de sa tête penchée ([`Look::shown`]).
-//! Son côté parti, elle ne guette plus : debout, entière, là où elle est.
+//! Pendant qu'elle se retire derrière son bord pour changer de place, on peut encore l'attraper
+//! ([`Look::is_retreating`]), contrairement à quand elle s'efface : on doit toujours pouvoir la
+//! prendre là où elle se voit. Son côté parti, elle ne guette plus : debout, entière, là où elle est.
 //!
 //! **Ses gestes** ([`Gesture`]) : une suite jouée une fois par-dessus sa boucle, puis sa boucle
 //! reprend, par une coupe franche. Lâchée debout après avoir été tenue ou lancée, elle se relève
@@ -942,6 +945,20 @@ impl Look {
     /// ([`Look::arrive`]).
     pub fn is_between(&self) -> bool {
         matches!(self.presence, Presence::Gone(_, Exit::Trip))
+    }
+
+    /// Guettant, se retire-t-elle derrière son bord pour changer de place (sa vie, ou sa timidité :
+    /// `crate::roam`) ? Elle n'est pas là (son bandeau s'en va avec elle), mais, contrairement à
+    /// quand elle s'efface, on peut encore l'attraper ([`Look::is_over`], [`Look::hold`]) : elle se
+    /// redresse alors sous le curseur, sans saut, et ne va pas plus loin.
+    pub fn is_retreating(&self) -> bool {
+        matches!(self.presence, Presence::Vanishing(run, Exit::Trip) if run.clip == Clip::Slide)
+    }
+
+    /// Peut-on l'attraper ? Là, ou en train d'apparaître ; ou en train de se retirer derrière son
+    /// bord pour changer de place ([`Look::is_retreating`]). Jamais quand elle s'efface ou est partie.
+    fn catchable(&self) -> bool {
+        !self.is_away() || self.is_retreating()
     }
 
     /// « Voir une intro », à l'image `frame` : elle s'efface de là où elle est dessinée, comme
@@ -1853,6 +1870,11 @@ impl Look {
                 Some(out) if out < 1.0 => Presence::Appearing(run),
                 _ => Presence::Here,
             },
+            // attrapée pendant qu'elle se retirait pour changer de place : là, tenue (elle n'ira pas
+            // plus loin)
+            Presence::Vanishing(run, Exit::Trip) if run.clip == Clip::Slide && capri.is_held() => {
+                Presence::Here
+            }
             // retirée derrière sa fenêtre, rien ne se voit d'elle : partie ; son côté parti en
             // chemin, debout, elle s'efface comme d'habitude
             Presence::Vanishing(run, exit) if run.clip == Clip::Slide => match capri.lurk_out() {
@@ -2105,9 +2127,10 @@ impl Look {
     }
 
     /// Le curseur est-il sur elle ? Au pixel près, d'après le masque de la pose dessinée (avec
-    /// une petite marge pour attraper ses membres fins). Jamais quand elle s'efface.
+    /// une petite marge pour attraper ses membres fins). Jamais quand elle s'efface ; guettant, aussi
+    /// pendant qu'elle se retire derrière son bord pour changer de place ([`Look::is_retreating`]).
     pub fn is_over(&self, capri: &Capri, cursor: Vec2) -> bool {
-        if self.is_away() {
+        if !self.catchable() {
             return false;
         }
         let picture = self.picture(capri);
@@ -2209,9 +2232,10 @@ impl Look {
     /// l'appui a commencé, son corps sans bouger (assise, elle se lève sous le curseur :
     /// [`Look::grab_origin`]) ; avec sa planche en l'air, elle glisse ensuite vers sa mèche sous le
     /// curseur ([`Look::grip_offset`]). Rien si elle s'efface ou est partie (rien ne l'attrape
-    /// alors) : rend `false`.
+    /// alors) : rend `false`. Guettant, en train de se retirer derrière son bord pour changer de place
+    /// ([`Look::is_retreating`]), elle est prise comme guettant ; à son pas suivant, elle est là, tenue.
     pub fn hold(&self, capri: &mut Capri, grab: &Grab) -> bool {
-        if self.is_away() {
+        if !self.catchable() {
             return false;
         }
         let origin = self.grab_origin(capri, grab.at);
@@ -2431,7 +2455,7 @@ fn lean(capri: &Capri, rect: Rect) -> Option<Lean> {
 
 /// Ce qui se voit d'elle quand elle guette, pour une hauteur debout de `height` pixels, autour de
 /// son point d'accroche (sur le côté de la fenêtre, à la hauteur de sa hanche), de chaque côté
-/// ([`stand::lurk_bounds`]), et un pixel de plus ([`ROUNDING`] : son image est posée au pixel
+/// ([`stand::lurk_bounds`]), et deux pixels de plus ([`ROUNDING`] : son image est posée au pixel
 /// entier) ; rien derrière la fenêtre.
 pub fn lurking_stature(height: f32) -> LurkStature {
     let k = stand::scale(height);
@@ -2444,9 +2468,15 @@ pub fn lurking_stature(height: f32) -> LurkStature {
     LurkStature { height, left: reach(Side::Left), right: reach(Side::Right) }
 }
 
-/// Son image est posée au pixel entier ([`crate::body::Pose`]) : ce qui se voit d'elle peut être
-/// jusqu'à un demi-pixel plus loin que prévu. Guettant, la place qu'il lui faut compte ce pixel.
-pub const ROUNDING: f32 = 1.0;
+/// Son image est posée au pixel entier, et à une taille en pixels entiers ([`crate::body::Pose`]) :
+/// ce qui se voit d'elle peut être plus loin que prévu, d'un demi-pixel par sa place, et jusqu'à
+/// 1,35 pixel par sa taille arrondie, qui étire ce qui est loin de sa hanche (un demi-pixel de
+/// largeur sur ses 116, porté sur les quelque 230 pixels de planche entre ses cheveux penchés et sa
+/// hanche, et un demi-pixel de hauteur sur ses 384, porté sur les 240 au-dessus de sa hanche) :
+/// 1,85 au plus. Guettant, la place qu'il lui faut compte
+/// deux pixels. (Un seul, avant le 30 novembre 2026, ne comptait que sa place : des essais au
+/// hasard l'ont vue dépasser de l'écran de quatre centièmes de pixel.)
+pub const ROUNDING: f32 = 2.0;
 
 /// Guettant, comment son image debout se place, pour [`Capri::lurk_on`] : sa hanche
 /// ([`stand::HIP`]), de combien elle est dehors ([`stand::hip_out`]), et de combien elle glisse pour
@@ -3459,7 +3489,13 @@ mod tests {
 
     /// Sur le côté `side` d'une fenêtre (n° 4), son point d'accroche en (1500, 900).
     fn side_of(side: Side) -> crate::perch::Lurk {
-        let spot = crate::perch::FlankSpot { window: 4, side, along: 700.0, top: 200.0, height: 1400.0 };
+        let spot = crate::perch::FlankSpot {
+            support: crate::perch::Support::Window(4),
+            side,
+            along: 700.0,
+            top: 200.0,
+            height: 1400.0,
+        };
         crate::perch::Lurk { spot, at: Vec2::new(1500.0, 900.0) }
     }
 
@@ -3759,6 +3795,154 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Ses tailles sur un écran Retina : 40 %, 80 %, 100 % et 140 % de sa hauteur d'origine.
+    const SIZES: [f32; 4] = [240.0, 480.0, 600.0, 840.0];
+
+    /// À la hauteur `height`, effacée pour changer de place, puis mise au bord de l'écran de la pose
+    /// `side` (le gauche pour `Side::Right`), son point d'accroche à la hauteur `along` de ce bord
+    /// (de 0, son haut, à 1, son bas) ; elle en sort à l'image rendue.
+    fn to_an_edge(height: f32, side: Side, along: f32) -> (Look, Capri, u64) {
+        let mut look = Look::new(wardrobe(true, true, true), height);
+        let mut c = capri(&look);
+        entered(&mut look, &mut c, 100);
+        assert!(look.travel(&mut c, 100));
+        let mut frame = 100;
+        while !look.is_between() {
+            frame += 1;
+            at(&mut look, &mut c, frame, false, false);
+            assert!(frame < 300, "effacée");
+        }
+        let edge = crate::perch::edges(c.bounds(), look.lurk_stature().unwrap())
+            .into_iter()
+            .find(|edge| edge.side == side)
+            .expect("un bord de l'écran où elle tient");
+        c.lurk_on(edge.at(edge.lo + (edge.hi - edge.lo) * along), look.lurk_fit().unwrap());
+        look.arrive(&mut c, frame);
+        (look, c, frame)
+    }
+
+    #[test]
+    fn from_an_edge_of_the_screen_she_leans_inward_and_only_what_is_inside_shows_and_catches() {
+        for height in SIZES {
+            for side in Side::ALL {
+                for along in [0.0, 0.5, 1.0] {
+                    let (mut look, mut c, mut frame) = to_an_edge(height, side, along);
+                    let screen = c.bounds();
+                    let wall = if side == Side::Right { screen.min.x } else { screen.max().x };
+                    // elle sort en glissant : ce qui se voit d'elle, toujours dans l'écran
+                    while !look.is_here() {
+                        frame += 1;
+                        let picture = glide(&mut look, &mut c, frame);
+                        assert!(matches!(picture.drawing, Drawing::Stand(_)));
+                        let seen = look.visible(&c);
+                        assert!(
+                            seen.min.x >= screen.min.x - 0.01 && seen.max().x <= screen.max().x + 0.01,
+                            "{height}, {side:?} : {seen:?}"
+                        );
+                        assert!(frame < 200);
+                    }
+                    let picture = look.picture(&c);
+                    let lean = picture.lean.expect("penchée");
+                    // penchée vers l'intérieur de l'écran, coupée à son bord ; son corps dépasse de
+                    // l'écran, ce qui se voit d'elle jamais, et jamais vide
+                    assert_eq!((lean.wall, lean.side, lean.angle), (wall, side, stand::lean(side)));
+                    let inward = if side == Side::Right { 1.0 } else { -1.0 };
+                    assert_eq!(side.outward(), inward, "{side:?} : vers l'intérieur de l'écran");
+                    assert!(c.position().x < screen.min.x || c.position().x + c.size().x > screen.max().x);
+                    let seen = look.visible(&c);
+                    assert!(seen.size.x > 1.0 && seen.size.y > 1.0, "{height}, {side:?} : {seen:?}");
+                    assert!(
+                        seen.min.x >= screen.min.x - 0.01
+                            && seen.max().x <= screen.max().x + 0.01
+                            && seen.min.y >= screen.min.y
+                            && seen.max().y <= screen.max().y,
+                        "{height}, {side:?}, {along} : {seen:?}"
+                    );
+                    // ses yeux dans l'écran ; ils l'attrapent ; au-delà du bord, rien
+                    let k = picture.rect.size.x / stand::CELL_WIDTH as f32;
+                    let ((x0, y0), (x1, y1)) = stand::EYES;
+                    let eyes = Vec2::new((x0 + x1 + 1) as f32 / 2.0, (y0 + y1 + 1) as f32 / 2.0);
+                    let face = lean.turned(picture.rect.min + eyes * k);
+                    assert!(lean.shows(face) && look.is_over(&c, face), "{height}, {side:?}");
+                    assert!(!look.is_over(&c, Vec2::new(wall - inward * 2.0, face.y)));
+                    // son bandeau, au-dessus de sa tête, dans ce qui se voit d'elle
+                    let shown = look.shown(&c);
+                    assert!(shown.min.x >= seen.min.x - 0.01 && shown.max().x <= seen.max().x + 0.01);
+                    assert!(shown.min.x <= face.x && face.x <= shown.max().x, "{height}, {side:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn retreating_to_change_places_she_can_still_be_caught_where_she_shows_without_a_jump() {
+        for height in SIZES {
+            for side in Side::ALL {
+                for edge_of_screen in [false, true] {
+                    let (mut look, mut c, mut frame) = if edge_of_screen {
+                        to_an_edge(height, side, 0.5)
+                    } else {
+                        let mut look = Look::new(wardrobe(true, true, true), height);
+                        let mut c = capri(&look);
+                        let frame = to_a_side(&mut look, &mut c, side);
+                        (look, c, frame)
+                    };
+                    while !look.is_here() {
+                        frame += 1;
+                        glide(&mut look, &mut c, frame);
+                    }
+                    assert!(!look.is_retreating());
+                    // elle se retire pour changer de place : partie pour son bandeau, mais pas pour la main
+                    assert!(look.travel(&mut c, frame));
+                    assert!(look.is_retreating() && look.is_away() && look.is_traveling());
+                    for _ in 0..6 {
+                        frame += 1;
+                        glide(&mut look, &mut c, frame);
+                    }
+                    assert!(look.is_retreating() && c.is_gliding(), "{height}, {side:?}");
+                    let seen = look.visible(&c);
+                    let cursor = seen.min + seen.size * 0.5;
+                    assert!(look.is_over(&c, cursor), "{height}, {side:?} : ce qui se voit d'elle l'attrape");
+                    let picture = look.picture(&c);
+                    let held = picture.lean.expect("penchée").upright(cursor) - picture.rect.min;
+                    assert!(look.hold(&mut c, &Grab { at: cursor, since: 0.0, trail: Vec::new() }));
+                    assert!((c.position() + held - cursor).length() < 1e-2, "{height}, {side:?} : un saut");
+                    // au pas suivant : là, tenue, redressée, et elle n'ira pas plus loin
+                    frame += 1;
+                    let after = glide(&mut look, &mut c, frame);
+                    assert!(look.is_here() && !look.is_traveling() && c.is_held() && after.lean.is_none());
+                }
+            }
+        }
+        // cachée en se retirant, ou retirée tout entière : rien ne l'attrape plus
+        let (mut look, mut c, mut frame) = to_an_edge(HEIGHT, Side::Right, 0.5);
+        while !look.is_here() {
+            frame += 1;
+            glide(&mut look, &mut c, frame);
+        }
+        let face = look.visible(&c).min + look.visible(&c).size * 0.5;
+        look.vanish(&mut c, frame);
+        frame += 1;
+        glide(&mut look, &mut c, frame);
+        assert!(look.is_hidden() && !look.is_retreating());
+        assert!(
+            !look.is_over(&c, face)
+                && !look.hold(&mut c.clone(), &Grab { at: face, since: 0.0, trail: Vec::new() })
+        );
+        look.appear(&mut c, frame);
+        while !look.is_here() {
+            frame += 1;
+            glide(&mut look, &mut c, frame);
+        }
+        assert!(look.travel(&mut c, frame));
+        while !look.is_between() {
+            frame += 1;
+            glide(&mut look, &mut c, frame);
+            assert!(frame < 1000);
+        }
+        assert!(!look.is_retreating() && !look.is_over(&c, face));
     }
 
     #[test]

@@ -24,12 +24,17 @@
 //! les fenêtres » décochée) le lui disent par [`RoamView::touched`] : elle reste alors là comme
 //! posée à la main, au lieu de croire son bord perdu.
 //!
+//! **Les bords de l'écran**, où elle guette quand il n'y a ni bord ni côté de fenêtre, ne demandent
+//! aucune lecture de la liste : seulement ce que le système dit de la barre des menus et du Dock
+//! (`Overlay::work_area`). **Sa timidité** (le curseur près d'elle quand elle guette) reçoit d'ici
+//! ce qu'elle a à dire ou à montrer (`Busy::showing`, de `BannerView::has_something`).
+//!
 //! Le journal n'en dit que ce qu'elle décide et des nombres (« elle change de place : 4 bords
 //! possibles »), jamais rien d'une fenêtre.
 
 use capri_claude::Tone;
 use capri_core::look::Look;
-use capri_core::perch::{LurkStature, Seen, Stature};
+use capri_core::perch::{Lurk, LurkStature, Seen, Stature, Support};
 use capri_core::roam::{Busy, Choice, Event, Hold, Roamer, World};
 use capri_core::{Capri, Rect, Vec2};
 use capri_platform::Overlay;
@@ -131,6 +136,10 @@ impl World for Desk<'_> {
         self.cursor
     }
 
+    fn work_area(&self) -> Option<Rect> {
+        self.overlay.work_area()
+    }
+
     fn perch_allowed(&self) -> bool {
         self.perch.is_enabled()
     }
@@ -144,6 +153,15 @@ impl World for Desk<'_> {
     }
 }
 
+/// Où elle va guetter, pour le journal : le côté d'une fenêtre, ou le bord de l'écran (gauche ou
+/// droit), rien d'autre.
+fn lurking(lurk: &Lurk) -> String {
+    match lurk.spot.support {
+        Support::Window(_) => format!("guetter derrière le côté {} d'une fenêtre", lurk.spot.side.describe()),
+        Support::Screen => format!("guetter depuis le bord {} de l'écran", lurk.spot.side.edge()),
+    }
+}
+
 /// Le journal (ce qu'elle décide, et des nombres), et ce qu'elle dit quand on lui a demandé de
 /// changer de place sans qu'elle le puisse.
 fn tell(event: Event) -> Option<(&'static str, Tone)> {
@@ -151,42 +169,53 @@ fn tell(event: Event) -> Option<(&'static str, Tone)> {
         |count: usize| format!("{count} {}", if count <= 1 { "bord possible" } else { "bords possibles" });
     let sides =
         |count: usize| format!("{count} {}", if count <= 1 { "côté possible" } else { "côtés possibles" });
+    let rims = |count: usize| {
+        format!(
+            "{count} {}",
+            if count <= 1 { "bord de l'écran possible" } else { "bords de l'écran possibles" }
+        )
+    };
     match event {
-        Event::Leaves { to, benches: count, flanks, asked, walking } => {
+        Event::Leaves { to, benches: count, flanks, edges, asked, walking } => {
             log::info!(
-                "elle change de place{} : {}, {}, {}",
+                "elle change de place{} : {}, {}, {}, {}",
                 if asked { " (demandé)" } else { "" },
                 benches(count),
                 sides(flanks),
+                rims(edges),
                 match (to, walking) {
                     (Choice::Ledge(_), _) => "elle va s'asseoir sur l'un d'eux".to_owned(),
-                    (Choice::Flank(lurk), _) => {
-                        format!(
-                            "elle va guetter derrière le côté {} d'une fenêtre",
-                            lurk.spot.side.describe()
-                        )
-                    }
+                    (Choice::Flank(lurk), _) => format!("elle va {}", lurking(&lurk)),
                     (_, true) => "elle va en marchant ailleurs en bas de l'écran".to_owned(),
                     (_, false) => "elle va se tenir debout en bas de l'écran".to_owned(),
                 }
             );
             None
         }
-        Event::Stays { benches: count, flanks, asked } => {
+        Event::Stays { benches: count, flanks, edges, asked } => {
             log::debug!(
-                "elle reste où elle est{} : {}, {}, aucune autre place",
+                "elle reste où elle est{} : {}, {}, {}, aucune autre place",
                 if asked { " (demandé)" } else { "" },
                 benches(count),
-                sides(flanks)
+                sides(flanks),
+                rims(edges)
             );
             asked.then_some(("Je ne vois pas d'autre place où aller", Tone::Done))
+        }
+        Event::Shies { to, again } => {
+            if again {
+                log::info!("timide : le curseur approche, elle se retire et ressortira là une fois parti");
+            } else {
+                log::info!("timide : le curseur approche, elle se retire pour {}", lurking(&to));
+            }
+            None
         }
         Event::Arrived { seated, lurking, lost } => {
             log::debug!(
                 "arrivée {}",
                 match (seated, lurking, lost) {
                     (true, _, _) => "assise",
-                    (false, true, _) => "derrière le côté d'une fenêtre : elle guette",
+                    (false, true, _) => "là où elle guette",
                     (false, false, true) => "debout : le bord ou le côté où elle allait n'y était plus",
                     (false, false, false) => "debout",
                 }
@@ -255,6 +284,7 @@ mod tests {
                 to: Choice::Floor(Vec2::ZERO),
                 benches: 4,
                 flanks: 0,
+                edges: 2,
                 asked: true,
                 walking: true
             }),
@@ -267,11 +297,20 @@ mod tests {
         assert_eq!(tell(Event::Arrived { seated: false, lurking: false, lost: true }), None);
         assert_eq!(tell(Event::Arrived { seated: false, lurking: true, lost: false }), None);
         assert_eq!(
-            tell(Event::Stays { benches: 0, flanks: 2, asked: false }),
+            tell(Event::Stays { benches: 0, flanks: 2, edges: 2, asked: false }),
             None,
             "d'elle-même, sans un mot"
         );
-        assert!(tell(Event::Stays { benches: 1, flanks: 0, asked: true }).is_some());
+        assert!(tell(Event::Stays { benches: 1, flanks: 0, edges: 0, asked: true }).is_some());
+        // timide : rien au-dessus de sa tête, ni ailleurs, ni là même
+        let lurk = capri_core::perch::edges(
+            capri_core::Rect::new(Vec2::ZERO, Vec2::new(3024.0, 1964.0)),
+            capri_core::look::lurking_stature(600.0),
+        )[0]
+        .at(1000.0);
+        assert_eq!(tell(Event::Shies { to: lurk, again: false }), None);
+        assert_eq!(tell(Event::Shies { to: lurk, again: true }), None);
+        assert_eq!(lurking(&lurk), "guetter depuis le bord droit de l'écran");
         assert!(tell(Event::Refused(Hold::Talking)).is_some());
         assert!(tell(Event::Refused(Hold::Music)).is_some());
         assert_eq!(tell(Event::Refused(Hold::Away)), None);

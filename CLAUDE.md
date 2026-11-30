@@ -111,9 +111,11 @@ variété quand elle vit sa vie. Décidé avec lui, en sept lots, un après l'au
 mêmes fichiers). Le dixième : ses boucles montrent **tous les dessins de son artiste**, 24 par
 seconde au lieu de 12 (écrit et testé sans écran le 30 novembre 2026, relu à part puis corrigé ;
 pas regardé en mouvement ; le processeur et la durée réelle de chaque dessin pas mesurés dans la
-vraie app depuis que la boucle se cale sur chaque dessin, l'écran étant éteint ce soir-là). À
-écrire ensuite, dans cet ordre : le treizième (guetter depuis les bords de l'écran quand il n'y
-a ni bord ni côté de fenêtre, et se retirer quand la souris approche) ; le onzième (se
+vraie app depuis que la boucle se cale sur chaque dessin, l'écran étant éteint ce soir-là). Le
+treizième (sans bord où s'asseoir ni côté de fenêtre, elle guette depuis un bord de l'écran ou
+va debout, au sort ; et elle est timide : la souris qui s'approche pendant qu'elle guette la
+fait se retirer et ressortir ailleurs) est écrit et testé sans écran le même jour, relu à part
+puis corrigé ; pas regardé en mouvement. À écrire ensuite, dans cet ordre : le onzième (se
 téléporter dans un glitch calculé sur son dessin du moment : il **remplace** son effacement
 debout, où se montre son ancien dessin, et se tire au sort une fois sur deux assise ; son rythme
 ne change pas) ; le quatorzième (venir près du curseur quand Claude Code attend une réponse, et
@@ -281,6 +283,29 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   n'est pas ramenée dans l'écran à la prise. Dans `roam` : `Choice::Flank`, un côté seulement
   quand aucun bord ne convient, à la place de debout en bas de l'écran ; guettant, elle regarde
   les bords à la cadence `LURKING` et ne change de côté qu'après `LURK_STAY`.
+  Et **les bords de l'écran, et sa timidité**. Une place où elle guette a un support
+  (`perch::Support` : une fenêtre ou l'écran ; `wall` dit où est le bord) : `edges` donne ses
+  places aux bords gauche et droit de l'écran (au bord gauche, la pose qu'on voit à droite d'une
+  fenêtre, et l'inverse), dans la part de l'écran que laissent la barre des menus, l'encoche et
+  le Dock (`Overlay::work_area`, lue du système sur macOS, refus ailleurs ; le passage du repère
+  d'AppKit est une fonction pure, `perch::appkit_work_area`) ; `follow_edge`, `edge_area`,
+  `Leave::describe_edge`. Un bord de l'écran ne demande ni la liste des fenêtres ni la case
+  « S'asseoir sur les fenêtres » (`Watch::flank` porte cette règle : `Kept::Off` derrière une
+  fenêtre, case décochée ; `Capri::leave_windows` la fait quitter un bord ou un côté de fenêtre,
+  jamais un bord de l'écran), et sa zone n'est relue qu'à la cadence lente de sa veille et après
+  un changement de taille, bouton de la souris enfoncé ou non. Dans `roam`, son choix : un bord
+  où s'asseoir ; sinon les côtés de fenêtres, sinon les bords de l'écran, **toujours tirés au
+  sort avec debout** (`LURK_OVER_FLOOR` : chaque place où guetter pèse trois fois debout, pour
+  qu'elle aille encore debout, où elle s'endort) ; les bords de l'écran ne se mêlent jamais aux
+  côtés de fenêtres. Et sa timidité (`SHY`, `STARTLE`, `DODGES`, `TAME`, `LIE_LOW` ;
+  `Event::Shies`, `Busy::showing`, `Roamer::is_lying_low`) : le curseur resté `STARTLE` à moins
+  de `SHY` de ce qui se voit d'elle, sans être dessus, la fait se retirer (`Look::is_retreating` :
+  on peut encore la prendre, sans saut) et ressortir ailleurs, de préférence derrière le côté
+  d'une fenêtre, sinon à l'autre bord de l'écran ; sans autre place, elle attend derrière son
+  bord que le curseur s'éloigne, `LIE_LOW` au plus. Jamais plus de `DODGES` dérobades de suite :
+  elle se laisse ensuite approcher pendant `TAME`. Jamais timide avec quelque chose à dire ou à
+  montrer (`BannerView::busy` compose ce `Busy`, essayé sans écran). `look::ROUNDING` vaut 2 px,
+  l'arrondi de sa taille compris (1,7 px mesuré au plus).
   Et `music` : de la musique joue-t-elle, d'après l'état que les lecteurs connus ont annoncé
   (`PlayerState`, lu de la seule valeur de `STATE_KEY` : trois valeurs exactes, tout le reste vaut
   « ne joue pas ») ; sans délai (une lecture compte tout de suite, une pause l'arrête tout de
@@ -567,7 +592,8 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   fait les masques de clic, et traduit ce que décide `capri_core::look` en dessins pour le rendu ;
   `portraits` (essais ignorés) rend de vraies images de chaque pose par ce même code, pour les
   regarder : à relancer après tout changement de ce qui se voit,
-  `CAPRI_PORTRAITS_DIR=… cargo test --release -p capri-app portraits -- --ignored`.
+  `CAPRI_PORTRAITS_DIR=… cargo test --release -p capri-app portraits -- --ignored` (les essais
+  qui pèsent la mémoire du processus y prennent un verrou et tournent seuls).
   `music_view` tient l'abonnement aux annonces tant que la case est cochée (dès le lancement,
   assise ou non ; sur le thread principal, aucun thread à elle), vérifie qu'un lecteur cru en
   lecture tourne encore et dit si elle se balance ; `music_setup` lit et écrit `music.json` (la
@@ -811,7 +837,7 @@ une fausse commande `security` placée en tête du `PATH`.
   `anim::frame_start`), pour que chaque dessin dure le même temps à l'écran : 5 rafraîchissements
   d'un écran à 120 Hz, au lieu de 2 puis 3 réveils en alternance ; endormie, seulement quand son
   dessin change ; cachée, `REST` seul. Pressée
-  seulement (tenue, en vol, en marche, en chute, en glissade vers ou depuis le côté d'une fenêtre, ou sa fenêtre qui bouge ou un bouton de la souris enfoncé,
+  seulement (tenue, en vol, en marche, en chute, en glissade vers ou depuis le côté d'une fenêtre ou un bord de l'écran, ou sa fenêtre qui bouge ou un bouton de la souris enfoncé,
   plus une demi-seconde), elle suit l'écran : `Overlay::follow_refresh` (sur macOS 14 et suivants, un
   `CADisplayLink` de la vue, en pause le reste du temps ; ailleurs, refus, et un `pace::Clock` à
   la fréquence de `Overlay::refresh_rate`), et seuls les réveils de l'écran
@@ -1091,7 +1117,8 @@ une fausse commande `security` placée en tête du `PATH`.
   et `capri perch rehearse` ne disent que des nombres (le test ignoré `fenetres_du_bureau` le
   vérifie : à relancer après tout changement de la liste,
   `cargo test -p capri-app --test fenetres_du_bureau -- --ignored`). La liste n'est lue que
-  quand elle sert (au lâcher, puis posée ou guettant, à la cadence de `perch::Watch` ; et, depuis qu'elle vit
+  quand elle sert (au lâcher, puis posée ou guettant derrière une fenêtre, à la cadence de `perch::Watch` ; un bord
+  de l'écran n'en demande aucune ; et, depuis qu'elle vit
   sa vie, une fois par décision quand elle choisit où aller, sa fenêtre étant relue juste avant
   qu'elle apparaisse sur son bord), jamais quand elle est cachée ; son coût se mesure avec le
   test ignoré `liste_des_fenetres` de `capri-platform`, en version optimisée, avant de changer
@@ -1123,7 +1150,10 @@ une fausse commande `security` placée en tête du `PATH`.
   reculons et ses marches s'arrêtent, tenue elle n'est jamais immobile quand le curseur s'éloigne
   d'un bord et sa mèche le rejoint ; depuis qu'elle guette : jamais derrière une fenêtre sans
   rien de visible, jamais coupée sans côté sous elle, tout ce qui se voit d'elle dans l'écran,
-  une glissade finit toujours, et prise, le point tenu reste sous le curseur). Après un
+  une glissade finit toujours, et prise, le point tenu reste sous le curseur ; depuis les bords
+  de l'écran et sa timidité : ce qui se voit d'elle dans la part libre de l'écran, jamais trois
+  dérobades de suite, son attente derrière un bord bornée, une prise réussit toujours quand le
+  curseur est sur elle, et debout reste tiré quand elle peut guetter). Après un
   changement de l'inclinaison ou de la coupe d'un calque :
   `cargo test --release -p capri-render gpu_tests -- --ignored` (la vraie carte graphique) et
   les portraits. Ses gestes en font partie : debout et libre, elle marche au
@@ -1153,6 +1183,20 @@ une fausse commande `security` placée en tête du `PATH`.
   retournée.** Limites connues : « Vivre sa vie » décochée pendant qu'elle glisse ou qu'elle
   est cachée la fait apparaître entière d'un coup ; redressée par une prise près d'un bord de
   l'écran, son image peut en dépasser tant qu'on la tient.
+  **Les bords de l'écran** : sans bord où s'asseoir ni côté de fenêtre, elle guette depuis le
+  bord gauche ou droit de l'écran, avec la même pose, dans la part de l'écran que laissent la
+  barre des menus, l'encoche et le Dock ; la case « S'asseoir sur les fenêtres » ne les concerne
+  pas. **Debout reste toujours dans le tirage** dès qu'elle n'a aucun bord où s'asseoir, qu'elle
+  puisse guetter derrière une fenêtre ou à un bord de l'écran (environ une fois sur quatre) :
+  c'est debout qu'elle s'endort. **Sa timidité** : la souris qui s'approche pendant qu'elle
+  guette la fait se retirer et ressortir ailleurs ; **on peut toujours l'attraper** (le curseur
+  déjà sur elle, elle reste ; on peut la prendre pendant qu'elle se retire ; jamais plus de deux
+  dérobades de suite) ; jamais timide quand elle a quelque chose à dire ou à montrer ; son
+  bandeau s'en va avec elle. Ses distances et ses délais sont des constantes nommées. Limites
+  connues : prise à un bord de l'écran, elle se redresse et son image en dépasse tant qu'on la
+  tient ; « Vivre sa vie » décochée pendant qu'elle y guette la ramène d'un coup dans l'écran ;
+  avec le Dock sur un côté, elle sort du bord intérieur du Dock ; un espace plein écran natif et
+  plusieurs écrans n'ont pas été essayés.
 - Aucun nom de modèle écrit en dur : il vient de l'utilisateur ou de la liste que donne le
   serveur. Même règle que pour les API : format et adresses d'un fournisseur se vérifient dans sa
   documentation, pas de mémoire (les sources de chaque adresse sont citées dans
@@ -1287,7 +1331,8 @@ une fausse commande `security` placée en tête du `PATH`.
   même prise hors de l'écran). La masquer coupe net (elle est cachée, une image vide présentée
   avant de cacher la fenêtre) ; lui parler coupe (elle est à sa place tout de suite, sans
   entrée) ; changer sa taille pendant l'entrée aussi ; quitter reste immédiat. Hors d'une intro,
-  elle n'est jamais hors de l'écran. Jamais toutes les images du film à la fois, ni en mémoire ni
+  elle n'est jamais hors de l'écran (son corps peut dépasser d'un bord de l'écran quand elle y
+  guette ; ce qui se voit d'elle, jamais). Jamais toutes les images du film à la fois, ni en mémoire ni
   sur la carte graphique (elles pèseraient 182 Mo) : une toile, et une image décodée à la fois,
   hors du thread principal ; l'intro finie, ni thread, ni réveil, ni mémoire de plus. **Le
   glitch du film est calculé à l'affichage**, sur les vrais dessins de l'artiste : jamais une

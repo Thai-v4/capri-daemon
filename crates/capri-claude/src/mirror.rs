@@ -174,6 +174,12 @@ impl Waiting {
     pub fn clear(&mut self) {
         self.line = None;
     }
+
+    /// Une phrase attend-elle encore, sans être périmée, à l'instant `now_ms` ? Rien n'est pris :
+    /// de quoi savoir que Capri a quelque chose à dire.
+    pub fn is_waiting(&self, now_ms: u64) -> bool {
+        self.line.as_ref().is_some_and(|line| now_ms.saturating_sub(line.since_ms) < WAIT_FOR_MS)
+    }
 }
 
 /// Ce que fait le miroir, dit à l'utilisateur avant qu'il le coche : la même phrase dans la
@@ -312,6 +318,18 @@ mod tests {
         waiting.offer(line("tue"), "a", 20_000);
         waiting.clear();
         assert_eq!(waiting.take(20_001), None);
+    }
+
+    #[test]
+    fn whether_a_line_waits_is_known_without_taking_it() {
+        let mut waiting = Waiting::new();
+        assert!(!waiting.is_waiting(0));
+        waiting.offer(Said::new("bientôt".into()), "a", 1_000);
+        assert!(waiting.is_waiting(1_000) && waiting.is_waiting(1_000 + WAIT_FOR_MS - 1));
+        assert!(!waiting.is_waiting(1_000 + WAIT_FOR_MS), "périmée");
+        // rien n'a été pris
+        assert!(waiting.take(2_000).is_some());
+        assert!(!waiting.is_waiting(2_000), "prise, elle n'attend plus");
     }
 
     #[test]

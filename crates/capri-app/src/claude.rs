@@ -56,7 +56,7 @@ impl Feed {
     }
 
     /// Comme [`Feed::start`], sur ce canal.
-    fn start_at(endpoint: Endpoint) -> Option<Self> {
+    pub(crate) fn start_at(endpoint: Endpoint) -> Option<Self> {
         let mut listener = match Listener::bind(&endpoint, MAX_LINE_BYTES) {
             Ok(listener) => listener,
             Err(IpcError::AlreadyRunning) => {
@@ -141,6 +141,11 @@ impl Feed {
     pub fn take_said(&mut self) -> Option<Said> {
         let now_ms = self.now_ms();
         self.waiting.take(now_ms)
+    }
+
+    /// Une ligne de Claude pour Capri attend-elle d'être dite (sans la prendre) ?
+    pub fn has_said(&self) -> bool {
+        self.waiting.is_waiting(self.now_ms())
     }
 
     /// La session principale a-t-elle fini son tour depuis le dernier appel ? Rendu une seule fois.

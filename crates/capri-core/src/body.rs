@@ -30,13 +30,23 @@ pub enum Stance {
     /// (`act::fall_at`), à la cadence de l'écran ; le haut de l'écran ne la retient pas. Arrivée,
     /// elle flotte de nouveau.
     Falling { from: f32, to: f32, t: f32 },
-    /// Elle guette de derrière le côté d'une fenêtre (`lurk` dit laquelle, quel côté, et son point
-    /// d'accroche, sur le côté à la hauteur de sa hanche, voir [`crate::perch`]) : elle ne flotte
-    /// pas, suit le côté, et sa hanche est placée d'après [`LurkFit`] ; `look` la dessine penchée et
-    /// coupée net au bord. `out` dit combien elle est sortie de derrière la fenêtre (0 : rien ne se
+    /// Elle guette de derrière le côté d'une fenêtre, ou depuis un bord de l'écran (`lurk` dit ce qui
+    /// la porte, dans quelle pose, et son point d'accroche, sur le bord à la hauteur de sa hanche,
+    /// voir [`crate::perch`]) : elle ne flotte pas, suit son bord, et sa hanche est placée d'après
+    /// [`LurkFit`] ; `look` la dessine penchée et coupée net au bord (son corps peut alors dépasser
+    /// de l'écran, ce qui se voit d'elle jamais). `out` dit combien elle est sortie de derrière la fenêtre (0 : rien ne se
     /// voit d'elle ; 1 : penchée dehors), et elle glisse vers `toward` (0 ou 1) à la cadence de
     /// l'écran, en [`GLIDE`] secondes d'un bout à l'autre.
     Lurking { lurk: Lurk, out: f32, toward: f32 },
+}
+
+/// Ce qu'elle quitte quand on lui interdit les fenêtres ([`Capri::leave_windows`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowsLeft {
+    /// Le bord où elle était posée.
+    Ledge,
+    /// Le côté de fenêtre derrière lequel elle guettait.
+    Side,
 }
 
 /// Guettant, elle sort de derrière la fenêtre, ou s'y retire, en tant de secondes d'un bout à
@@ -465,6 +475,20 @@ impl Capri {
         }
     }
 
+    /// « S'asseoir sur les fenêtres » décochée : posée sur un bord, ou guettant derrière le côté
+    /// d'une fenêtre, elle les quitte ([`Capri::take_off`]) ; depuis un bord de l'écran, ou debout,
+    /// rien ne change (la case ne concerne que les fenêtres). Rend ce qu'elle a quitté. La règle,
+    /// écrite une fois pour l'app (`perch_view`) et les essais.
+    pub fn leave_windows(&mut self) -> Option<WindowsLeft> {
+        let left = match self.stance {
+            Stance::Perched { .. } => WindowsLeft::Ledge,
+            Stance::Lurking { lurk, .. } if lurk.spot.window().is_some() => WindowsLeft::Side,
+            _ => return None,
+        };
+        self.take_off();
+        Some(left)
+    }
+
     /// Elle quitte son bord et se remet à flotter sur place, avec un petit étirement une fois son
     /// départ joué ([`Capri::set_leave_frames`]). Guettant, elle ne guette plus : debout, entière et
     /// dans l'écran, là où est son image, sans geste. Sans effet si elle n'est ni posée ni ne guette.
@@ -816,7 +840,13 @@ mod tests {
 
     /// Sur le côté `side` d'une fenêtre dont le bord est en x = 1000, son point d'accroche en y = 500.
     fn lurk(side: crate::perch::Side) -> Lurk {
-        let spot = crate::perch::FlankSpot { window: 3, side, along: 300.0, top: 200.0, height: 800.0 };
+        let spot = crate::perch::FlankSpot {
+            support: crate::perch::Support::Window(3),
+            side,
+            along: 300.0,
+            top: 200.0,
+            height: 800.0,
+        };
         Lurk { spot, at: Vec2::new(1000.0, 500.0) }
     }
 
@@ -944,6 +974,35 @@ mod tests {
         let mut c = capri();
         c.emerge();
         c.ride_flank(lurk(Side::Left));
+        assert_eq!(c.stance(), Stance::Floating);
+    }
+
+    #[test]
+    fn unchecking_the_windows_takes_her_off_a_ledge_or_a_window_side_never_off_an_edge_of_the_screen() {
+        use crate::perch::{FlankSpot, Side, Support};
+        // posée : elle quitte son bord
+        let mut c = capri();
+        c.land(perch_at(900.0, 700.0));
+        assert_eq!(c.leave_windows(), Some(WindowsLeft::Ledge));
+        assert_eq!((c.stance(), c.perched()), (Stance::Floating, None));
+        // derrière le côté d'une fenêtre : elle ne guette plus, debout
+        let mut c = capri();
+        c.lurk_on(lurk(Side::Left), FIT);
+        assert_eq!(c.leave_windows(), Some(WindowsLeft::Side));
+        assert_eq!((c.stance(), c.lurking()), (Stance::Floating, None));
+        // depuis un bord de l'écran, des deux côtés : rien ne change
+        for side in Side::ALL {
+            let mut c = capri();
+            let spot = FlankSpot { support: Support::Screen, ..lurk(side).spot };
+            c.lurk_on(Lurk { spot, at: Vec2::new(0.0, 500.0) }, FIT);
+            c.emerge();
+            let before = c.stance();
+            assert_eq!(c.leave_windows(), None, "{side:?}");
+            assert_eq!(c.stance(), before);
+        }
+        // debout : rien
+        let mut c = capri();
+        assert_eq!(c.leave_windows(), None);
         assert_eq!(c.stance(), Stance::Floating);
     }
 

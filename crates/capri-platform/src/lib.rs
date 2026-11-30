@@ -169,6 +169,15 @@ impl Overlay {
         self.0.desk_frame()
     }
 
+    /// La part de l'overlay que n'occupent ni la barre des menus, ni l'encoche, ni le Dock, en
+    /// pixels de l'overlay (origine en haut à gauche), telle que le système la dit maintenant (sur
+    /// macOS, `visibleFrame` de son écran, et sous l'encoche s'il en a une). Là où Capri guette
+    /// depuis les bords de l'écran (`capri_core::perch::edge_area`). `None` ailleurs (refus : elle
+    /// s'en passe), ou si le système ne la donne pas. Rien d'autre n'est lu : ni fenêtre, ni app.
+    pub fn work_area(&self) -> Option<capri_core::geom::Rect> {
+        self.0.work_area()
+    }
+
     /// `true` : les clics traversent la fenêtre ; `false` : elle les reçoit.
     pub fn set_click_through(&self, through: bool) {
         self.0.set_click_through(through);

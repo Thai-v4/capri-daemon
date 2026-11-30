@@ -22,13 +22,19 @@
 //! graphique) et dit ce qu'elles pèsent, avant, pendant, après. Elle guette (`lurk_portraits`) :
 //! derrière le côté gauche et le côté droit d'une fenêtre, sa bouche ouverte, ses clignements
 //! (glitché compris), sa glissade image par image, et, en croix, ce que voit son bandeau (le haut
-//! du milieu de ce qu'elle occupe) et ce qui l'attrape. Ses boucles, chacun de leurs dessins
+//! du milieu de ce qu'elle occupe) et ce qui l'attrape ; depuis les bords de l'écran
+//! (`edge_portraits`) : au bord gauche et au bord droit d'un écran entouré de clair (rien d'elle ne
+//! doit s'y dessiner), sa barre des menus en haut, de même, à ses quatre tailles, avec ce qui se voit
+//! d'elle (en bleu) et là où le curseur la rend timide (en jaune). Ses boucles, chacun de leurs dessins
 //! (`loop_portraits`) : assise, qui parle, en musique, debout, guettant, allongée, qui parle, un
 //! tour image par image, vérifié sans décalage d'une image à la suivante, et douze images de suite
 //! de chacune. `her_largest_grids_are_accepted_here_and_refused_she_does_without` : ses plus
 //! grandes grilles devant la carte graphique de cette machine, puis devant une limite plus petite.
 
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
+use std::sync::RwLockWriteGuard;
+use std::sync::{PoisonError, RwLock, RwLockReadGuard};
 use std::time::Instant;
 
 use capri_core::look::{Drawing, Picture};
@@ -39,6 +45,23 @@ use capri_render::{Crop, ImageId, Keep, Offscreen, SpriteDraw, SpriteImage, Tint
 
 use crate::assets;
 use crate::figure::Figure;
+
+/// Les essais qui pèsent le processus entier ([`footprint`] : `launch_weighed_for_real`,
+/// `rest_weighed_for_real`) ne tournent jamais en même temps qu'un autre portrait, qui grossirait
+/// leur mesure (des centaines de Mo, le 30 novembre 2026) : chaque portrait prend ce verrou en
+/// lecture, eux en écriture. Un portrait qui échoue ne le laisse pas inutilisable (`into_inner`).
+static WEIGHING: RwLock<()> = RwLock::new(());
+
+/// Un portrait : en même temps que les autres, jamais pendant une pesée.
+fn together() -> RwLockReadGuard<'static, ()> {
+    WEIGHING.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Une pesée : seule.
+#[cfg(target_os = "macos")]
+fn alone() -> RwLockWriteGuard<'static, ()> {
+    WEIGHING.write().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Sa hauteur debout à la taille d'origine sur un écran Retina : 300 points, 600 pixels.
 const HEIGHT: f32 = 600.0;
@@ -187,6 +210,7 @@ fn directory() -> PathBuf {
 #[test]
 #[ignore = "écrit des images PNG dans CAPRI_PORTRAITS_DIR, avec les vraies planches et la vraie carte graphique"]
 fn portraits() {
+    let _shared = together();
     let dir = directory();
     // une scène de 900 × 900 pixels : un morceau d'écran Retina
     let size = (900, 900);
@@ -275,6 +299,7 @@ fn perched(scene: &mut Scene, window: Rect, seat: Vec2, from: u64) -> Capri {
 #[test]
 #[ignore = "écrit des images PNG dans CAPRI_PORTRAITS_DIR, avec les vraies planches et la vraie carte graphique"]
 fn seated_portraits() {
+    let _shared = together();
     let dir = directory();
     let size = (900, 900);
     let mut scene = Scene::new(size, HEIGHT);
@@ -388,6 +413,7 @@ fn seated_portraits() {
 #[test]
 #[ignore = "confie des images à la vraie carte graphique de cette machine"]
 fn without_her_sheets_or_refused_she_falls_back_to_her_old_drawing() {
+    let _shared = together();
     let mut offscreen = Offscreen::new(64, 64).expect("une carte graphique");
     let sprite = assets::load_sprite().expect("son dessin d'avant");
     let cutout = (sprite.width, sprite.height);
@@ -436,6 +462,7 @@ fn without_her_sheets_or_refused_she_falls_back_to_her_old_drawing() {
 #[test]
 #[ignore = "écrit des images PNG dans CAPRI_PORTRAITS_DIR, avec les vraies planches et la vraie carte graphique"]
 fn life_portraits() {
+    let _shared = together();
     use capri_core::sheets::life;
 
     let dir = directory();
@@ -552,6 +579,7 @@ fn superposition(scene: &mut Scene, life: Picture, standing: Picture) -> (Vec<u8
 #[test]
 #[ignore = "écrit des images PNG dans CAPRI_PORTRAITS_DIR, avec les vraies planches et la vraie carte graphique"]
 fn lurk_portraits() {
+    let _shared = together();
     use capri_core::perch::{self, Seen, Side};
 
     let dir = directory();
@@ -659,6 +687,183 @@ fn lurk_portraits() {
     }
 }
 
+/// Elle guette depuis les bords de l'écran (le lot 13). La scène : un écran de 800 × 900 pixels, sa
+/// barre des menus de 48 pixels en haut, entouré de 100 pixels clairs à gauche et à droite, hors de
+/// l'écran (rien d'elle ne doit s'y dessiner). Au bord gauche (la pose de droite d'une fenêtre) et
+/// au bord droit (celle de gauche), son point d'accroche au milieu de la part de l'écran où elle
+/// guette (`capri_core::perch::edges`, sous la barre des menus) : sa glissade image par image ;
+/// sortie, sa boucle, sa bouche, son clignement, son clignement glitché, le haut de son bandeau en
+/// croix ; ce qui se voit d'elle (`Look::visible`, en bleu) et le cadre au-delà duquel le curseur ne
+/// la rend pas timide (`roam::SHY`, en jaune) ; ce qui l'attrape ; et ses quatre tailles.
+#[test]
+#[ignore = "écrit des images PNG dans CAPRI_PORTRAITS_DIR, avec les vraies planches et la vraie carte graphique"]
+fn edge_portraits() {
+    let _shared = together();
+    use capri_core::perch::{self, Side};
+    use capri_core::roam::SHY;
+
+    let dir = directory();
+    let size = (1000, 900);
+    let mut scene = Scene::new(size, HEIGHT);
+    let whole = Rect::new(Vec2::ZERO, Vec2::new(size.0 as f32, size.1 as f32));
+    let screen = Rect::new(Vec2::new(100.0, 0.0), Vec2::new(800.0, 900.0));
+    let menu = Rect::new(screen.min, Vec2::new(screen.size.x, 48.0));
+    let area = Rect::new(Vec2::new(100.0, 48.0), Vec2::new(800.0, 852.0));
+    // le cadre d'un rectangle, en traits de 2 pixels
+    let frame_of = |id: ImageId, r: Rect| {
+        [
+            Scene::rect(id, Rect::new(r.min, Vec2::new(r.size.x, 2.0))),
+            Scene::rect(id, Rect::new(Vec2::new(r.min.x, r.max().y - 2.0), Vec2::new(r.size.x, 2.0))),
+            Scene::rect(id, Rect::new(r.min, Vec2::new(2.0, r.size.y))),
+            Scene::rect(id, Rect::new(Vec2::new(r.max().x - 2.0, r.min.y), Vec2::new(2.0, r.size.y))),
+        ]
+    };
+    // le dehors clair, l'écran sombre, sa barre des menus
+    let backdrop = |scene: &Scene| {
+        vec![
+            Scene::rect(scene.window, whole),
+            Scene::rect(scene.desk, screen),
+            Scene::rect(scene.title, menu),
+        ]
+    };
+    let mut sizes = Vec::new();
+    for height in [240.0, 480.0, 600.0, 840.0] {
+        scene.figure.look.set_height(height);
+        let look = &scene.figure.look;
+        let (Some(lurking), Some(fit)) = (look.lurk_stature(), look.lurk_fit()) else {
+            panic!("il faut ses planches debout")
+        };
+        for side in Side::ALL {
+            let edge = perch::edges(area, lurking)
+                .into_iter()
+                .find(|edge| edge.side == side)
+                .expect("un bord de l'écran où elle tient");
+            let lurk = edge.at((edge.lo + edge.hi) / 2.0);
+            let name = match side {
+                Side::Right => "gauche",
+                Side::Left => "droit",
+            };
+            let mut c = capri(&scene.figure, size, Vec2::new(500.0, 820.0));
+            c.lurk_on(lurk, fit);
+            c.emerge();
+            let mut glide = Vec::new();
+            let mut frame = 0;
+            while c.is_gliding() || frame == 0 {
+                let picture = step(&mut scene, &mut c, frame / 2);
+                if frame % 3 == 0 && height == HEIGHT {
+                    let mut layers = backdrop(&scene);
+                    layers.extend(scene.figure.layers(&picture, whole));
+                    glide.push(scene.offscreen.render(&layers, None).expect("rendue"));
+                }
+                c.step(1.0 / 60.0, frame / 2);
+                frame += 1;
+            }
+            // sortie : sa boucle (dessin 0), sa bouche, son clignement, son clignement glitché
+            let mut shots = Vec::new();
+            for (tour_frame, talking) in [(0u64, false), (6, true), (28, false), (5 * 60 + 28, false)] {
+                let frame = 960 + tour_frame;
+                c.step(0.0, frame);
+                scene.figure.look.update(&mut c, frame, talking, false);
+                let look = &scene.figure.look;
+                let picture = look.picture(&c);
+                let (shown, seen) = (look.shown(&c), look.visible(&c));
+                let shy = SHY * height;
+                let ring =
+                    Rect::new(seen.min - Vec2::new(shy, shy), seen.size + Vec2::new(2.0 * shy, 2.0 * shy));
+                let mut layers = backdrop(&scene);
+                layers.extend(scene.figure.layers(&picture, whole));
+                layers.extend(frame_of(scene.top_mark, seen));
+                layers.extend(frame_of(scene.cursor_mark, ring));
+                layers.extend(cross(
+                    scene.feet_mark,
+                    Vec2::new(shown.min.x + shown.size.x / 2.0, shown.min.y),
+                    8.0,
+                ));
+                let pixels = scene.offscreen.render(&layers, None).expect("rendue");
+                if tour_frame == 0 {
+                    let lean = picture.lean.expect("penchée");
+                    println!(
+                        "{:.0} % au bord {name} : le bord en x = {:.0}, sa hanche en ({:.0}, {:.0}), son image de x = \
+                         {:.0} à {:.0}, ce qui se voit d'elle de ({:.0}, {:.0}) à ({:.0}, {:.0}) dans l'écran de x = {:.0} \
+                         à {:.0} sous y = {:.0}",
+                        height / 6.0,
+                        lean.wall,
+                        lean.pivot.x,
+                        lean.pivot.y,
+                        picture.rect.min.x,
+                        picture.rect.max().x,
+                        seen.min.x,
+                        seen.min.y,
+                        seen.max().x,
+                        seen.max().y,
+                        screen.min.x,
+                        screen.max().x,
+                        area.min.y
+                    );
+                    assert!(
+                        seen.min.x >= area.min.x - 0.01
+                            && seen.max().x <= area.max().x + 0.01
+                            && seen.min.y >= area.min.y
+                            && seen.max().y <= area.max().y,
+                        "{height} : {seen:?}"
+                    );
+                    // dehors, rien d'elle : la marge claire est restée claire (rendue sans les repères)
+                    let mut bare = backdrop(&scene);
+                    bare.extend(scene.figure.layers(&picture, whole));
+                    let plain = scene.offscreen.render(&bare, None).expect("rendue");
+                    let outside = |x: u32| {
+                        (0..size.1).all(|y| {
+                            let at = ((y * size.0 + x) * 4) as usize;
+                            plain[at..at + 3] == [WINDOW[0], WINDOW[1], WINDOW[2]]
+                        })
+                    };
+                    let beyond: Vec<u32> = match side {
+                        Side::Right => (0..100).collect(),
+                        Side::Left => (900..1000).collect(),
+                    };
+                    assert!(
+                        beyond.into_iter().all(outside),
+                        "{height}, bord {name} : dessinée hors de l'écran"
+                    );
+                    sizes.push(pixels.clone());
+                }
+                shots.push(pixels);
+            }
+            if height == HEIGHT {
+                let (sheet, sheet_size) = contact(&glide, size, 6);
+                save(&dir, &format!("bord-{name}-glissade.png"), &sheet, sheet_size);
+                save(&dir, &format!("bord-{name}.png"), &shots[0], size);
+                let (sheet, sheet_size) = contact(&shots, size, 4);
+                save(&dir, &format!("bord-{name}-planche.png"), &sheet, sheet_size);
+                // ce qui l'attrape : un point jaune tous les 6 pixels là où le curseur la prendrait
+                let picture = scene.figure.look.picture(&c);
+                let mut layers = backdrop(&scene);
+                layers.extend(scene.figure.layers(&picture, whole));
+                let mut caught = 0;
+                for y in (0..size.1).step_by(6) {
+                    for x in (0..size.0).step_by(6) {
+                        let at = Vec2::new(x as f32, y as f32);
+                        if scene.figure.look.is_over(&c, at) {
+                            caught += 1;
+                            layers.push(Scene::rect(scene.cursor_mark, Rect::new(at, Vec2::new(2.0, 2.0))));
+                            assert!(
+                                at.x >= screen.min.x && at.x < screen.max().x,
+                                "attrapée hors de l'écran en {at:?}"
+                            );
+                        }
+                    }
+                }
+                assert!(caught > 50, "{caught}");
+                let pixels = scene.offscreen.render(&layers, None).expect("rendue");
+                save(&dir, &format!("bord-{name}-attrape.png"), &pixels, size);
+            }
+        }
+    }
+    // ses quatre tailles, au bord gauche puis au bord droit
+    let (sheet, sheet_size) = contact(&sizes, size, 2);
+    save(&dir, "bord-tailles.png", &sheet, sheet_size);
+}
+
 /// Une croix de `color` (une image de `Scene`) centrée en `at`, de `arm` pixels de chaque côté.
 fn cross(id: ImageId, at: Vec2, arm: f32) -> [(ImageId, SpriteDraw); 2] {
     [
@@ -675,6 +880,7 @@ fn cross(id: ImageId, at: Vec2, arm: f32) -> [(ImageId, SpriteDraw); 2] {
 #[test]
 #[ignore = "écrit des images PNG dans CAPRI_PORTRAITS_DIR, avec les vraies planches et la vraie carte graphique"]
 fn gesture_portraits() {
+    let _shared = together();
     use capri_core::look::Gesture;
     use capri_core::sheets::life;
 
@@ -894,6 +1100,7 @@ const FILM_DRAWINGS: [u32; 9] = [1, 2, 4, 8, 11, 14, 18, 21, 22];
 #[test]
 #[ignore = "écrit des images PNG dans CAPRI_PORTRAITS_DIR, avec les vraies images et la vraie carte graphique"]
 fn intro_portraits() {
+    let _shared = together();
     use capri_core::intro::glitch::{self, Glitch};
     use capri_core::intro::{self, Play};
 
@@ -1043,6 +1250,7 @@ fn intro_portraits() {
 #[test]
 #[ignore = "joue les intros sur la vraie carte graphique, avec les vraies images"]
 fn intro_played_for_real() {
+    let _shared = together();
     use capri_core::intro::{self, End};
 
     use crate::intro_view::IntroView;
@@ -1183,6 +1391,7 @@ fn eighth(rgba: &[u8], size: (u32, u32)) -> Vec<u8> {
 #[test]
 #[ignore = "écrit des images PNG dans CAPRI_PORTRAITS_DIR, avec les vraies planches et la vraie carte graphique"]
 fn act_intro_portraits() {
+    let _shared = together();
     use capri_core::intro::{self, Play};
 
     let dir = directory();
@@ -1279,6 +1488,7 @@ fn load_rests(scene: &mut Scene) -> std::time::Duration {
 #[test]
 #[ignore = "écrit des images PNG dans CAPRI_PORTRAITS_DIR, avec les vraies planches et la vraie carte graphique"]
 fn rest_portraits() {
+    let _shared = together();
     use capri_core::look::{Gesture, Rest};
     use capri_core::sheets::{lie, life};
 
@@ -1484,6 +1694,8 @@ fn footprint() -> u64 {
 #[test]
 #[ignore = "confie ses planches à la vraie carte graphique, et lit son empreinte mémoire"]
 fn launch_weighed_for_real() {
+    // seul : l'empreinte du processus entier ne doit rien compter des autres portraits
+    let _alone = alone();
     let before = footprint();
     let mut scene = Scene::new((64, 64), HEIGHT);
     std::thread::sleep(std::time::Duration::from_millis(500));
@@ -1511,6 +1723,8 @@ fn launch_weighed_for_real() {
 #[test]
 #[ignore = "charge ses planches de repos sur la vraie carte graphique, et lit son empreinte mémoire"]
 fn rest_weighed_for_real() {
+    // seul : l'empreinte du processus entier ne doit rien compter des autres portraits
+    let _alone = alone();
     let total = footprint;
     for (name, lying) in [("pose allongée", true), ("sommeil debout", false)] {
         // une scène neuve pour chacune : son dessin repart de zéro
@@ -1713,6 +1927,7 @@ fn one_tour(
 #[test]
 #[ignore = "écrit des images PNG dans CAPRI_PORTRAITS_DIR, avec les vraies planches et la vraie carte graphique"]
 fn loop_portraits() {
+    let _shared = together();
     use capri_core::look::{BLINKS, GLITCHY_BLINK, Gesture, TOUR};
     use capri_core::perch::{self, Seen, Side};
     use capri_core::sheets::lie;
@@ -1934,6 +2149,7 @@ impl crate::intro_view::Canvas for Limited<'_> {
 #[test]
 #[ignore = "confie ses planches à la vraie carte graphique de cette machine"]
 fn her_largest_grids_are_accepted_here_and_refused_she_does_without() {
+    let _shared = together();
     use capri_core::look::Wants;
     use capri_core::sheets::lie;
 

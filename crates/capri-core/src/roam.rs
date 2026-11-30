@@ -23,18 +23,32 @@
 //! avec des poids, parmi ceux où elle tient : jamais celui où elle est quand un autre existe,
 //! moins souvent un autre morceau de sa propre fenêtre ([`SAME_WINDOW`]), un peu plus souvent un
 //! long morceau, et jamais là où le curseur serait sur elle ([`AVOID`]). Sans aucun bord, elle va
-//! guetter derrière le côté d'une fenêtre ([`perch::flanks`], tiré au sort de même, le long du
-//! côté), mais seulement si elle vit sa vie (la case cochée, jamais pendant une répétition) ;
-//! sinon, ou sans côté non plus, elle va se tenir debout en bas de l'écran ([`FLOOR`]). Assise,
-//! sans autre bord, elle reste, sauf si on lui demande de changer de place : alors elle va guetter,
-//! ou debout en bas de l'écran ; guettant, sans autre place que debout, de même.
+//! guetter derrière le côté d'une fenêtre ([`perch::flanks`]) ou, sans côté non plus, depuis un bord
+//! de l'écran ([`perch::edges`]) ; ou se tenir debout en bas de l'écran ([`FLOOR`]) : debout est
+//! toujours dans le tirage dès qu'elle n'a aucun bord où s'asseoir, chaque place où guetter pesant
+//! [`LURK_OVER_FLOOR`] fois debout, jamais deux fois de suite la même place quand une autre existe
+//! (debout, elle va ailleurs en bas de l'écran). Guetter, d'un côté de fenêtre ou d'un bord de
+//! l'écran, seulement si elle vit sa vie (la case cochée, jamais pendant une répétition) : sinon,
+//! debout en bas de l'écran. Les bords de l'écran ne demandent ni la case « S'asseoir sur les
+//! fenêtres » ni aucune lecture de la liste des fenêtres. Assise, sans autre bord, elle reste, sauf
+//! si on lui demande de changer de place : alors elle va guetter, ou debout en bas de l'écran.
 //!
 //! **Elle guette** : elle y glisse hors du bord ([`Look::arrive`]) et s'y retire pour repartir, elle
-//! suit sa fenêtre comme posée, et si son côté s'en va, elle ne guette plus (debout, là où elle
-//! est) et se choisit vite une autre place ([`LOST`]). Elle y regarde à la cadence de [`LURKING`] si
-//! un bord s'est libéré, et y va dès qu'il y en a un ; vers un autre côté ou debout, elle n'y va
-//! d'elle-même qu'après [`LURK_STAY`]. Elle ne s'y repose pas. Sa case « Vivre sa vie » décochée,
+//! suit sa fenêtre comme posée (ou l'écran, s'il change), et si son côté s'en va, elle ne guette
+//! plus (debout, là où elle est) et se choisit vite une autre place ([`LOST`]). Elle y regarde à la
+//! cadence de [`LURKING`] si un bord s'est libéré, et y va dès qu'il y en a un ; ailleurs, elle n'y
+//! va d'elle-même qu'après [`LURK_STAY`]. Elle ne s'y repose pas. Sa case « Vivre sa vie » décochée,
 //! elle ne guette plus, comme sur un geste de l'utilisateur ([`BY_HAND`]).
+//!
+//! **Elle est timide** : guettant, là (sortie tout entière), le curseur qui reste [`STARTLE`] à
+//! moins de [`SHY`] de ce qui se voit d'elle, sans être dessus, la fait se retirer en glissant
+//! ([`Event::Shies`], le chemin d'un départ : son bandeau s'en va avec elle), puis ressortir
+//! ailleurs, là où elle guetterait, loin du curseur ; nulle part ailleurs, elle attend derrière son
+//! bord que le curseur s'éloigne, [`LIE_LOW`] au plus, et ressort là. On doit toujours pouvoir
+//! l'attraper : le curseur déjà sur elle (ou qui l'a été et ne s'est pas éloigné), elle ne se dérobe
+//! pas ; pendant qu'elle se retire, on la prend encore, sans saut ([`Look::is_retreating`]) ; et
+//! après [`DODGES`] dérobades de suite, elle se laisse approcher pendant [`TAME`]. Jamais timide
+//! quand elle a quelque chose à dire ou à montrer ([`Busy::talking`], [`Busy::showing`]).
 //!
 //! **Quand** ([`Roam`]) : après un moment tiré dans une plage, qui dépend de ce qui vient de se
 //! passer ([`Stay`]). Pendant qu'on la tient ou qu'elle vole, qu'on lui parle au micro, qu'elle
@@ -87,10 +101,10 @@
 //!
 //! Les distances sont en fractions de sa hauteur debout, comme dans `body.rs` et `perch.rs`.
 
-use crate::body::{Capri, Stance};
+use crate::body::{Capri, GLIDE, Stance};
 use crate::geom::{Rect, Vec2};
 use crate::look::{Look, Rest, Unsettled};
-use crate::perch::{self, Bench, Flank, Lurk, LurkStature, Perch, Reach, Seen, Side, Stature};
+use crate::perch::{self, Bench, Flank, Lurk, LurkStature, Perch, Reach, Seen, Side, Stature, Support};
 use crate::sheets::life;
 
 /// Une plage de durées, en secondes : un moment y est tiré au sort, uniformément.
@@ -175,6 +189,29 @@ pub const SAME_WINDOW: f32 = 0.3;
 /// de sa hauteur, 90 points à sa taille d'origine), comme au lancement, au-dessus du Dock ou de la
 /// barre des tâches.
 pub const FLOOR: f32 = 0.3;
+/// Sans bord où s'asseoir, chaque place où elle guetterait (un côté de fenêtre ; sans eux, un bord
+/// de l'écran) pèse tant face à se tenir debout en bas de l'écran. Avec deux places (les deux bords
+/// de l'écran, ou les deux côtés d'une fenêtre) : depuis le bas de l'écran, elle y retourne une fois
+/// sur sept ; depuis l'une d'elles, une fois sur quatre ; à la longue, environ une fois sur quatre et
+/// demie. Debout reste toujours dans le tirage exprès (décidé par l'utilisateur le 30 novembre
+/// 2026) : c'est debout qu'elle s'endort.
+pub const LURK_OVER_FLOOR: f32 = 3.0;
+
+/// Guettant, le curseur à moins de tant de ce qui se voit d'elle (0,3 de sa hauteur debout : 90
+/// points à sa taille d'origine, 36 à la plus petite, 126 à la plus grande) la rend timide. Moins
+/// qu'[`AVOID`] : elle ne sort jamais assez près d'un curseur immobile pour s'en effrayer.
+pub const SHY: f32 = 0.3;
+/// … s'il y reste tant de secondes sans aller sur elle : un curseur qui ne fait que passer ne la
+/// fait pas fuir.
+pub const STARTLE: f64 = 0.25;
+/// Elle ne se dérobe pas plus de tant de fois de suite…
+pub const DODGES: u32 = 2;
+/// … deux dérobades à moins de tant l'une de l'autre se suivant : après la deuxième, elle se laisse
+/// approcher pendant tout ce temps (3 minutes).
+pub const TAME: f64 = 180.0;
+/// Retirée sans autre place où ressortir, elle attend derrière son bord que le curseur s'éloigne de
+/// là où elle ressortira, tant de secondes au plus (après sa glissade), puis ressort là.
+pub const LIE_LOW: f64 = 3.0;
 
 /// Un générateur pseudo-aléatoire à graine : SplitMix64 (Steele, Lea et Flood, « Fast Splittable
 /// Pseudorandom Number Generators », 2014), dans la forme qu'en donne `splitmix64.c` de Sebastiano
@@ -302,8 +339,8 @@ pub enum Origin {
     Seated { window: u64, at: Vec2 },
     /// Debout, ses pieds en `feet`.
     Standing { feet: Vec2 },
-    /// Guettant sur le côté `side` de la fenêtre n° `window`, son point d'accroche en `at`.
-    Lurking { window: u64, side: Side, at: Vec2 },
+    /// Guettant (sur ce qui la porte, `support`, dans la pose `side`), son point d'accroche en `at`.
+    Lurking { support: Support, side: Side, at: Vec2 },
 }
 
 /// Ce qu'il faut pour choisir où aller.
@@ -312,10 +349,14 @@ pub struct Options<'a> {
     /// Les bords où elle tiendrait (`perch::benches`) ; aucun si elle ne s'assoit pas sur les
     /// fenêtres, ou si leur liste est illisible.
     pub benches: &'a [Bench],
-    /// Les côtés où elle guetterait (`perch::flanks`) ; aucun si elle ne s'assoit pas sur les
-    /// fenêtres, ne vit pas sa vie, n'a pas ses planches debout, ou si leur liste est illisible.
+    /// Les côtés de fenêtres où elle guetterait (`perch::flanks`) ; aucun si elle ne s'assoit pas
+    /// sur les fenêtres, ne vit pas sa vie, n'a pas ses planches debout, ou si leur liste est
+    /// illisible.
     pub flanks: &'a [Flank],
-    /// Ce qui se voit d'elle quand elle guette (`Look::lurk_stature`), s'il y a des côtés.
+    /// Les bords de l'écran où elle guetterait (`perch::edges`) ; aucun si elle ne vit pas sa vie ou
+    /// n'a pas ses planches debout (la case « S'asseoir sur les fenêtres » n'y fait rien).
+    pub edges: &'a [Flank],
+    /// Ce qui se voit d'elle quand elle guette (`Look::lurk_stature`), si elle peut guetter.
     pub lurking: Option<LurkStature>,
     /// L'overlay, en ses pixels.
     pub screen: Rect,
@@ -336,7 +377,7 @@ pub struct Options<'a> {
 pub enum Choice {
     /// S'asseoir sur un bord, à cette place.
     Ledge(Perch),
-    /// Guetter derrière le côté d'une fenêtre, à cette place.
+    /// Guetter derrière le côté d'une fenêtre, ou depuis un bord de l'écran, à cette place.
     Flank(Lurk),
     /// Se tenir debout, ses pieds là, en bas de l'écran.
     Floor(Vec2),
@@ -355,8 +396,8 @@ struct Room {
     weight: f32,
 }
 
-/// Où aller ensuite (voir le module) : un bord, sinon le côté d'une fenêtre, sinon debout en bas de
-/// l'écran, sinon rester.
+/// Où aller ensuite (voir le module) : un bord, sinon le côté d'une fenêtre, sinon un bord de
+/// l'écran ou debout en bas de l'écran (tirés au sort), sinon rester.
 pub fn choose(rng: &mut Rng, options: &Options) -> Choice {
     let Options { benches, seated, cursor, from, .. } = *options;
     let height = seated.height;
@@ -408,44 +449,36 @@ pub fn choose(rng: &mut Rng, options: &Options) -> Choice {
     if own.is_some() && !options.asked {
         return Choice::Stay;
     }
-    if let Some(choice) = flank(rng, options) {
-        return choice;
+    // sans bord où s'asseoir : guetter (derrière le côté d'une fenêtre ; sans lui, depuis un bord de
+    // l'écran) ou se tenir debout en bas de l'écran, tirés au sort ; sans pouvoir guetter, debout
+    match options.lurking {
+        Some(lurking) if !options.flanks.is_empty() => lurk_or_stand(rng, options, options.flanks, lurking),
+        Some(lurking) if !options.edges.is_empty() => lurk_or_stand(rng, options, options.edges, lurking),
+        Some(_) | None => floor(rng, options),
     }
-    // guettant, sans autre côté, elle préfère y rester que se tenir debout, de même
-    if matches!(from, Origin::Lurking { .. }) && !options.asked {
-        return Choice::Stay;
-    }
-    floor(rng, options)
 }
 
-/// Derrière le côté d'une fenêtre, s'il y en a un où elle tient : jamais celui où elle est quand un
-/// autre existe, sinon plus loin le long du sien, loin du curseur, tiré au sort comme un bord.
-fn flank(rng: &mut Rng, options: &Options) -> Option<Choice> {
-    let Options { flanks, lurking, cursor, from, .. } = *options;
-    let lurking = lurking?;
+/// Le long de bords où elle guetterait (`flanks` : des côtés de fenêtres, ou les bords de l'écran),
+/// s'il y en a un où elle tient : jamais celui où elle est (`own` : ce qui la porte, sa pose, son
+/// point d'accroche) quand un autre existe, sinon plus loin le long du sien ; moins souvent un autre
+/// côté de sa propre fenêtre ([`SAME_WINDOW`]) ; loin du curseur ; tiré au sort comme un bord. Pour
+/// sa timidité, qui ne la fait jamais ressortir debout.
+fn along(
+    rng: &mut Rng,
+    flanks: &[Flank],
+    lurking: LurkStature,
+    cursor: Option<Vec2>,
+    own: Option<(Support, Side, Vec2)>,
+) -> Option<Lurk> {
     let height = lurking.height;
-    let own = match from {
-        Origin::Lurking { window, side, at } => Some((window, side, at)),
-        Origin::Seated { .. } | Origin::Standing { .. } => None,
-    };
-    // le morceau de côté où elle guette
-    let is_own = |flank: &Flank| {
-        own.is_some_and(|(window, side, at)| {
-            flank.window.id == window
-                && flank.side == side
-                && flank.lo - 1.0 <= at.y
-                && at.y <= flank.hi + 1.0
-        })
-    };
     let rooms = |own_piece: bool| -> Vec<Room> {
         let mut rooms = Vec::new();
-        for flank in flanks.iter().filter(|flank| is_own(flank) == own_piece) {
+        for flank in flanks.iter().filter(|flank| is_own(flank, own) == own_piece) {
             let mut pieces = vec![(flank.lo, flank.hi)];
             if let Some((_, _, at)) = own.filter(|_| own_piece) {
                 pieces = without(pieces, at.y - HOP * height, at.y + HOP * height);
             }
-            let same_window = own.is_some_and(|(window, _, _)| window == flank.window.id);
-            let factor = if same_window { SAME_WINDOW } else { 1.0 };
+            let factor = if same_window(flank, own) { SAME_WINDOW } else { 1.0 };
             let reach = lurking.on(flank.side);
             for (lo, hi) in away_along(pieces, flank.x(), reach, cursor, AVOID * height) {
                 let weight = factor * (hi - lo + height);
@@ -459,23 +492,103 @@ fn flank(rng: &mut Rng, options: &Options) -> Option<Choice> {
         found = rooms(true);
     }
     let (room, y) = draw(rng, &found)?;
-    room.flank.map(|flank| Choice::Flank(flank.at(y)))
+    room.flank.map(|flank| flank.at(y))
 }
 
-/// Debout en bas de l'écran ([`FLOOR`]), ailleurs que là où elle est et loin du curseur.
-fn floor(rng: &mut Rng, options: &Options) -> Choice {
+/// Le morceau de bord `flank` est-il celui où elle guette (`own`) ?
+fn is_own(flank: &Flank, own: Option<(Support, Side, Vec2)>) -> bool {
+    own.is_some_and(|(support, side, at)| {
+        flank.support == support && flank.side == side && flank.lo - 1.0 <= at.y && at.y <= flank.hi + 1.0
+    })
+}
+
+/// Le morceau de bord `flank` est-il un autre côté de la fenêtre derrière laquelle elle guette ?
+fn same_window(flank: &Flank, own: Option<(Support, Side, Vec2)>) -> bool {
+    own.is_some_and(|(support, ..)| support.window().is_some() && support == flank.support)
+}
+
+/// Sans bord où s'asseoir : une place où guetter parmi `places` (les côtés de fenêtres ; sans eux,
+/// les bords de l'écran), ou se tenir debout en bas de l'écran, tirés au sort. Chaque place pèse
+/// [`LURK_OVER_FLOOR`] fois debout (entre elles, un autre côté de sa propre fenêtre [`SAME_WINDOW`]
+/// fois moins qu'une autre), d'autant plus sur un morceau qu'il est long ; jamais la place où elle est
+/// quand une autre existe
+/// (debout : ailleurs en bas de l'écran) ; loin du curseur. Ni autre place ni debout : plus loin le
+/// long de la sienne, sinon elle reste.
+fn lurk_or_stand(rng: &mut Rng, options: &Options, places: &[Flank], lurking: LurkStature) -> Choice {
+    let Options { cursor, from, .. } = *options;
+    let own = match from {
+        Origin::Lurking { support, side, at } => Some((support, side, at)),
+        Origin::Seated { .. } | Origin::Standing { .. } => None,
+    };
+    let mut rooms = Vec::new();
+    let others: Vec<&Flank> = places.iter().filter(|place| !is_own(place, own)).collect();
+    // un autre côté de sa propre fenêtre pèse moins que les autres places, mais leur ensemble pèse
+    // toujours `LURK_OVER_FLOOR` fois debout par place
+    let factor = |place: &Flank| if same_window(place, own) { SAME_WINDOW } else { 1.0 };
+    let factors: f32 = others.iter().map(|place| factor(place)).sum();
+    let scale = if factors > 0.0 { LURK_OVER_FLOOR * others.len() as f32 / factors } else { 0.0 };
+    for place in others {
+        let reach = lurking.on(place.side);
+        let pieces = away_along(vec![(place.lo, place.hi)], place.x(), reach, cursor, AVOID * lurking.height);
+        share(&mut rooms, pieces, factor(place) * scale, |lo, hi, weight| Room {
+            bench: None,
+            flank: Some(*place),
+            y: place.x(),
+            lo,
+            hi,
+            weight,
+        });
+    }
+    if let Some((y, pieces)) = floor_pieces(options) {
+        share(&mut rooms, pieces, 1.0, |lo, hi, weight| Room { bench: None, flank: None, y, lo, hi, weight });
+    }
+    if let Some((room, v)) = draw(rng, &rooms) {
+        return match room.flank {
+            Some(place) => Choice::Flank(place.at(v)),
+            None => Choice::Floor(Vec2::new(v, room.y)),
+        };
+    }
+    // ni autre place ni debout : plus loin le long de la sienne
+    match own.and_then(|own| along(rng, places, lurking, cursor, Some(own))) {
+        Some(lurk) => Choice::Flank(lurk),
+        None => Choice::Stay,
+    }
+}
+
+/// Ajoute à `rooms` les morceaux `pieces` d'une même place, qui pèsent `weight` en tout, chacun
+/// d'autant plus qu'il est long (autant chacun s'ils sont tous réduits à un point).
+fn share(rooms: &mut Vec<Room>, pieces: Vec<(f32, f32)>, weight: f32, room: impl Fn(f32, f32, f32) -> Room) {
+    let total: f32 = pieces.iter().map(|(lo, hi)| (hi - lo).max(0.0)).sum();
+    let count = pieces.len() as f32;
+    for (lo, hi) in pieces {
+        let part = if total > 0.0 { (hi - lo).max(0.0) / total } else { 1.0 / count };
+        rooms.push(room(lo, hi, weight * part));
+    }
+}
+
+/// Debout en bas de l'écran ([`FLOOR`]) : la hauteur de ses pieds, et les morceaux du bas de
+/// l'écran où ils peuvent aller, ailleurs que là où elle est et loin du curseur ; `None` si l'écran
+/// est trop petit pour elle.
+fn floor_pieces(options: &Options) -> Option<(f32, Vec<(f32, f32)>)> {
     let Options { screen, standing, cursor, from, .. } = *options;
     let (height, reach) = (standing.height, standing.reach);
     let y = screen.max().y - FLOOR * height - reach.down;
     let (lo, hi) = (screen.min.x + reach.left, screen.max().x - reach.right);
     if !(y - reach.up >= screen.min.y && lo <= hi) {
-        return Choice::Stay;
+        return None;
     }
     let mut pieces = vec![(lo, hi)];
     if let Origin::Standing { feet } = from {
         pieces = without(pieces, feet.x - HOP * height, feet.x + HOP * height);
     }
-    let rooms: Vec<Room> = away_from(pieces, y, reach, cursor, AVOID * height)
+    Some((y, away_from(pieces, y, reach, cursor, AVOID * height)))
+}
+
+/// Debout en bas de l'écran ([`FLOOR`]), ailleurs que là où elle est et loin du curseur.
+fn floor(rng: &mut Rng, options: &Options) -> Choice {
+    let Some((y, pieces)) = floor_pieces(options) else { return Choice::Stay };
+    let height = options.standing.height;
+    let rooms: Vec<Room> = pieces
         .into_iter()
         .map(|(lo, hi)| Room { bench: None, flank: None, y, lo, hi, weight: hi - lo + height })
         .collect();
@@ -527,6 +640,22 @@ fn away_along(
     without(pieces, cursor.y - reach.down - margin, cursor.y + reach.up + margin)
 }
 
+/// Le curseur est-il à moins de `margin` de ce qui se voit d'elle, la place `reach` autour de `at`
+/// (un point posé, ou son point d'accroche) ?
+fn close_to(cursor: Vec2, at: Vec2, reach: Reach, margin: f32) -> bool {
+    at.x - reach.left - margin < cursor.x
+        && cursor.x < at.x + reach.right + margin
+        && at.y - reach.up - margin < cursor.y
+        && cursor.y < at.y + reach.down + margin
+}
+
+/// La distance du point `p` au rectangle `rect` (0 dedans).
+fn gap_to(rect: Rect, p: Vec2) -> f32 {
+    let dx = (rect.min.x - p.x).max(p.x - rect.max().x).max(0.0);
+    let dy = (rect.min.y - p.y).max(p.y - rect.max().y).max(0.0);
+    (dx * dx + dy * dy).sqrt()
+}
+
 /// `pieces` privés de l'intervalle ouvert `(a, b)` (`a` < `b`) : chacun donne zéro, un ou deux
 /// morceaux, jamais vides (`lo` ≤ `hi`). Des bornes qui ne sont pas des nombres ne laissent rien.
 fn without(pieces: Vec<(f32, f32)>, a: f32, b: f32) -> Vec<(f32, f32)> {
@@ -546,8 +675,12 @@ pub struct Busy {
     /// On lui parle au micro, elle parle ou répond, ou le champ de saisie est ouvert.
     pub talking: bool,
     /// Le curseur est sur elle : on va peut-être l'attraper. Ne retient que ses départs
-    /// d'elle-même.
+    /// d'elle-même (et, guettant, elle ne se dérobe pas).
     pub hovered: bool,
+    /// Elle a quelque chose à dire ou à montrer : au-dessus de sa tête (ce qu'on lui dit, sa
+    /// parole, un message de l'app, la ligne de Claude Code ou son activité), ou qui attend d'y être
+    /// (la ligne de Claude Code, un message de l'app, son bonjour). Ne retient que sa timidité.
+    pub showing: bool,
 }
 
 /// Pourquoi elle ne change pas de place maintenant.
@@ -584,6 +717,9 @@ pub trait World {
     fn screen(&self) -> Rect;
     /// Le curseur, en pixels de l'overlay, s'il est connu.
     fn cursor(&self) -> Option<Vec2>;
+    /// La part de l'overlay que n'occupent ni la barre des menus, ni l'encoche, ni le Dock, si le
+    /// système la dit (`perch::edge_area`) : là où elle guette depuis les bords de l'écran.
+    fn work_area(&self) -> Option<Rect>;
     /// Lui est-il permis de s'asseoir sur les fenêtres (la case de son menu) ?
     fn perch_allowed(&self) -> bool;
     /// Les fenêtres qui comptent (`perch::sift`, `stature` : ce qu'il lui faut sur un bord), lues
@@ -594,6 +730,7 @@ pub trait World {
     /// suit (`Capri::ride`, `Capri::ride_flank`), ou la quitte (`Capri::take_off`) si elle est
     /// partie, si son bord ou son côté ne lui laisse plus la place, ou si elle ne s'assoit plus sur
     /// les fenêtres. `lurking` : ce qui se voit d'elle quand elle guette (`Look::lurk_stature`).
+    /// Mise à un bord de l'écran, de même, sans lire la liste (`perch::follow_edge`).
     fn recheck(&mut self, capri: &mut Capri, stature: Stature, lurking: Option<LurkStature>);
 }
 
@@ -601,13 +738,18 @@ pub trait World {
 /// dit.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event {
-    /// Elle part vers `to` (un bord, le côté d'une fenêtre, ou debout en bas de l'écran ; jamais
-    /// `Choice::Stay`) ; `benches` : les morceaux de bord où elle tiendrait ; `flanks` : les côtés
-    /// où elle guetterait ; `asked` : « Changer de place » ; `walking` : elle y va en marchant
-    /// (sinon elle s'efface, ou se retire derrière sa fenêtre).
-    Leaves { to: Choice, benches: usize, flanks: usize, asked: bool, walking: bool },
+    /// Elle part vers `to` (un bord, le côté d'une fenêtre, un bord de l'écran, ou debout en bas de
+    /// l'écran ; jamais `Choice::Stay`) ; `benches` : les morceaux de bord où elle tiendrait ;
+    /// `flanks` : les côtés de fenêtres où elle guetterait ; `edges` : les bords de l'écran d'où elle
+    /// guetterait ; `asked` : « Changer de place » ; `walking` : elle y va en marchant (sinon elle
+    /// s'efface, ou se retire derrière son bord).
+    Leaves { to: Choice, benches: usize, flanks: usize, edges: usize, asked: bool, walking: bool },
     /// Aucune autre place : elle reste.
-    Stays { benches: usize, flanks: usize, asked: bool },
+    Stays { benches: usize, flanks: usize, edges: usize, asked: bool },
+    /// Guettant, le curseur s'approche : elle se retire derrière son bord, pour ressortir en `to`
+    /// (une autre place où guetter) ; ou, `again`, nulle part ailleurs : `to` est là où elle était,
+    /// où elle ressortira une fois le curseur éloigné.
+    Shies { to: Lurk, again: bool },
     /// Arrivée, assise, guettant ou debout ; `lost` : debout parce que le bord ou le côté où elle
     /// allait n'y était plus.
     Arrived { seated: bool, lurking: bool, lost: bool },
@@ -657,6 +799,33 @@ pub struct Roamer {
     fidget: Fidget,
     /// Son repos.
     nap: Nap,
+    /// Sa timidité, guettant.
+    shy: Shy,
+    /// Retirée sans autre place où ressortir : elle attend derrière son bord que le curseur
+    /// s'éloigne, jusqu'à cette heure au plus.
+    lying_low: Option<f64>,
+}
+
+/// Sa timidité (voir le module) : depuis quand le curseur est près d'elle, si elle le laisse
+/// approcher, et ses dernières dérobades.
+#[derive(Clone, Debug, Default)]
+struct Shy {
+    /// Depuis quand le curseur est près de ce qui se voit d'elle, sans être dessus.
+    near_since: Option<f64>,
+    /// Le curseur a été sur elle, ou s'est approché quand elle ne pouvait pas être timide (elle
+    /// avait à dire ou à montrer, ou s'était déjà dérobée deux fois) : elle le laisse faire tant
+    /// qu'il ne s'éloigne pas.
+    allowed: bool,
+    /// Combien de dérobades de suite, et l'heure de la dernière.
+    streak: u32,
+    last: Option<f64>,
+}
+
+impl Shy {
+    /// S'est-elle dérobée [`DODGES`] fois de suite, la dernière il y a moins de [`TAME`] ?
+    fn tame(&self, now: f64) -> bool {
+        self.streak >= DODGES && self.last.is_some_and(|at| now - at < TAME)
+    }
 }
 
 /// Quand elle se repose (voir le module) : un hasard à part ([`NAP_SEED`]), depuis quand elle est
@@ -732,7 +901,15 @@ impl Roamer {
                 dozing_until: None,
                 last: Rest::Awake,
             },
+            shy: Shy::default(),
+            lying_low: None,
         }
+    }
+
+    /// Retirée sans autre place où ressortir, attend-elle derrière son bord que le curseur
+    /// s'éloigne ([`LIE_LOW`] au plus) ? Elle est alors entre deux places sans être déplacée.
+    pub fn is_lying_low(&self) -> bool {
+        self.lying_low.is_some()
     }
 
     pub fn is_enabled(&self) -> bool {
@@ -1038,15 +1215,21 @@ impl Roamer {
         if look.is_traveling() && busy.talking {
             look.turn_back(capri, frame);
             self.trip = None;
+            self.lying_low = None;
             self.roam.stay(now, staying(capri));
             return vec![Event::TurnedBack];
         }
         if look.is_between() {
+            // retirée sans autre place, elle attend que le curseur s'éloigne
+            if self.lies_low(look, &*world, busy, now) {
+                return Vec::new();
+            }
             return vec![self.arrive(look, capri, world, now, frame)];
         }
-        // cachée en chemin : elle n'ira pas plus loin
+        // cachée en chemin, ou attrapée en se retirant : elle n'ira pas plus loin
         if !look.is_traveling() {
             self.trip = None;
+            self.lying_low = None;
         }
         // guetter est de sa vie : sa case décochée, elle ne guette plus (debout, là où elle est), et
         // c'est un geste de l'utilisateur, pas un côté perdu
@@ -1088,6 +1271,8 @@ impl Roamer {
         if hold.is_none() && look.gesture().is_some() {
             return Vec::new();
         }
+        // guettant, le curseur près d'elle : suivi à chaque pas, même si autre chose passe avant
+        let startled = self.startled(look, capri, world.cursor(), busy, now);
         if std::mem::take(&mut self.asked) {
             return match hold {
                 Some(hold) => vec![Event::Refused(hold)],
@@ -1096,6 +1281,9 @@ impl Roamer {
         }
         if !self.enabled {
             return Vec::new();
+        }
+        if startled {
+            return self.dodge(look, capri, world, now, frame);
         }
         // allongée, endormie, ou en train de se réveiller : elle ne part pas d'elle-même
         let free = hold.is_none() && !busy.hovered && !look.is_resting();
@@ -1115,6 +1303,110 @@ impl Roamer {
         if off_ledge || off_flank {
             self.roam.stay(now, Stay::ByHand);
         }
+    }
+
+    /// Sa timidité, à ce pas (voir le module) : où est le curseur par rapport à ce qui se voit
+    /// d'elle (`Look::visible`), et s'il est temps de se dérober. Seulement guettant, là, sa vie
+    /// cochée.
+    fn startled(&mut self, look: &Look, capri: &Capri, cursor: Option<Vec2>, busy: Busy, now: f64) -> bool {
+        let shy = &mut self.shy;
+        if !self.enabled || capri.lurking().is_none() || !look.is_here() || now.is_nan() {
+            shy.near_since = None;
+            shy.allowed = false;
+            return false;
+        }
+        // un curseur qu'on ne connaît pas est loin
+        let Some(cursor) = cursor else {
+            shy.near_since = None;
+            shy.allowed = false;
+            return false;
+        };
+        let gap = gap_to(look.visible(capri), cursor);
+        // sur ce qui se voit d'elle : elle se laisse faire, tant qu'il ne s'éloigne pas
+        if busy.hovered || gap <= 0.0 {
+            shy.allowed = true;
+            shy.near_since = None;
+            return false;
+        }
+        // loin d'elle (un écart qui n'est pas un nombre compris) : ce qu'elle laissait faire est oublié
+        let near = gap < SHY * look.stature().height;
+        if !near {
+            shy.allowed = false;
+            shy.near_since = None;
+            return false;
+        }
+        // près d'elle, quand elle a à dire ou à montrer, ou s'est déjà assez dérobée : elle le laisse
+        // approcher
+        if busy.talking || busy.showing || shy.tame(now) {
+            shy.allowed = true;
+        }
+        if shy.allowed {
+            shy.near_since = None;
+            return false;
+        }
+        let since = *shy.near_since.get_or_insert(now);
+        now - since >= STARTLE
+    }
+
+    /// Le curseur s'approche : elle se retire derrière son bord (le chemin d'un départ), pour
+    /// ressortir ailleurs, là où elle guetterait (le côté d'une fenêtre d'abord, une lecture de la
+    /// liste comme pour toute décision ; sinon un bord de l'écran), loin du curseur ; nulle part
+    /// ailleurs, là où elle était, une fois le curseur éloigné ([`Roamer::lies_low`]).
+    fn dodge(
+        &mut self,
+        look: &mut Look,
+        capri: &mut Capri,
+        world: &mut dyn World,
+        now: f64,
+        frame: u64,
+    ) -> Vec<Event> {
+        let (Some(here), Some(lurking)) = (capri.lurking(), look.lurk_stature()) else { return Vec::new() };
+        let stature = look.stature();
+        let screen = world.screen();
+        let cursor = world.cursor();
+        let flanks = match world.perch_allowed().then(|| world.seen(stature)).flatten() {
+            Some(seen) => perch::flanks(&seen, screen, lurking),
+            None => Vec::new(),
+        };
+        let edges = perch::edges(perch::edge_area(screen, world.work_area(), stature.height), lurking);
+        let own = Some((here.spot.support, here.spot.side, here.at));
+        let rng = &mut self.roam.rng;
+        let elsewhere =
+            along(rng, &flanks, lurking, cursor, own).or_else(|| along(rng, &edges, lurking, cursor, own));
+        if !look.travel(capri, frame) {
+            return Vec::new();
+        }
+        let again = elsewhere.is_none();
+        let to = elsewhere.unwrap_or(here);
+        let shy = &mut self.shy;
+        shy.streak = if shy.last.is_some_and(|at| now - at < TAME) { shy.streak + 1 } else { 1 };
+        shy.last = Some(now);
+        shy.near_since = None;
+        self.trip = Some(Choice::Flank(to));
+        self.lying_low = again.then_some(now + f64::from(GLIDE) + LIE_LOW);
+        vec![Event::Shies { to, again }]
+    }
+
+    /// Retirée sans autre place où ressortir, attend-elle encore derrière son bord ? Tant que le
+    /// curseur est près de là où elle ressortira (à moins d'[`AVOID`] de ce qui se verra d'elle), et
+    /// pas au-delà de [`LIE_LOW`] ; jamais quand elle a quelque chose à dire ou à montrer, ni sa vie
+    /// décochée.
+    fn lies_low(&mut self, look: &Look, world: &dyn World, busy: Busy, now: f64) -> bool {
+        let (Some(until), Some(Choice::Flank(lurk)), Some(lurking)) =
+            (self.lying_low, self.trip, look.lurk_stature())
+        else {
+            self.lying_low = None;
+            return false;
+        };
+        let reach = lurking.on(lurk.spot.side);
+        let near =
+            world.cursor().is_some_and(|cursor| close_to(cursor, lurk.at, reach, AVOID * lurking.height));
+        // un instant qui n'est pas un nombre ne la fait pas attendre
+        let waits = self.enabled && !busy.talking && !busy.showing && near && now < until;
+        if !waits {
+            self.lying_low = None;
+        }
+        waits
     }
 
     /// Elle choisit où aller et commence à s'effacer ; ou elle reste, faute d'autre place. Elle
@@ -1139,10 +1431,13 @@ impl Roamer {
             ),
             None => (Vec::new(), Vec::new()),
         };
+        // les bords de l'écran : sans la liste, et même sans s'asseoir sur les fenêtres
+        let area = perch::edge_area(screen, world.work_area(), stature.height);
+        let edges = lurking.map(|lurking| perch::edges(area, lurking)).unwrap_or_default();
         let from = match capri.stance() {
             Stance::Perched { spot, seat } => Origin::Seated { window: spot.window, at: seat },
             Stance::Lurking { lurk, .. } => {
-                Origin::Lurking { window: lurk.spot.window, side: lurk.spot.side, at: lurk.at }
+                Origin::Lurking { support: lurk.spot.support, side: lurk.spot.side, at: lurk.at }
             }
             _ => Origin::Standing { feet: capri.feet() },
         };
@@ -1150,6 +1445,7 @@ impl Roamer {
         let options = Options {
             benches: &benches,
             flanks: &flanks,
+            edges: &edges,
             lurking,
             screen,
             seated: stature,
@@ -1159,7 +1455,7 @@ impl Roamer {
             asked,
         };
         let choice = choose(&mut self.roam.rng, &options);
-        let (count, sides) = (benches.len(), flanks.len());
+        let (count, sides, rims) = (benches.len(), flanks.len(), edges.len());
         // sans bord : d'elle-même, elle ne va debout ou guetter ailleurs que de loin en loin ; elle
         // revient chercher un bord à la cadence courte, sans lire la liste si elle ne s'assoit pas
         if matches!(choice, Choice::Floor(_) | Choice::Flank(_)) && !asked && now < self.floor_next {
@@ -1167,7 +1463,7 @@ impl Roamer {
             if !world.perch_allowed() {
                 self.roam.next = self.roam.next.max(self.floor_next);
             }
-            return vec![Event::Stays { benches: count, flanks: sides, asked }];
+            return vec![Event::Stays { benches: count, flanks: sides, edges: rims, asked }];
         }
         // debout en bas de l'écran, vers un autre endroit du bas, dans le sens où elle regarde, et
         // pas trop loin : elle y va en marchant
@@ -1176,14 +1472,22 @@ impl Roamer {
             && look.walk(capri, frame, to.x)
         {
             self.walk = Some(to);
-            return vec![Event::Leaves { to: choice, benches: count, flanks: sides, asked, walking: true }];
+            return vec![Event::Leaves {
+                to: choice,
+                benches: count,
+                flanks: sides,
+                edges: rims,
+                asked,
+                walking: true,
+            }];
         }
         if choice == Choice::Stay || !look.travel(capri, frame) {
             self.roam.stay(now, Stay::Nowhere);
-            return vec![Event::Stays { benches: count, flanks: sides, asked }];
+            return vec![Event::Stays { benches: count, flanks: sides, edges: rims, asked }];
         }
         self.trip = Some(choice);
-        let leaves = Event::Leaves { to: choice, benches: count, flanks: sides, asked, walking: false };
+        let leaves =
+            Event::Leaves { to: choice, benches: count, flanks: sides, edges: rims, asked, walking: false };
         // sans ses planches de vie, elle est déjà effacée : elle apparaît là-bas tout de suite
         if look.is_between() {
             return vec![leaves, self.arrive(look, capri, world, now, frame)];
@@ -1226,6 +1530,7 @@ impl Roamer {
         frame: u64,
     ) -> Event {
         let to = self.trip.take();
+        self.lying_low = None;
         match to {
             Some(Choice::Ledge(perch)) => {
                 capri.set_on(perch);
@@ -1305,6 +1610,7 @@ mod tests {
         Options {
             benches,
             flanks: &[],
+            edges: &[],
             lurking: None,
             screen: SCREEN,
             seated: sitting(),
@@ -1575,6 +1881,8 @@ mod tests {
         cursor: Option<Vec2>,
         perch: bool,
         reads: usize,
+        /// Ce que dit le système de la barre des menus et du Dock (`World::work_area`).
+        work: Option<Rect>,
     }
 
     impl World for Desk {
@@ -1583,6 +1891,9 @@ mod tests {
         }
         fn cursor(&self) -> Option<Vec2> {
             self.cursor
+        }
+        fn work_area(&self) -> Option<Rect> {
+            self.work
         }
         fn perch_allowed(&self) -> bool {
             self.perch
@@ -1593,9 +1904,15 @@ mod tests {
         }
         fn recheck(&mut self, capri: &mut Capri, stature: Stature, lurking: Option<LurkStature>) {
             if let (Some(lurk), Some(lurking)) = (capri.lurking(), lurking) {
-                match perch::follow_flank(&self.windows, SCREEN, lurking, lurk.spot) {
-                    Ok(lurk) if self.perch => capri.ride_flank(lurk),
-                    _ => capri.take_off(),
+                // la veille de l'app (`perch::Watch::flank`), une nouvelle : relue tout de suite
+                let area = || perch::edge_area(SCREEN, self.work, stature.height);
+                let windows = || Some(self.windows.clone());
+                match perch::Watch::new()
+                    .flank(lurk.spot, 0.0, false, 1.0, SCREEN, area, lurking, self.perch, windows)
+                {
+                    perch::Kept::Follows(lurk) => capri.ride_flank(lurk),
+                    perch::Kept::Waiting => unreachable!("une veille neuve relit tout de suite"),
+                    perch::Kept::Lost(_) | perch::Kept::Off => capri.take_off(),
                 }
                 return;
             }
@@ -1608,7 +1925,7 @@ mod tests {
     }
 
     fn world() -> Desk {
-        Desk { windows: desk(), cursor: None, perch: true, reads: 0 }
+        Desk { windows: desk(), cursor: None, perch: true, reads: 0, work: None }
     }
 
     /// La boucle, de l'image `from` à l'image `to` (exclue) : son pas, son dessin, sa vie.
@@ -1705,7 +2022,10 @@ mod tests {
 
     #[test]
     fn nothing_moves_her_while_she_is_held_back_and_by_hand_she_stays_five_minutes() {
-        for busy in [Busy { talking: true, hovered: false }, Busy { talking: false, hovered: true }] {
+        for busy in [
+            Busy { talking: true, hovered: false, showing: false },
+            Busy { talking: false, hovered: true, showing: false },
+        ] {
             let (mut roamer, mut look, mut capri) = launched(4, true);
             let mut desk = world();
             let events = run(&mut roamer, &mut look, &mut capri, &mut desk, busy, 1..24 * 120);
@@ -1743,12 +2063,12 @@ mod tests {
         run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), 1..24 * 120);
         assert_eq!(desk.reads, 0, "décochée : elle ne part jamais d'elle-même");
         roamer.ask();
-        let talking = Busy { talking: true, hovered: false };
+        let talking = Busy { talking: true, hovered: false, showing: false };
         let events = run(&mut roamer, &mut look, &mut capri, &mut desk, talking, 24 * 120..24 * 120 + 1);
         assert_eq!(events, [Event::Refused(Hold::Talking)]);
         // le curseur sur elle (on vient d'ouvrir son menu) ne la retient pas
         roamer.ask();
-        let hovered = Busy { talking: false, hovered: true };
+        let hovered = Busy { talking: false, hovered: true, showing: false };
         let events = run(&mut roamer, &mut look, &mut capri, &mut desk, hovered, 24 * 121..24 * 121 + 1);
         assert_eq!((events.len(), ledge(&events[0])), (1, Some((true, 3, true))));
         // en chemin, une autre demande attend qu'elle soit arrivée… et se refuse
@@ -1886,7 +2206,7 @@ mod tests {
             run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), 100..100 + frames);
             assert!(look.is_traveling(), "en chemin");
             // le champ de saisie s'ouvre (ou le micro), sous elle, là où elle s'efface
-            let talking = Busy { talking: true, hovered: false };
+            let talking = Busy { talking: true, hovered: false, showing: false };
             let at = 100 + frames;
             let events = run(&mut roamer, &mut look, &mut capri, &mut desk, talking, at..at + 1);
             assert_eq!(events, [Event::TurnedBack], "après {frames} images");
@@ -2038,7 +2358,7 @@ mod tests {
     }
 
     #[test]
-    fn without_any_edge_she_lurks_behind_a_side_rather_than_standing_and_never_under_the_cursor() {
+    fn without_any_edge_she_lurks_behind_a_side_or_stands_now_and_then_never_under_the_cursor() {
         let flanks = perch::flanks(&[tall()], SCREEN, lurking());
         assert_eq!(flanks.len(), 2);
         assert!(perch::benches(&[tall()], SCREEN, sitting()).is_empty());
@@ -2046,9 +2366,15 @@ mod tests {
         let cursor = Vec2::new(600.0, 900.0);
         let margin = AVOID * HEIGHT;
         let mut sides = [0usize; 2];
+        let mut stood = 0;
         for _ in 0..2000 {
             let from = Origin::Standing { feet: Vec2::new(2500.0, 1700.0) };
             let choice = choose(&mut rng, &with_flanks(&flanks, from, Some(cursor)));
+            // debout toujours dans le tirage, une fois sur sept : chaque côté pèse trois fois debout
+            if let Choice::Floor(_) = choice {
+                stood += 1;
+                continue;
+            }
             let Choice::Flank(lurk) = choice else { panic!("{choice:?}") };
             let flank = flanks.iter().find(|f| f.side == lurk.spot.side).unwrap();
             assert_eq!(lurk, flank.at(lurk.at.y), "sur un côté où elle tient");
@@ -2062,12 +2388,13 @@ mod tests {
                 && cursor.y < y + reach.down + margin;
             assert!(!under, "sous le curseur : {lurk:?}");
         }
-        assert!(sides[0] > 300 && sides[1] > 300, "{sides:?}");
-        // assise sans autre bord, elle reste ; demandé, elle va guetter
+        assert!(sides[0] > 600 && sides[1] > 600, "{sides:?}");
+        assert!((stood as f32 / 2000.0 - 1.0 / 7.0).abs() < 0.03, "{stood}");
+        // assise sans autre bord, elle reste ; demandé, elle va guetter, ou debout
         let from = Origin::Seated { window: 9, at: Vec2::new(100.0, 100.0) };
         assert_eq!(choose(&mut rng, &with_flanks(&flanks, from, None)), Choice::Stay);
         let asked = Options { asked: true, ..with_flanks(&flanks, from, None) };
-        assert!(matches!(choose(&mut rng, &asked), Choice::Flank(_)));
+        assert!(matches!(choose(&mut rng, &asked), Choice::Flank(_) | Choice::Floor(_)));
         // un bord, et elle préfère s'asseoir
         let benches = perch::benches(&desk(), SCREEN, sitting());
         let both = Options { benches: &benches, ..with_flanks(&flanks, from, None) };
@@ -2079,38 +2406,77 @@ mod tests {
     }
 
     #[test]
-    fn lurking_she_never_takes_the_same_side_twice_and_otherwise_stays_unless_asked() {
+    fn lurking_she_never_takes_the_same_side_twice_and_stands_now_and_then() {
         let flanks = perch::flanks(&[tall()], SCREEN, lurking());
         let left = flanks.iter().find(|f| f.side == Side::Left).unwrap();
         let at = left.at((left.lo + left.hi) / 2.0);
-        let from = Origin::Lurking { window: 1, side: Side::Left, at: at.at };
+        let from = Origin::Lurking { support: Support::Window(1), side: Side::Left, at: at.at };
         let mut rng = Rng::new(8);
-        for _ in 0..500 {
-            let Choice::Flank(lurk) = choose(&mut rng, &with_flanks(&flanks, from, None)) else { panic!() };
-            assert_eq!(lurk.spot.side, Side::Right, "jamais le même côté quand un autre existe");
+        // l'autre côté de sa fenêtre, seule autre place, pèse trois fois debout : debout, une fois sur
+        // quatre
+        let mut stood = 0;
+        for _ in 0..2000 {
+            match choose(&mut rng, &with_flanks(&flanks, from, None)) {
+                Choice::Flank(lurk) => {
+                    assert_eq!(lurk.spot.side, Side::Right, "jamais le même côté quand un autre existe")
+                }
+                Choice::Floor(_) => stood += 1,
+                other => panic!("{other:?}"),
+            }
         }
-        // seule, sur son côté : plus loin le long de lui
+        let expected = 1.0 / (1.0 + LURK_OVER_FLOOR);
+        assert!((stood as f32 / 2000.0 - expected).abs() < 0.04, "{stood} contre {expected}");
+        // seule, sur son côté : debout (une autre place), jamais derrière son côté de nouveau
         let only = [*left];
-        for _ in 0..500 {
-            let Choice::Flank(lurk) = choose(&mut rng, &with_flanks(&only, from, None)) else { panic!() };
+        for _ in 0..200 {
+            assert!(matches!(choose(&mut rng, &with_flanks(&only, from, None)), Choice::Floor(_)));
+        }
+        // et sans pouvoir se tenir debout (un écran trop bas) : plus loin le long de lui
+        let low = |flanks| Options {
+            screen: rect(0.0, 0.0, 3024.0, HEIGHT * 0.5),
+            ..with_flanks(flanks, from, None)
+        };
+        for _ in 0..200 {
+            let Choice::Flank(lurk) = choose(&mut rng, &low(&only)) else { panic!() };
             assert!((lurk.at.y - at.at.y).abs() >= HOP * HEIGHT, "{lurk:?}");
         }
-        // un côté trop court pour aller plus loin : elle reste, sauf si on le lui demande
+        // un côté trop court pour aller plus loin : elle reste
         let short = [perch::Flank { lo: at.at.y - 10.0, hi: at.at.y + 10.0, ..*left }];
-        assert_eq!(choose(&mut rng, &with_flanks(&short, from, None)), Choice::Stay);
-        let asked = Options { asked: true, ..with_flanks(&short, from, None) };
-        assert!(matches!(choose(&mut rng, &asked), Choice::Floor(_)));
+        assert_eq!(choose(&mut rng, &low(&short)), Choice::Stay);
+    }
+
+    /// La première graine à partir de `seed` dont la vie, lancée près de `tall`, part d'abord guetter
+    /// derrière un de ses côtés (debout reste dans le tirage).
+    fn lurker(seed: u64) -> u64 {
+        (seed..)
+            .find(|&seed| {
+                let (mut roamer, mut look, mut capri) = launched(seed, true);
+                let mut desk = Desk { windows: vec![tall()], ..world() };
+                let first = (roamer.next() * 24.0).ceil() as u64;
+                let events =
+                    run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), 1..first + 1);
+                matches!(events[..], [Event::Leaves { to: Choice::Flank(_), .. }])
+            })
+            .expect("une graine")
     }
 
     /// Une vie lancée à l'image 0, qui part vers un côté de `tall` et y est sortie : l'image où elle
     /// l'est, et l'heure de son arrivée.
     fn lurking_life(seed: u64) -> (Roamer, Look, Capri, Desk, u64, f64) {
-        let (mut roamer, mut look, mut capri) = launched(seed, true);
+        let (mut roamer, mut look, mut capri) = launched(lurker(seed), true);
         let mut desk = Desk { windows: vec![tall()], ..world() };
         let first = (roamer.next() * 24.0).ceil() as u64;
         let events = run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), 1..first + 1);
-        let [Event::Leaves { to: Choice::Flank(lurk), benches: 0, flanks: 2, asked: false, walking: false }] =
-            events[..]
+        let [
+            Event::Leaves {
+                to: Choice::Flank(lurk),
+                benches: 0,
+                flanks: 2,
+                edges: 2,
+                asked: false,
+                walking: false,
+            },
+        ] = events[..]
         else {
             panic!("{events:?}")
         };
@@ -2126,7 +2492,7 @@ mod tests {
             }
             assert!(!look.is_gone() && frame < first + 100);
         };
-        assert_eq!(capri.lurking().map(|l| (l.spot.window, l.spot.side)), Some((1, lurk.spot.side)));
+        assert_eq!(capri.lurking().map(|l| (l.spot.window(), l.spot.side)), Some((Some(1), lurk.spot.side)));
         assert_eq!(desk.reads, 1, "sa fenêtre relue à l'arrivée sans lire la liste de plus");
         while !look.is_here() {
             run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), frame..frame + 1);
@@ -2144,7 +2510,10 @@ mod tests {
         // à son heure, pas de bord : elle reste là, et n'ira guetter ailleurs qu'après une attente
         let due = (next * 24.0).ceil() as u64;
         let events = run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), frame..due + 1);
-        assert!(matches!(events[..], [Event::Stays { benches: 0, flanks: 2, asked: false }]), "{events:?}");
+        assert!(
+            matches!(events[..], [Event::Stays { benches: 0, flanks: 2, edges: 2, asked: false }]),
+            "{events:?}"
+        );
         assert!(capri.lurking().is_some() && look.is_here());
         // ni sommeil, ni éclat, même longtemps tranquille
         let calm =
@@ -2172,15 +2541,22 @@ mod tests {
         let (at, leaves) =
             events.iter().find(|(_, e)| matches!(e, Event::Leaves { .. })).expect("elle repart");
         assert!(*at >= arrived + LURK_STAY.min, "partie trop tôt : {at}");
-        let Event::Leaves { to: Choice::Flank(lurk), .. } = leaves else { panic!("{leaves:?}") };
-        assert_ne!(lurk.spot.side, side, "de l'autre côté");
+        // de l'autre côté, ou debout
+        match leaves {
+            Event::Leaves { to: Choice::Flank(lurk), .. } => {
+                assert_ne!(lurk.spot.side, side, "de l'autre côté")
+            }
+            Event::Leaves { to: Choice::Floor(_), .. } => {}
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
     fn her_side_gone_she_stands_and_soon_moves_and_unchecked_she_stops_lurking() {
         let (mut roamer, mut look, mut capri, mut desk, frame, _) = lurking_life(4);
         // son côté parti sans geste (sa veille posée l'a vu) : un côté perdu, et elle repart vite,
-        // debout en bas de l'écran s'il n'y a rien d'autre (pas d'attente de guetteuse)
+        // depuis un bord de l'écran ou debout en bas de l'écran s'il n'y a rien d'autre (pas
+        // d'attente de guetteuse)
         desk.windows.clear();
         capri.take_off();
         run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), frame..frame + 1);
@@ -2189,12 +2565,17 @@ mod tests {
         assert!(look.is_here() && capri.stance() == Stance::Floating);
         let until = frame + ((LOST.max + 1.0) * 24.0) as u64;
         let events = run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), frame + 1..until);
+        let outskirts = |to: &Choice| match to {
+            Choice::Floor(_) => true,
+            Choice::Flank(lurk) => lurk.spot.support == Support::Screen,
+            Choice::Ledge(_) | Choice::Stay => false,
+        };
         assert!(
-            events.iter().any(|e| matches!(e, Event::Leaves { to: Choice::Floor(_), asked: false, .. })),
+            events.iter().any(|e| matches!(e, Event::Leaves { to, asked: false, .. } if outskirts(to))),
             "elle repart : {events:?}"
         );
         // de même si son côté est parti pendant qu'elle y allait : arrivée debout, elle repart vite
-        let (mut roamer, mut look, mut capri) = launched(4, true);
+        let (mut roamer, mut look, mut capri) = launched(lurker(4), true);
         let mut desk = Desk { windows: vec![tall()], ..world() };
         let first = (roamer.next() * 24.0).ceil() as u64;
         run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), 1..first + 1);
@@ -2231,15 +2612,763 @@ mod tests {
             matches!(events[..], [Event::Leaves { to: Choice::Floor(_), asked: true, .. }]),
             "{events:?}"
         );
-        // « S'asseoir sur les fenêtres » décochée : un geste aussi
+        // « S'asseoir sur les fenêtres » décochée (la règle de l'app : `Capri::leave_windows`) : un
+        // geste aussi
         let (mut roamer, _, mut capri, _, frame, _) = lurking_life(4);
-        capri.take_off();
+        assert_eq!(capri.leave_windows(), Some(crate::body::WindowsLeft::Side));
         let now = frame as f64 / 24.0;
         roamer.touched(now, &capri);
         assert!((roamer.next() - (now + BY_HAND.min)).abs() < 1e-6);
     }
 
-    // --- sa marche, ses éclats ---
+    // --- depuis les bords de l'écran ---
+
+    /// Ses tailles sur un écran Retina : 40 %, 80 %, 100 % et 140 % de sa hauteur d'origine.
+    const SIZES: [f32; 4] = [240.0, 480.0, 600.0, 840.0];
+
+    /// Ce que laissent la barre des menus (33 points) et un Dock (70 points) sur cet écran.
+    const WORK: Rect = Rect::new(Vec2::new(0.0, 66.0), Vec2::new(3024.0, 1964.0 - 66.0 - 140.0));
+
+    /// Debout, à la hauteur `height`.
+    fn upright_at(height: f32) -> Stature {
+        Stature::standing(stand::cell_size(height), stand::feet_uv(), height)
+    }
+
+    /// Ce qu'il faut pour choisir sans bord ni côté de fenêtre, à la hauteur `height`, avec ces bords
+    /// de l'écran.
+    fn at_the_edges<'a>(edges: &'a [Flank], height: f32, from: Origin, cursor: Option<Vec2>) -> Options<'a> {
+        Options {
+            benches: &[],
+            flanks: &[],
+            edges,
+            lurking: Some(crate::look::lurking_stature(height)),
+            screen: SCREEN,
+            seated: crate::look::seated_stature(height),
+            standing: upright_at(height),
+            cursor,
+            from,
+            asked: false,
+        }
+    }
+
+    #[test]
+    fn with_neither_edge_nor_side_she_lurks_from_either_screen_edge_or_stands_now_and_then() {
+        for height in SIZES {
+            let need = crate::look::lurking_stature(height);
+            let edges = perch::edges(WORK, need);
+            assert_eq!(edges.len(), 2, "{height}");
+            let floor = SCREEN.max().y - FLOOR * height - upright_at(height).reach.down;
+            let mut rng = Rng::new(height as u64);
+            // debout en bas de l'écran : un bord de l'écran six fois sur sept, l'un comme l'autre ;
+            // debout, ailleurs en bas
+            let feet = Vec2::new(1500.0, floor);
+            let mut counts = [0usize; 3];
+            let draws = 7000;
+            for _ in 0..draws {
+                match choose(&mut rng, &at_the_edges(&edges, height, Origin::Standing { feet }, None)) {
+                    Choice::Flank(lurk) => {
+                        assert_eq!(lurk.spot.support, Support::Screen);
+                        let edge = edges.iter().find(|edge| edge.side == lurk.spot.side).unwrap();
+                        assert_eq!(lurk, edge.at(lurk.at.y), "sur un bord où elle tient");
+                        counts[lurk.spot.side.index()] += 1;
+                    }
+                    Choice::Floor(to) => {
+                        assert!((to.x - feet.x).abs() >= HOP * height && to.y == floor, "{height} : {to:?}");
+                        counts[2] += 1;
+                    }
+                    other => panic!("{height} : {other:?}"),
+                }
+            }
+            let stood = counts[2] as f32 / draws as f32;
+            assert!((stood - 1.0 / 7.0).abs() < 0.02, "{height} : {counts:?}");
+            assert!((counts[0] as f32 / counts[1] as f32 - 1.0).abs() < 0.1, "{height} : {counts:?}");
+            // depuis un bord de l'écran : jamais le même, et debout une fois sur quatre
+            for side in Side::ALL {
+                let edge = edges.iter().find(|edge| edge.side == side).unwrap();
+                let at = edge.at((edge.lo + edge.hi) / 2.0).at;
+                let from = Origin::Lurking { support: Support::Screen, side, at };
+                let mut stood = 0;
+                for _ in 0..4000 {
+                    match choose(&mut rng, &at_the_edges(&edges, height, from, None)) {
+                        Choice::Flank(lurk) => {
+                            assert_ne!(lurk.spot.side, side, "{height} : jamais deux fois le même bord");
+                        }
+                        Choice::Floor(_) => stood += 1,
+                        other => panic!("{height} : {other:?}"),
+                    }
+                }
+                assert!((stood as f32 / 4000.0 - 0.25).abs() < 0.03, "{height}, {side:?} : {stood}");
+            }
+            // ni l'autre bord ni debout (un écran trop bas pour se tenir debout, son seul bord) :
+            // plus loin le long du sien ; un bord trop court pour ça, elle reste
+            let only = [edges[0]];
+            let mid = only[0].at((only[0].lo + only[0].hi) / 2.0).at;
+            let from = Origin::Lurking { support: Support::Screen, side: only[0].side, at: mid };
+            let low = Options {
+                screen: rect(0.0, 0.0, 3024.0, height * 0.5),
+                ..at_the_edges(&only, height, from, None)
+            };
+            if only[0].hi - only[0].lo >= 2.0 * HOP * height {
+                let Choice::Flank(lurk) = choose(&mut rng, &low) else { panic!("{height}") };
+                assert!((lurk.at.y - mid.y).abs() >= HOP * height && lurk.spot.side == only[0].side);
+            }
+            let short = [Flank { lo: mid.y - 1.0, hi: mid.y + 1.0, ..only[0] }];
+            let low = Options { edges: &short, ..low };
+            assert_eq!(choose(&mut rng, &low), Choice::Stay, "{height}");
+        }
+    }
+
+    #[test]
+    fn at_the_screen_edges_she_never_appears_under_the_cursor_and_rather_takes_a_window_side() {
+        for height in SIZES {
+            let need = crate::look::lurking_stature(height);
+            let edges = perch::edges(WORK, need);
+            let margin = AVOID * height;
+            // le curseur près du bord gauche de l'écran, au milieu
+            let cursor = Vec2::new(40.0, 1000.0);
+            let mut rng = Rng::new(31);
+            let from = Origin::Standing { feet: Vec2::new(1500.0, 1900.0) };
+            let mut lefts = 0;
+            for _ in 0..2000 {
+                if let Choice::Flank(lurk) =
+                    choose(&mut rng, &at_the_edges(&edges, height, from, Some(cursor)))
+                {
+                    let reach = need.on(lurk.spot.side);
+                    assert!(
+                        !close_to(cursor, lurk.at, reach, margin - 0.5),
+                        "{height} : sous le curseur : {lurk:?}"
+                    );
+                    lefts += usize::from(lurk.spot.side == Side::Right);
+                }
+            }
+            // au bord gauche quand même, plus haut ou plus bas que le curseur, si la place y est
+            let left = edges.iter().find(|edge| edge.side == Side::Right).unwrap();
+            if left.hi - left.lo > 2.0 * (need.right.up + need.right.down + 2.0 * margin) {
+                assert!(lefts > 100, "{height} : {lefts}");
+            }
+            // un côté de fenêtre libre : elle le préfère toujours aux bords de l'écran (debout reste
+            // dans le tirage)
+            let window = seen(1, rect(600.0, 40.0, 1600.0, 1900.0));
+            let flanks = perch::flanks(&[window], SCREEN, need);
+            assert!(!flanks.is_empty(), "{height}");
+            let both = Options { flanks: &flanks, ..at_the_edges(&edges, height, from, None) };
+            for _ in 0..200 {
+                match choose(&mut rng, &both) {
+                    Choice::Flank(lurk) => assert_eq!(lurk.spot.window(), Some(1), "{height}"),
+                    Choice::Floor(_) => {}
+                    other => panic!("{height} : {other:?}"),
+                }
+            }
+            // assise sans autre bord : elle reste ; demandé, un bord de l'écran ou debout
+            let seated = Origin::Seated { window: 9, at: Vec2::new(100.0, 100.0) };
+            assert_eq!(choose(&mut rng, &at_the_edges(&edges, height, seated, None)), Choice::Stay);
+            let asked = Options { asked: true, ..at_the_edges(&edges, height, seated, None) };
+            assert!(matches!(choose(&mut rng, &asked), Choice::Flank(_) | Choice::Floor(_)));
+            // derrière une fenêtre dont il ne reste aucun côté où tenir : un bord de l'écran ou debout,
+            // d'elle-même comme demandé
+            let behind = Origin::Lurking {
+                support: Support::Window(9),
+                side: Side::Left,
+                at: Vec2::new(500.0, 900.0),
+            };
+            for asked in [false, true] {
+                let options = Options { asked, ..at_the_edges(&edges, height, behind, None) };
+                match choose(&mut rng, &options) {
+                    Choice::Flank(lurk) => assert_eq!(lurk.spot.support, Support::Screen),
+                    Choice::Floor(_) => {}
+                    other => panic!("{height} : {other:?}"),
+                }
+            }
+            // sans pouvoir guetter (sa vie, ses planches debout) : debout seulement, comme avant
+            let without = Options { lurking: None, ..at_the_edges(&edges, height, from, None) };
+            for _ in 0..100 {
+                assert!(matches!(choose(&mut rng, &without), Choice::Floor(_)), "{height}");
+            }
+        }
+    }
+
+    /// Lancée à l'image 0, là, à la hauteur `height`, avec ses planches de vie.
+    fn launched_at(seed: u64, height: f32) -> (Roamer, Look, Capri) {
+        let mut look = dressed();
+        look.set_height(height);
+        let mut capri = body(&look);
+        capri.step(0.0, 0);
+        look.enter(&mut capri, 0);
+        (Roamer::new(seed, 0.0, true), look, capri)
+    }
+
+    /// « Changer de place » jusqu'à ce qu'elle guette depuis un bord de l'écran, sortie tout entière
+    /// (sur `desk`, sans fenêtre où guetter) ; rend l'image où elle l'est.
+    fn to_an_edge(
+        roamer: &mut Roamer,
+        look: &mut Look,
+        capri: &mut Capri,
+        desk: &mut Desk,
+        from: u64,
+    ) -> u64 {
+        let mut frame = from;
+        for _ in 0..60 {
+            roamer.ask();
+            run(roamer, look, capri, desk, Busy::default(), frame..frame + 1);
+            frame += 1;
+            for _ in 0..100 {
+                if look.is_here() {
+                    break;
+                }
+                run(roamer, look, capri, desk, Busy::default(), frame..frame + 1);
+                frame += 1;
+            }
+            if look.is_here() && capri.lurking().is_some_and(|lurk| lurk.spot.support == Support::Screen) {
+                return frame;
+            }
+        }
+        panic!("elle ne guette jamais depuis un bord de l'écran");
+    }
+
+    /// Sur l'écran : pas de fenêtre, la case « S'asseoir » décochée, la barre des menus et un Dock.
+    fn open_screen() -> Desk {
+        Desk { windows: Vec::new(), perch: false, work: Some(WORK), ..world() }
+    }
+
+    #[test]
+    fn without_windows_nor_perching_she_lurks_from_both_screen_edges_and_stands_now_and_then() {
+        for height in SIZES {
+            let (mut roamer, mut look, mut capri) = launched_at(3, height);
+            let mut desk = open_screen();
+            let mut frame = to_an_edge(&mut roamer, &mut look, &mut capri, &mut desk, 1);
+            assert_eq!(desk.reads, 0, "{height} : aucune lecture de la liste");
+            // la pose : penchée vers l'intérieur de l'écran, coupée à son bord ; ce qui se voit d'elle
+            // dans la part de l'écran où elle guette, jamais vide ; son corps, lui, dépasse
+            let lurk = capri.lurking().unwrap();
+            let picture = look.picture(&capri);
+            let lean = picture.lean.expect("penchée");
+            assert_eq!((lean.wall, lean.side), (lurk.at.x, lurk.spot.side));
+            assert!(lurk.at.x == WORK.min.x || lurk.at.x == WORK.max().x, "{height} : {lurk:?}");
+            let seen = look.visible(&capri);
+            assert!(seen.size.x > 0.0 && seen.size.y > 0.0, "{height} : {seen:?}");
+            assert!(
+                seen.min.x >= WORK.min.x - 0.01
+                    && seen.max().x <= WORK.max().x + 0.01
+                    && seen.min.y >= WORK.min.y
+                    && seen.max().y <= WORK.max().y,
+                "{height} : {seen:?}"
+            );
+            assert!(capri.position().x < 0.0 || capri.position().x + capri.size().x > SCREEN.max().x);
+            // sa vie, deux heures : les deux bords, debout de temps en temps, et jamais une lecture
+            let events = timed(
+                &mut roamer,
+                &mut look,
+                &mut capri,
+                &mut desk,
+                Busy::default(),
+                false,
+                frame..frame + 24 * 3600 * 2,
+            );
+            frame += 24 * 3600 * 2;
+            let mut counts = [0usize; 3];
+            let mut arrived: Option<f64> = None;
+            for &(at, event) in &events {
+                match event {
+                    Event::Leaves { to: Choice::Flank(lurk), asked: false, .. } => {
+                        counts[lurk.spot.side.index()] += 1;
+                        assert!(arrived.is_none_or(|was| at - was >= LURK_STAY.min), "{height} : trop tôt");
+                    }
+                    Event::Leaves { to: Choice::Floor(_), asked: false, .. } => counts[2] += 1,
+                    Event::Leaves { .. } => panic!("{height} : {event:?}"),
+                    Event::Arrived { lurking, .. } => arrived = lurking.then_some(at),
+                    _ => {}
+                }
+            }
+            assert!(counts[0] >= 2 && counts[1] >= 2 && counts[2] >= 1, "{height} : {counts:?}");
+            assert_eq!(desk.reads, 0, "{height}");
+            assert!(frame > 0);
+        }
+    }
+
+    /// Le curseur à côté de ce qui se voit d'elle, vers l'intérieur de l'écran (ou dehors de sa
+    /// fenêtre), à `gap` de sa hauteur debout, à mi-hauteur.
+    fn beside(look: &Look, capri: &Capri, gap: f32) -> Vec2 {
+        let seen = look.visible(capri);
+        let lurk = capri.lurking().expect("guettant");
+        let gap = gap * look.stature().height;
+        let x = match lurk.spot.side {
+            Side::Right => seen.max().x + gap,
+            Side::Left => seen.min.x - gap,
+        };
+        Vec2::new(x, seen.min.y + seen.size.y / 2.0)
+    }
+
+    /// Ce que disent ses pas, ses dérobades seulement.
+    fn shies(events: &[Event]) -> Vec<(Lurk, bool)> {
+        events
+            .iter()
+            .filter_map(|event| match *event {
+                Event::Shies { to, again } => Some((to, again)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_cursor_lingering_near_her_makes_her_withdraw_and_come_out_elsewhere_far_from_it() {
+        for height in SIZES {
+            let (mut roamer, mut look, mut capri) = launched_at(4, height);
+            let mut desk = open_screen();
+            let mut frame = to_an_edge(&mut roamer, &mut look, &mut capri, &mut desk, 1);
+            let here = capri.lurking().unwrap();
+            // un curseur qui ne fait que passer : rien
+            desk.cursor = Some(beside(&look, &capri, SHY * 0.5));
+            let events =
+                run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), frame..frame + 3);
+            frame += 3;
+            assert!(shies(&events).is_empty(), "{height} : {events:?}");
+            desk.cursor = None;
+            run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), frame..frame + 1);
+            frame += 1;
+            // il s'attarde : elle se retire en glissant, son bandeau avec elle, pour ressortir ailleurs
+            let cursor = beside(&look, &capri, SHY * 0.5);
+            desk.cursor = Some(cursor);
+            let events =
+                run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), frame..frame + 12);
+            frame += 12;
+            let [(to, false)] = shies(&events)[..] else { panic!("{height} : {events:?}") };
+            assert_eq!(to.spot.support, Support::Screen);
+            assert_ne!(to.spot.side, here.spot.side, "{height} : ailleurs");
+            assert!(look.is_retreating() && look.is_away() && !look.is_here() && capri.is_gliding());
+            let reach = crate::look::lurking_stature(height).on(to.spot.side);
+            assert!(!close_to(cursor, to.at, reach, AVOID * height - 0.5), "{height} : sous le curseur");
+            let mut arrived = Vec::new();
+            for _ in 0..120 {
+                arrived.extend(run(
+                    &mut roamer,
+                    &mut look,
+                    &mut capri,
+                    &mut desk,
+                    Busy::default(),
+                    frame..frame + 1,
+                ));
+                frame += 1;
+                if look.is_here() {
+                    break;
+                }
+            }
+            assert!(
+                arrived.contains(&Event::Arrived { seated: false, lurking: true, lost: false }),
+                "{arrived:?}"
+            );
+            assert_eq!(capri.lurking().map(|lurk| lurk.at), Some(to.at), "{height}");
+        }
+    }
+
+    #[test]
+    fn the_cursor_on_her_never_makes_her_shy_until_it_has_gone_away_and_come_back() {
+        for height in SIZES {
+            let (mut roamer, mut look, mut capri) = launched_at(5, height);
+            let mut desk = open_screen();
+            let mut frame = to_an_edge(&mut roamer, &mut look, &mut capri, &mut desk, 1);
+            let seen = look.visible(&capri);
+            // sur ce qui se voit d'elle, deux secondes, puis juste à côté, deux secondes : elle reste
+            desk.cursor = Some(seen.min + seen.size * 0.5);
+            let mut events =
+                run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), frame..frame + 48);
+            frame += 48;
+            desk.cursor = Some(beside(&look, &capri, SHY * 0.5));
+            events.extend(run(
+                &mut roamer,
+                &mut look,
+                &mut capri,
+                &mut desk,
+                Busy::default(),
+                frame..frame + 48,
+            ));
+            frame += 48;
+            // de même, le curseur près d'elle quand elle se sait survolée (son masque, pour l'app)
+            let hovered = Busy { hovered: true, ..Busy::default() };
+            events.extend(run(&mut roamer, &mut look, &mut capri, &mut desk, hovered, frame..frame + 48));
+            frame += 48;
+            assert!(shies(&events).is_empty() && look.is_here(), "{height} : {events:?}");
+            // il s'éloigne, puis revient s'attarder : elle se dérobe
+            desk.cursor = Some(beside(&look, &capri, SHY * 3.0));
+            run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), frame..frame + 1);
+            frame += 1;
+            desk.cursor = Some(beside(&look, &capri, SHY * 0.5));
+            let events =
+                run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), frame..frame + 12);
+            assert_eq!(shies(&events).len(), 1, "{height} : {events:?}");
+        }
+    }
+
+    #[test]
+    fn she_is_never_shy_when_she_has_something_to_say_or_show() {
+        for busy in [Busy { talking: true, ..Busy::default() }, Busy { showing: true, ..Busy::default() }] {
+            let (mut roamer, mut look, mut capri) = launched_at(6, HEIGHT);
+            let mut desk = open_screen();
+            let mut frame = to_an_edge(&mut roamer, &mut look, &mut capri, &mut desk, 1);
+            desk.cursor = Some(beside(&look, &capri, SHY * 0.5));
+            let events = run(&mut roamer, &mut look, &mut capri, &mut desk, busy, frame..frame + 24 * 10);
+            frame += 24 * 10;
+            assert!(shies(&events).is_empty() && look.is_here(), "{busy:?} : {events:?}");
+            // fini, le curseur toujours là : elle le laisse faire ; parti et revenu : elle se dérobe
+            let events =
+                run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), frame..frame + 24);
+            frame += 24;
+            assert!(shies(&events).is_empty(), "{busy:?} : {events:?}");
+            desk.cursor = None;
+            run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), frame..frame + 1);
+            frame += 1;
+            desk.cursor = Some(beside(&look, &capri, SHY * 0.5));
+            let events =
+                run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), frame..frame + 12);
+            assert_eq!(shies(&events).len(), 1, "{busy:?} : {events:?}");
+        }
+        // sa vie décochée : elle ne guette plus, et n'est jamais timide
+        let (mut roamer, mut look, mut capri) = launched_at(6, HEIGHT);
+        let mut desk = open_screen();
+        let frame = to_an_edge(&mut roamer, &mut look, &mut capri, &mut desk, 1);
+        desk.cursor = Some(beside(&look, &capri, SHY * 0.5));
+        roamer.set_enabled(false, frame as f64 / 24.0);
+        let events = run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), frame..frame + 48);
+        assert!(shies(&events).is_empty() && capri.lurking().is_none(), "{events:?}");
+    }
+
+    #[test]
+    fn she_dodges_at_most_twice_in_a_row_then_lets_herself_be_approached_a_good_while() {
+        for height in SIZES {
+            let (mut roamer, mut look, mut capri) = launched_at(7, height);
+            let mut desk = open_screen();
+            let mut frame = to_an_edge(&mut roamer, &mut look, &mut capri, &mut desk, 1);
+            // le curseur la poursuit : à côté d'elle dès qu'elle est sortie
+            let mut dodges = Vec::new();
+            let start = frame;
+            while frame < start + 24 * 60 {
+                if look.is_here() && capri.lurking().is_some() {
+                    desk.cursor = Some(beside(&look, &capri, SHY * 0.5));
+                }
+                let events =
+                    run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), frame..frame + 1);
+                dodges.extend(shies(&events).into_iter().map(|_| frame));
+                frame += 1;
+            }
+            assert_eq!(dodges.len(), DODGES as usize, "{height} : {dodges:?}");
+            assert!(look.is_here() && capri.lurking().is_some(), "{height} : elle se laisse approcher");
+            // le temps qu'il faut, le curseur reparti puis revenu : de nouveau timide
+            let last = *dodges.last().unwrap();
+            let after = last + (TAME * 24.0) as u64 + 24;
+            desk.cursor = None;
+            run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), frame..after);
+            frame = after;
+            // (elle a pu changer de place d'elle-même entre-temps : sortie là où elle est)
+            to_an_edge_if_needed(&mut roamer, &mut look, &mut capri, &mut desk, &mut frame);
+            desk.cursor = Some(beside(&look, &capri, SHY * 0.5));
+            let events =
+                run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), frame..frame + 12);
+            assert_eq!(shies(&events).len(), 1, "{height} : {events:?}");
+        }
+    }
+
+    /// Si elle ne guette plus depuis un bord de l'écran (sa vie l'a fait changer de place), l'y
+    /// remettre, sortie tout entière.
+    fn to_an_edge_if_needed(
+        roamer: &mut Roamer,
+        look: &mut Look,
+        capri: &mut Capri,
+        desk: &mut Desk,
+        frame: &mut u64,
+    ) {
+        while !look.is_here() {
+            run(roamer, look, capri, desk, Busy::default(), *frame..*frame + 1);
+            *frame += 1;
+        }
+        if capri.lurking().is_none_or(|lurk| lurk.spot.support != Support::Screen) {
+            *frame = to_an_edge(roamer, look, capri, desk, *frame);
+        }
+    }
+
+    /// Une vie à la hauteur `height`, sur un écran dont la part où elle guette ne laisse qu'un de ses
+    /// bords (celui de sa pose la plus étroite), trop bas pour aller plus loin le long de lui : elle y
+    /// guette, sortie ; l'image où elle l'est, et sa place.
+    fn alone_on_an_edge(height: f32) -> (Roamer, Look, Capri, Desk, u64, Lurk) {
+        let need = crate::look::lurking_stature(height);
+        let (thin, wide) = (need.right.right, need.left.left);
+        assert_ne!(thin, wide);
+        let reach = if thin < wide { need.right } else { need.left };
+        let width = (thin + wide) / 2.0;
+        let tall = reach.up + reach.down + 2.0 * CORNER_GAP * height + HOP * height * 0.5;
+        let work = rect(0.0, 300.0, width, tall);
+        let edges = perch::edges(work, need);
+        assert_eq!(edges.len(), 1, "{height} : {edges:?}");
+        let (mut roamer, mut look, mut capri) = launched_at(8, height);
+        let mut desk = Desk { work: Some(work), ..open_screen() };
+        let frame = to_an_edge(&mut roamer, &mut look, &mut capri, &mut desk, 1);
+        let here = capri.lurking().unwrap();
+        (roamer, look, capri, desk, frame, here)
+    }
+
+    #[test]
+    fn nowhere_else_she_waits_behind_her_edge_until_the_cursor_goes_then_comes_out_there() {
+        // le curseur s'en va ; il reste ; elle a quelque chose à montrer ; sa vie décochée
+        for height in SIZES {
+            for case in ["parti", "resté", "à montrer", "décochée"] {
+                let (mut roamer, mut look, mut capri, mut desk, mut frame, here) = alone_on_an_edge(height);
+                desk.cursor = Some(beside(&look, &capri, SHY * 0.5));
+                // la dérobade, image par image : son heure
+                let dodged = loop {
+                    let events =
+                        run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), frame..frame + 1);
+                    frame += 1;
+                    if let [(to, again)] = shies(&events)[..] {
+                        assert_eq!((to, again), (here, true), "{height}, {case}");
+                        break (frame - 1) as f64 / 24.0;
+                    }
+                    assert!(frame < 1000, "{height}, {case} : jamais timide");
+                };
+                // retirée tout entière, elle attend derrière son bord tant que le curseur est là
+                let retreat = frame + (f64::from(GLIDE) * 24.0) as u64 + 2;
+                run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), frame..retreat);
+                frame = retreat;
+                assert!(look.is_between() && roamer.is_lying_low(), "{height}, {case}");
+                assert_eq!(capri.lurk_out(), Some(0.0));
+                let mut busy = Busy::default();
+                match case {
+                    // il s'en va : elle ressort là, tout de suite
+                    "parti" => desk.cursor = Some(Vec2::new(2900.0, 1800.0)),
+                    // quelque chose à montrer (au-dessus de sa tête, ou qui l'attend) : tout de suite
+                    "à montrer" => busy.showing = true,
+                    // sa vie décochée : elle n'attend plus (et ne guette plus : debout, là)
+                    "décochée" => roamer.set_enabled(false, frame as f64 / 24.0),
+                    _ => {}
+                }
+                let mut events = Vec::new();
+                let mut waited = 0;
+                while look.is_between() {
+                    events.extend(run(&mut roamer, &mut look, &mut capri, &mut desk, busy, frame..frame + 1));
+                    frame += 1;
+                    waited += usize::from(look.is_between());
+                    assert!(frame < 2000, "{height}, {case} : elle attend depuis {waited} images");
+                }
+                let arrived = (frame - 1) as f64 / 24.0;
+                assert!(!roamer.is_lying_low(), "{height}, {case}");
+                if case == "resté" {
+                    // le curseur resté : `LIE_LOW` après sa glissade, ni avant ni bien après
+                    let lasted = arrived - dodged;
+                    let expected = f64::from(GLIDE) + LIE_LOW;
+                    assert!(
+                        lasted >= expected - 1e-9 && lasted <= expected + 2.0 / 24.0,
+                        "{height} : ressortie {lasted} s après sa dérobade, au lieu de {expected}"
+                    );
+                } else {
+                    assert_eq!(waited, 0, "{height}, {case} : elle a attendu {waited} images");
+                }
+                let lurking = case != "décochée";
+                assert!(
+                    events.contains(&Event::Arrived { seated: false, lurking, lost: false }),
+                    "{height}, {case} : {events:?}"
+                );
+                if lurking {
+                    assert_eq!(
+                        capri.lurking().map(|lurk| lurk.at),
+                        Some(here.at),
+                        "{height} : là où elle était"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shy_she_rather_comes_out_behind_a_window_side_than_at_the_other_edge_of_the_screen() {
+        for height in SIZES {
+            // aux bords de l'écran, sans fenêtre ; puis une grande fenêtre s'ouvre, dont les côtés la
+            // porteraient
+            let (mut roamer, mut look, mut capri) = launched_at(10, height);
+            let mut desk = Desk { perch: true, ..open_screen() };
+            let frame = to_an_edge(&mut roamer, &mut look, &mut capri, &mut desk, 1);
+            let window = seen(1, rect(700.0, 66.0, 1600.0, 1758.0));
+            let need = crate::look::lurking_stature(height);
+            assert!(!perch::flanks(&[window], SCREEN, need).is_empty(), "{height}");
+            desk.windows = vec![window];
+            desk.cursor = Some(beside(&look, &capri, SHY * 0.5));
+            let reads = desk.reads;
+            let events =
+                run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), frame..frame + 12);
+            let [(to, false)] = shies(&events)[..] else { panic!("{height} : {events:?}") };
+            assert_eq!(to.spot.window(), Some(1), "{height} : derrière la fenêtre, pas à l'autre bord");
+            assert_eq!(desk.reads, reads + 1, "une lecture, pour décider");
+            // la case « S'asseoir » décochée : à l'autre bord de l'écran, sans lire la liste
+            let (mut roamer, mut look, mut capri) = launched_at(10, height);
+            let mut desk = Desk { perch: false, ..open_screen() };
+            let frame = to_an_edge(&mut roamer, &mut look, &mut capri, &mut desk, 1);
+            let side = capri.lurking().unwrap().spot.side;
+            desk.windows = vec![window];
+            desk.cursor = Some(beside(&look, &capri, SHY * 0.5));
+            let events =
+                run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), frame..frame + 12);
+            let [(to, false)] = shies(&events)[..] else { panic!("{height} : {events:?}") };
+            assert_eq!((to.spot.support, desk.reads), (Support::Screen, 0), "{height}");
+            assert_ne!(to.spot.side, side);
+        }
+    }
+
+    /// La marge de `perch::CORNER`, de sa hauteur.
+    const CORNER_GAP: f32 = perch::CORNER;
+
+    #[test]
+    fn withdrawing_she_can_still_be_caught_without_a_jump_and_stays_where_she_is_taken() {
+        for height in SIZES {
+            let (mut roamer, mut look, mut capri) = launched_at(9, height);
+            let mut desk = open_screen();
+            let mut frame = to_an_edge(&mut roamer, &mut look, &mut capri, &mut desk, 1);
+            desk.cursor = Some(beside(&look, &capri, SHY * 0.5));
+            let events =
+                run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), frame..frame + 12);
+            frame += 12;
+            assert_eq!(shies(&events).len(), 1, "{height}");
+            // à mi-chemin de sa retraite
+            run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), frame..frame + 3);
+            frame += 3;
+            assert!(look.is_retreating() && capri.is_gliding(), "{height}");
+            let seen = look.visible(&capri);
+            let at = seen.min + seen.size * 0.5;
+            assert!(look.is_over(&capri, at), "{height} : ce qui se voit d'elle l'attrape encore");
+            let picture = look.picture(&capri);
+            let held = picture.lean.expect("penchée").upright(at) - picture.rect.min;
+            let grab = crate::input::Grab { at, since: frame as f64 / 24.0, trail: Vec::new() };
+            assert!(look.hold(&mut capri, &grab), "{height}");
+            assert!((capri.position() + held - at).length() < 0.01, "{height} : un saut à la prise");
+            desk.cursor = Some(at);
+            let events =
+                run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), frame..frame + 48);
+            frame += 48;
+            assert!(events.is_empty(), "{height} : {events:?}");
+            assert!(look.is_here() && capri.is_held() && roamer.heading().is_none() && !look.is_traveling());
+            // lâchée : elle reste là où on l'a mise
+            capri.release(frame as f64 / 24.0);
+            run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), frame..frame + 1);
+            let now = frame as f64 / 24.0;
+            assert!((roamer.next() - (now + BY_HAND.min)).abs() < 1e-6, "{height}");
+        }
+    }
+
+    #[test]
+    fn with_only_the_screen_edges_she_still_stands_and_dozes_standing_now_and_then() {
+        let mut slept = 0;
+        for seed in 0..6 {
+            let (mut roamer, mut look, mut capri) = resting(seed, true, false);
+            let mut desk = open_screen();
+            let never = |_: f64| false;
+            let events = lived(
+                &mut roamer,
+                &mut look,
+                &mut capri,
+                &mut desk,
+                Busy::default(),
+                false,
+                1..24 * 3600 * 3,
+                4,
+                &never,
+            );
+            let edges = events
+                .iter()
+                .filter(|(_, e)| matches!(e, Event::Leaves { to: Choice::Flank(_), .. }))
+                .count();
+            assert!(edges > 3, "graine {seed} : {edges}");
+            slept += usize::from(events.iter().any(|(_, e)| *e == Event::FallsAsleep { lying: false }));
+        }
+        assert!(slept >= 5, "elle s'endort debout dans {slept} vies sur 6");
+    }
+
+    /// Un cas réel, sur un écran de 1512 × 982 points (Retina), la barre des menus de 33 points, le
+    /// Dock masqué, elle à 80 %, ses planches de repos là : 50 graines de quatre heures. Rend, en
+    /// tout, ses départs vers chaque place (`slot` : d'après où elle va) et, par graine, combien de
+    /// fois elle s'est endormie debout.
+    fn real_case(windows: &[Seen], slot: impl Fn(&Choice) -> usize) -> ([usize; 4], Vec<usize>) {
+        let work = rect(0.0, 66.0, 3024.0, 1898.0);
+        let height = 480.0;
+        let never = |_: f64| false;
+        let mut totals = [0usize; 4];
+        let mut dozes = Vec::new();
+        for seed in 0..50 {
+            let (mut roamer, mut look, mut capri) = resting(seed, true, false);
+            look.set_height(height);
+            capri.set_size(look.standing_size());
+            let mut desk = Desk { windows: windows.to_vec(), work: Some(work), ..world() };
+            let hours = 24 * 3600 * 4;
+            let events = lived(
+                &mut roamer,
+                &mut look,
+                &mut capri,
+                &mut desk,
+                Busy::default(),
+                false,
+                1..hours,
+                12,
+                &never,
+            );
+            let mut counts = [0usize; 4];
+            for (_, event) in &events {
+                if let Event::Leaves { to, .. } = event {
+                    counts[slot(to)] += 1;
+                }
+            }
+            assert!(
+                counts[0] > 0 && counts[1] > 0 && counts[2] > 0 && counts[3] == 0,
+                "graine {seed} : {counts:?}"
+            );
+            for (total, count) in totals.iter_mut().zip(counts) {
+                *total += count;
+            }
+            dozes.push(
+                events.iter().filter(|(_, event)| *event == Event::FallsAsleep { lying: false }).count(),
+            );
+        }
+        (totals, dozes)
+    }
+
+    #[test]
+    fn the_real_cases_she_lurks_from_both_places_stands_now_and_then_and_still_dozes_standing() {
+        let height = 480.0;
+        let need = crate::look::lurking_stature(height);
+        let sitting = crate::look::seated_stature(height);
+        let work = rect(0.0, 66.0, 3024.0, 1898.0);
+        // une seule fenêtre ordinaire, de (0, 33) à (1512, 982) : ni bord ni côté, les deux bords de
+        // l'écran
+        let alone = [seen(1, rect(0.0, 66.0, 3024.0, 1898.0))];
+        assert!(perch::benches(&alone, SCREEN, sitting).is_empty());
+        assert!(perch::flanks(&alone, SCREEN, need).is_empty());
+        assert_eq!(perch::edges(work, need).len(), 2);
+        let edge = |to: &Choice| match to {
+            Choice::Flank(lurk) if lurk.spot.support == Support::Screen => lurk.spot.side.index(),
+            Choice::Floor(_) => 2,
+            _ => 3,
+        };
+        // et une autre devant, de (185, 104) à (1302, 815) : ses deux côtés, aucun bord
+        let front = [seen(2, rect(370.0, 208.0, 2234.0, 1422.0)), alone[0]];
+        assert!(perch::benches(&front, SCREEN, sitting).is_empty());
+        assert_eq!(perch::flanks(&front, SCREEN, need).len(), 2);
+        let side = |to: &Choice| match to {
+            Choice::Flank(lurk) if lurk.spot.window() == Some(2) => lurk.spot.side.index(),
+            Choice::Floor(_) => 2,
+            _ => 3,
+        };
+        for (name, windows, slot) in [
+            ("une fenêtre plein écran", &alone[..], &edge as &dyn Fn(&Choice) -> usize),
+            ("une fenêtre devant", &front[..], &side as &dyn Fn(&Choice) -> usize),
+        ] {
+            let (totals, dozes) = real_case(windows, slot);
+            let all: usize = totals.iter().sum();
+            let (slept, seeds) =
+                (dozes.iter().sum::<usize>(), dozes.iter().filter(|&&count| count > 0).count());
+            println!(
+                "{name}, 50 graines de 4 heures : {all} départs ; pose de gauche {}, pose de droite {}, debout \
+                 {} ; endormie debout {slept} fois, dans {seeds} graines (par graine : {dozes:?})",
+                totals[0], totals[1], totals[2]
+            );
+            // debout environ une fois sur quatre et demie (trois fois moins qu'une place où guetter)
+            let stood = totals[2] as f32 / all as f32;
+            assert!((0.15..0.30).contains(&stood), "{name} : {totals:?}");
+            assert!(seeds >= 40, "{name} : endormie debout dans {seeds} graines sur 50");
+        }
+    }
 
     /// Avec toutes ses planches de gestes.
     fn moving() -> Look {
@@ -2382,7 +3511,7 @@ mod tests {
         assert_eq!(events, [Event::Refused(Hold::Walking)]);
         assert!(look.is_walking(&capri));
         // on lui parle : elle s'arrête là, sa boucle reprend, et n'arrive jamais
-        let talking = Busy { talking: true, hovered: false };
+        let talking = Busy { talking: true, hovered: false, showing: false };
         let events = run(&mut roamer, &mut look, &mut capri, &mut desk, talking, start + 13..start + 14);
         assert_eq!(events, [Event::Halted]);
         let x = capri.feet().x;
@@ -2431,7 +3560,10 @@ mod tests {
             assert!(pair[1] - pair[0] >= FIDGET.min, "{free:?}");
             assert!(pair[1] - pair[0] <= FIDGET.max + PATIENCE + 5.0, "{free:?}");
         }
-        assert!(seated(Busy { talking: true, hovered: false }, false, true).is_empty(), "on se parle");
+        assert!(
+            seated(Busy { talking: true, hovered: false, showing: false }, false, true).is_empty(),
+            "on se parle"
+        );
         assert!(seated(Busy::default(), true, true).is_empty(), "la musique");
         assert!(seated(Busy::default(), false, false).is_empty(), "elle ne vit pas sa vie");
         // la même graine, les mêmes éclats
@@ -2511,7 +3643,7 @@ mod tests {
             capri.step(0.0, start + 500);
             look.appear(&mut capri, start + 500);
             roamer.came_back((start + 500) as f64 / 24.0, &capri);
-            let talking = Busy { talking: true, hovered: false };
+            let talking = Busy { talking: true, hovered: false, showing: false };
             let events =
                 run(&mut roamer, &mut look, &mut capri, &mut desk, talking, start + 500..start + 600);
             assert!(events.is_empty(), "vie {life_sheets} : {events:?}");
@@ -2625,6 +3757,13 @@ mod tests {
         events.iter().find(|(at, event)| *at >= after && which(event)).map(|&(at, _)| at)
     }
 
+    /// Ni fenêtre, ni la case « S'asseoir », et des bords de l'écran où elle ne tient pas (une barre
+    /// des menus et un Dock qui ne laissent qu'une bande trop basse pour ce qui se voit d'elle) :
+    /// debout seulement, en bas de l'écran.
+    fn bare() -> Desk {
+        Desk { windows: Vec::new(), perch: false, work: Some(rect(0.0, 800.0, 3024.0, 100.0)), ..world() }
+    }
+
     /// Une longue fenêtre seule : un bord où elle tient allongée presque partout.
     fn long_desk() -> Desk {
         Desk { windows: vec![seen(1, rect(100.0, 1000.0, 2800.0, 800.0))], ..world() }
@@ -2666,7 +3805,7 @@ mod tests {
     #[test]
     fn woken_by_herself_standing_she_stays_an_ordinary_while_before_going_on() {
         let (mut roamer, mut look, mut capri) = resting(6, true, false);
-        let mut desk = Desk { windows: Vec::new(), perch: false, ..world() };
+        let mut desk = bare();
         let never = |_: f64| false;
         let events = lived(
             &mut roamer,
@@ -2766,7 +3905,7 @@ mod tests {
         };
         // on se parle tout du long
         let (mut roamer, mut look, mut capri) = resting(4, true, false);
-        let talking = Busy { talking: true, hovered: false };
+        let talking = Busy { talking: true, hovered: false, showing: false };
         let events = lived(
             &mut roamer,
             &mut look,
@@ -2923,7 +4062,7 @@ mod tests {
     #[test]
     fn standing_with_no_edge_she_dozes_then_wakes_by_herself_or_when_asked_to_move() {
         let (mut roamer, mut look, mut capri) = resting(6, true, false);
-        let mut desk = Desk { windows: Vec::new(), perch: false, ..world() };
+        let mut desk = bare();
         let never = |_: f64| false;
         let events = lived(
             &mut roamer,
@@ -2950,7 +4089,7 @@ mod tests {
         assert!(first(&events, slept, left).is_none_or(|at| at > woke), "endormie, elle ne part pas");
         // endormie, on lui demande de changer de place : elle se réveille et part
         let (mut roamer, mut look, mut capri) = resting(6, true, false);
-        let mut desk = Desk { windows: Vec::new(), perch: false, ..world() };
+        let mut desk = bare();
         let mut frame = 1;
         while look.rest() != (Rest::Asleep { lying: false }) {
             lived(

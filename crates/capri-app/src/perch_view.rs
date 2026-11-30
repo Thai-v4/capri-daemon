@@ -28,6 +28,11 @@
 //! fenêtre comme posée : la même veille, à la même cadence (`perch::Watch`), la même lecture
 //! (`capri_core::perch::follow_flank`), et rien d'autre. Son côté parti, recouvert, sorti de
 //! l'écran, sans la place, ou la case décochée : elle ne guette plus, debout, là où elle est.
+//!
+//! **Depuis un bord de l'écran**, la même veille, à la même cadence, ne lit jamais la liste : elle
+//! suit l'écran et ce que laissent la barre des menus et le Dock (`Overlay::work_area`,
+//! `capri_core::perch::follow_edge`), et ne presse jamais la boucle (rien ne bouge avec elle). La
+//! case « S'asseoir sur les fenêtres » n'y fait rien. Plus la place : elle ne guette plus, debout.
 
 use capri_core::perch::{self, Kept, LurkStature, Seen, Stature, Watch};
 use capri_core::{Capri, Rect, Stance, Vec2};
@@ -118,7 +123,9 @@ impl PerchView {
         if self.trace.as_ref().is_some_and(|trace| trace.legacy) {
             return false; // la répétition « avant » : la boucle à 60 Hz, comme avant ce réglage
         }
-        let watched = capri.perched().is_some() || capri.lurking().is_some();
+        // depuis un bord de l'écran, rien ne bouge avec elle : jamais pressée
+        let watched =
+            capri.perched().is_some() || capri.lurking().is_some_and(|lurk| lurk.spot.window().is_some());
         self.enabled && watched && self.watch.hurried(now, self.mouse_down())
     }
 
@@ -128,18 +135,16 @@ impl PerchView {
         self.enabled
     }
 
-    /// Le lui permettre, ou le lui interdire : posée, elle repart aussitôt ; guettant, elle ne
-    /// guette plus.
+    /// Le lui permettre, ou le lui interdire : posée, elle repart aussitôt ; guettant derrière une
+    /// fenêtre, elle ne guette plus (depuis un bord de l'écran, rien ne change).
     #[cfg(any(target_os = "macos", windows))]
     pub fn set_enabled(&mut self, enabled: bool, capri: &mut Capri) {
         self.enabled = enabled;
-        if !enabled && capri.perched().is_some() {
-            log::debug!("quitte le bord : désactivé");
-            capri.take_off();
-        }
-        if !enabled && capri.lurking().is_some() {
-            log::debug!("ne guette plus : désactivé");
-            capri.take_off();
+        // la règle est dans `capri_core` (`Capri::leave_windows`) : un bord, un côté de fenêtre
+        match (!enabled).then(|| capri.leave_windows()).flatten() {
+            Some(capri_core::body::WindowsLeft::Ledge) => log::debug!("quitte le bord : désactivé"),
+            Some(capri_core::body::WindowsLeft::Side) => log::debug!("ne guette plus : désactivé"),
+            None => {}
         }
     }
 
@@ -181,8 +186,8 @@ impl PerchView {
 
     /// Guettant, la veille de son côté (`perch::Watch::flank`, à sa cadence : `period`, un bouton
     /// de la souris enfoncé ; `now_please` : relire tout de suite, après un changement de taille ou à
-    /// son arrivée) : elle le suit, ou ne guette plus (`when` : pour le journal). Sans effet si elle ne
-    /// guette pas.
+    /// son arrivée) : elle le suit, ou ne guette plus (`when` : pour le journal). Depuis un bord de
+    /// l'écran, sans lire la liste, et même la case décochée. Sans effet si elle ne guette pas.
     #[allow(clippy::too_many_arguments)]
     fn follow_flank(
         &mut self,
@@ -195,19 +200,25 @@ impl PerchView {
         when: &str,
     ) {
         let Some(lurk) = capri.lurking() else { return };
-        let (Some(lurking), true) = (statures.lurking, self.enabled) else {
-            log::debug!("ne guette plus : désactivé");
+        let on_window = lurk.spot.window().is_some();
+        let Some(lurking) = statures.lurking else {
+            log::debug!("ne guette plus : plus ses planches debout");
             return capri.take_off();
         };
         if now_please {
             self.watch.wake();
         }
         let mouse_down = self.mouse_down();
-        // la veille est à part le temps de la lecture, que fait `self`
+        // ce que laissent la barre des menus et le Dock, demandé seulement depuis un bord de l'écran
+        let area = || edge_area(overlay, statures.seated.height);
+        // la veille est à part le temps de la lecture, que fait `self` (jamais depuis un bord de l'écran)
         let mut watch = std::mem::take(&mut self.watch);
-        let kept = watch.flank(lurk.spot, now, mouse_down, period, screen(overlay), lurking, || {
-            self.read(statures.seated, overlay)
-        });
+        // la case « S'asseoir » : la règle est dans la veille (`perch::Watch::flank`)
+        let allowed = self.enabled;
+        let kept =
+            watch.flank(lurk.spot, now, mouse_down, period, screen(overlay), area, lurking, allowed, || {
+                self.read(statures.seated, overlay)
+            });
         self.watch = watch;
         match kept {
             Kept::Waiting => {}
@@ -217,7 +228,12 @@ impl PerchView {
                 capri.take_off();
             }
             Kept::Lost(Some(why)) => {
-                log::debug!("ne guette plus{when} : {}", why.describe_side());
+                let said = if on_window { why.describe_side() } else { why.describe_edge() };
+                log::debug!("ne guette plus{when} : {said}");
+                capri.take_off();
+            }
+            Kept::Off => {
+                log::debug!("ne guette plus{when} : désactivé");
                 capri.take_off();
             }
         }
@@ -243,9 +259,10 @@ impl PerchView {
     ) {
         // la place pour s'allonger sera sue à la lecture suivante de sa veille posée
         self.room_to_lie = false;
-        if capri.lurking().is_some() {
+        if let Some(lurk) = capri.lurking() {
             let statures = Statures { seated: stature, lying: None, lurking };
-            return self.follow_flank(capri, overlay, now, 0.0, statures, true, " sur le côté choisi");
+            let when = if lurk.spot.window().is_some() { " sur le côté choisi" } else { " au bord choisi" };
+            return self.follow_flank(capri, overlay, now, 0.0, statures, true, when);
         }
         let Some(spot) = capri.perched() else { return };
         if !self.enabled {
@@ -317,10 +334,6 @@ impl PerchView {
         let Statures { seated: stature, lying, .. } = statures;
         if capri.lurking().is_some() {
             self.room_to_lie = false;
-            if !self.enabled || statures.lurking.is_none() {
-                log::debug!("ne guette plus : désactivé");
-                return capri.take_off();
-            }
             return self.follow_flank(capri, overlay, now, period, statures, false, "");
         }
         let Some(spot) = capri.perched() else {
@@ -416,6 +429,12 @@ impl Statures {
 pub fn screen(overlay: &Overlay) -> Rect {
     let (width, height) = overlay.size();
     Rect::new(Vec2::ZERO, Vec2::new(width as f32, height as f32))
+}
+
+/// La part de l'overlay où elle guette depuis ses bords, à sa hauteur debout `height` : ce que
+/// laissent la barre des menus, l'encoche et le Dock, lu maintenant (`perch::edge_area`).
+pub fn edge_area(overlay: &Overlay, height: f32) -> Rect {
+    perch::edge_area(screen(overlay), overlay.work_area(), height)
 }
 
 fn rect_of(seen: &[Seen], window: u64) -> Option<Rect> {

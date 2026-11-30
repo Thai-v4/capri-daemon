@@ -75,6 +75,12 @@ impl Overlay {
         imp::desk_frame(&self.window)
     }
 
+    /// Refus : ni la barre des tâches ni rien d'autre n'est lu ici ; Capri garde alors en bas de
+    /// l'écran la place de sa pose debout (`capri_core::perch::edge_area`).
+    pub fn work_area(&self) -> Option<capri_core::geom::Rect> {
+        None
+    }
+
     pub fn set_shown(&self, shown: bool) {
         imp::set_shown(&self.window, shown);
     }

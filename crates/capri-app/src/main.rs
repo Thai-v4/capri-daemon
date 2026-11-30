@@ -598,6 +598,8 @@ impl App {
                     log::debug!("overlay : {width}×{height} px");
                     r.renderer.resize(width, height);
                     r.capri.set_bounds(Rect::new(Vec2::ZERO, Vec2::new(width as f32, height as f32)));
+                    // guettant depuis un bord de l'écran, elle suit le nouvel écran au pas suivant
+                    r.perch.wake();
                     r.overlay.request_redraw();
                     r.refresh = r.overlay.refresh_rate();
                 }
@@ -1740,11 +1742,11 @@ impl Running {
     /// (ou qu'on le lui a demandé) et que rien ne la retient, ou apparaître là où elle allait. Ce
     /// qu'elle a à en dire passe par son bandeau.
     fn roam_step(&mut self, now: f64) {
-        let talking = self.banner.is_engaged() || self.overlay.input_is_open();
         let hovered = self.cursor.is_some_and(|c| self.is_over(c));
+        // on se parle, le curseur sur elle, quelque chose à dire ou à montrer (`BannerView::busy`)
+        let busy = self.banner.busy(self.frame, self.overlay.input_is_open(), hovered);
         let mut desk =
             roam_view::Desk { perch: &mut self.perch, overlay: &self.overlay, now, cursor: self.cursor };
-        let busy = capri_core::roam::Busy { talking, hovered };
         let said = self.roam.step(&mut self.figure.look, &mut self.capri, &mut desk, busy, now, self.frame);
         if let Some((text, tone)) = said {
             self.banner.notify(text, tone);

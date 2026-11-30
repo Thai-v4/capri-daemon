@@ -429,6 +429,31 @@ impl BannerView {
         self.dictation.is_active() || self.chat.is_busy()
     }
 
+    /// A-t-elle quelque chose à dire ou à montrer, à l'image `frame` : au-dessus de sa tête (ce
+    /// qu'on lui dit, sa parole, un message de l'app, la ligne de Claude Code ou son activité, y
+    /// compris en train de s'effacer), ou qui attend d'y être (la ligne de Claude Code, un message
+    /// de l'app, son bonjour) ? Guettant, elle n'est alors pas timide (`capri_core::roam::Busy`).
+    fn has_something(&self, frame: u64) -> bool {
+        self.banner.pose(frame).is_some()
+            || self.notice.as_ref().is_some_and(|(_, until)| Instant::now() < *until)
+            || self.announcement.is_some()
+            || self.hello.is_due()
+            || self.is_engaged()
+            || self.feed.as_ref().is_some_and(Feed::has_said)
+    }
+
+    /// Ce qui la retient, pour sa vie (`capri_core::roam::Busy`), à l'image `frame` : on se parle (ou
+    /// le champ de saisie est ouvert, `input_open`) ; le curseur est sur elle (`hovered`) ; elle a
+    /// quelque chose à dire ou à montrer ([`BannerView::has_something`]). Écrit ici une fois, et
+    /// essayé.
+    pub fn busy(&self, frame: u64, input_open: bool, hovered: bool) -> capri_core::roam::Busy {
+        capri_core::roam::Busy {
+            talking: self.is_engaged() || input_open,
+            hovered,
+            showing: self.has_something(frame),
+        }
+    }
+
     /// Arrête sa voix tout de suite, sans toucher à sa bulle.
     #[cfg(any(target_os = "macos", windows))]
     pub fn silence(&mut self) {
@@ -595,5 +620,102 @@ fn style(tone: Tone) -> BannerStyle {
         }
         Tone::Done => BannerStyle { text: [236, 255, 248, 255], fill: NIGHT, border: [64, 220, 170, 255] },
         Tone::Failed => BannerStyle { text: [255, 244, 236, 255], fill: NIGHT, border: [255, 138, 64, 255] },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::keys::memory::MemoryKeys;
+
+    /// Un bandeau sans polices, sans oreille, sans trousseau ni dossier de réglages, et, s'il y en a
+    /// un, ce suivi de Claude Code : ce que l'app en lit pour sa vie, sans écran.
+    fn quiet(feed: Option<Feed>) -> BannerView {
+        BannerView {
+            feed,
+            chat: Chat::with_keys(None, Arc::new(MemoryKeys::default())),
+            settings: None,
+            ear: None,
+            dictation: Dictation::new(),
+            started: Instant::now(),
+            banner: Banner::new(),
+            notice: None,
+            announcement: None,
+            hello: Hello::default(),
+            painter: Painter::Unavailable,
+            painted: None,
+            ticks: 0,
+            refresh: false,
+            spoken_drawing: u64::MAX,
+        }
+    }
+
+    #[test]
+    fn what_holds_her_back_says_whatever_she_has_to_say_or_show() {
+        // rien : ni parole, ni curseur, rien à montrer
+        let view = quiet(None);
+        assert_eq!(view.busy(0, false, false), capri_core::roam::Busy::default());
+        // le champ de saisie ouvert : on se parle ; le curseur sur elle : survolée
+        assert!(view.busy(0, true, false).talking && view.busy(0, false, true).hovered);
+        // son bonjour attendu (pendant l'intro, puis tant qu'il n'est pas dit)
+        let mut view = quiet(None);
+        view.expect_greeting("Salut");
+        assert!(view.busy(0, false, false).showing, "son bonjour l'attend");
+        view.forget_greeting();
+        assert!(!view.busy(0, false, false).showing);
+        // un message de l'app qui attend son tour
+        let mut view = quiet(None);
+        view.announce("Une version plus récente existe", capri_claude::Tone::Done);
+        assert!(view.busy(0, false, false).showing, "un message de l'app l'attend");
+        // un message de l'app affiché, puis au-dessus de sa tête
+        let mut view = quiet(None);
+        view.notify("Bonjour", capri_claude::Tone::Done);
+        assert!(view.busy(0, false, false).showing, "un message de l'app");
+        view.notice = None;
+        view.choose(0);
+        assert!(!view.busy(0, false, false).showing);
+        view.banner.set(
+            Some(Shown::Line(Headline { text: "Claude lit".into(), tone: capri_claude::Tone::Working })),
+            0,
+        );
+        assert!(view.busy(0, false, false).showing, "quelque chose au-dessus de sa tête");
+    }
+
+    #[test]
+    fn a_line_from_claude_waiting_for_her_is_something_to_say() {
+        let mut base = std::env::temp_dir();
+        if cfg!(unix) && base.as_os_str().len() > 55 {
+            base = std::path::PathBuf::from("/tmp");
+        }
+        let dir = base.join(format!("capri-test-bandeau-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let endpoint =
+            capri_ipc::Endpoint::at(dir.join(if cfg!(windows) { "hook-pipe.txt" } else { "hook.sock" }));
+        let feed = Feed::start_at(endpoint.clone()).expect("le canal s'ouvre");
+        let mut view = quiet(Some(feed));
+        assert!(!view.busy(0, false, false).showing);
+        let message = capri_claude::protocol::Message {
+            v: capri_claude::protocol::VERSION,
+            session: "s".into(),
+            cwd: None,
+            at_ms: 1,
+            agent: None,
+            event: capri_claude::protocol::Event::TurnEnd {
+                said: Some(capri_claude::protocol::Said::new("Bien joué.".to_owned())),
+            },
+        };
+        capri_ipc::send_line(&endpoint, &message.encode().unwrap(), Duration::from_secs(2)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let feed = view.feed.as_mut().unwrap();
+        while !feed.pump() {
+            assert!(Instant::now() < deadline, "le message n'arrive pas");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(view.busy(0, false, false).showing, "la ligne de Claude Code l'attend");
+        drop(view);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

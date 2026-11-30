@@ -387,6 +387,11 @@ impl Overlay {
         DeskFrame::from_appkit(appkit_rect(panel), primary_height as f32, self.shared.scale.get() as f32)
     }
 
+    pub fn work_area(&self) -> Option<Rect> {
+        let screen = primary_screen(MainThreadMarker::from(&*self.view))?;
+        work_area_of(&screen, self.panel.frame(), self.shared.scale.get())
+    }
+
     pub fn set_shown(&self, shown: bool) {
         if shown {
             // au premier plan sans activer l'app (contrairement à makeKeyAndOrderFront)
@@ -488,6 +493,29 @@ fn appkit_rect(frame: NSRect) -> Rect {
         Vec2::new(frame.origin.x as f32, frame.origin.y as f32),
         Vec2::new(frame.size.width as f32, frame.size.height as f32),
     )
+}
+
+/// La part de `screen` que n'occupent ni la barre des menus, ni l'encoche, ni le Dock, en pixels
+/// d'un overlay de cadre `panel` (pour AppKit) et de densité `scale` : ce qu'AppKit en dit, passé
+/// dans le repère de l'overlay par `capri_core::perch::appkit_work_area` (essayée là, sans écran).
+fn work_area_of(screen: &NSScreen, panel: NSRect, scale: f64) -> Option<Rect> {
+    // l'encoche (macOS 12 et suivants) ; avant, la méthode n'existe pas, et l'appeler arrêterait l'app
+    let notch = screen.respondsToSelector(sel!(safeAreaInsets)).then(|| screen.safeAreaInsets().top as f32);
+    capri_core::perch::appkit_work_area(
+        appkit_rect(panel),
+        appkit_rect(screen.frame()),
+        appkit_rect(screen.visibleFrame()),
+        notch,
+        scale as f32,
+    )
+}
+
+/// Pour `capri perch rehearse` : ce que dirait [`Overlay::work_area`] d'un overlay couvrant l'écran
+/// principal, sans le créer. `None` hors du thread principal.
+#[cfg(debug_assertions)]
+pub(crate) fn main_screen_work_area() -> Option<Rect> {
+    let screen = primary_screen(MainThreadMarker::new()?)?;
+    work_area_of(&screen, screen.frame(), screen.backingScaleFactor())
 }
 
 /// Où serait l'overlay (il couvre l'écran principal), et sa taille en pixels, sans le créer : pour

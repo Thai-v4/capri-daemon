@@ -31,6 +31,16 @@
 //! ses coins ([`CORNER`]), et aucune fenêtre devant ne doit le recouvrir, ni le côté sous elle :
 //! jamais coupée dans le vide. Ce qui se voit et comment est dans `look.rs` et `body.rs`.
 //!
+//! **Elle guette aussi depuis un bord de l'écran** : ce qui la porte ([`Support`]) est alors
+//! l'écran, et le bord derrière lequel elle est coupée, son bord gauche ou droit ([`wall`]). La pose
+//! est la même : au bord gauche de l'écran, elle est comme à droite d'une fenêtre
+//! ([`Side::Right`], penchée vers l'intérieur de l'écran), au bord droit comme à gauche d'une
+//! fenêtre. Son corps dépasse alors de l'écran, ce qui se voit d'elle jamais. Où, en hauteur : dans
+//! la part de l'écran que laissent la barre des menus, l'encoche et le Dock ([`edge_area`]), loin
+//! de son haut et de son bas ([`CORNER`] de sa hauteur, comme des coins d'une fenêtre) ; ses deux
+//! places ([`edges`]) et leur suivi ([`follow_edge`]) ne demandent aucune lecture de la liste des
+//! fenêtres : devant tout, rien ne la recouvre.
+//!
 //! Les seuils sont en fractions de sa hauteur, comme dans `body.rs`.
 
 use crate::geom::{Rect, Vec2};
@@ -106,6 +116,33 @@ impl DeskFrame {
         let k = self.pixels_per_unit;
         Rect::new((rect.min - self.origin) * k, rect.size * k)
     }
+}
+
+/// macOS : la part de l'overlay que n'occupent ni la barre des menus, ni l'encoche, ni le Dock, en
+/// pixels de l'overlay (origine en haut à gauche, y vers le bas), d'après ce qu'AppKit dit de son
+/// écran, en points depuis le coin **bas** gauche de l'écran principal, y vers le **haut** : `panel`,
+/// le cadre de l'overlay ; `screen`, celui de son écran (`NSScreen.frame`) ; `visible`, ce que
+/// laissent la barre des menus et le Dock (`NSScreen.visibleFrame`) ; `notch`, la hauteur de
+/// l'encoche (`NSScreen.safeAreaInsets.top`, macOS 12 et suivants ; 0 sans encoche) : même la barre
+/// des menus masquée, rien sous elle ; `scale`, la densité. `None` si rien ne reste.
+pub fn appkit_work_area(
+    panel: Rect,
+    screen: Rect,
+    visible: Rect,
+    notch: Option<f32>,
+    scale: f32,
+) -> Option<Rect> {
+    // les hauts, y vers le haut : celui de l'overlay, celui de ce qui reste (sous l'encoche)
+    let panel_top = panel.min.y + panel.size.y;
+    let mut top = visible.min.y + visible.size.y;
+    if let Some(notch) = notch.filter(|notch| *notch > 0.0) {
+        top = top.min(screen.min.y + screen.size.y - notch);
+    }
+    let (left, right) = ((visible.min.x - panel.min.x) * scale, (visible.max().x - panel.min.x) * scale);
+    let (high, low) = ((panel_top - top) * scale, (panel_top - visible.min.y) * scale);
+    // faux aussi pour des bornes qui ne sont pas des nombres
+    (left < right && high < low)
+        .then(|| Rect::new(Vec2::new(left, high), Vec2::new(right - left, low - high)))
 }
 
 /// Une fenêtre qui compte : son numéro et son rectangle, en pixels de l'overlay. C'est tout ce que
@@ -308,6 +345,14 @@ impl Leave {
             Leave::NoRoom => "le côté sort de l'écran ou ne lui laisse plus la place",
         }
     }
+
+    /// Pour le journal, guettant depuis un bord de l'écran ([`follow_edge`] : seule la place peut
+    /// lui manquer).
+    pub fn describe_edge(self) -> &'static str {
+        match self {
+            Leave::Gone | Leave::Covered | Leave::NoRoom => "le bord de l'écran ne lui laisse plus la place",
+        }
+    }
 }
 
 /// On vient de la lâcher, ou elle vient de s'arrêter, les pieds en `feet` : se pose-t-elle ? Sur
@@ -460,7 +505,9 @@ fn visible_edge(seen: &[Seen], index: usize, screen: Rect) -> Vec<(f32, f32)> {
 }
 
 /// Un côté d'une fenêtre, où elle guette : le gauche (elle est à gauche de la fenêtre, penchée
-/// vers la gauche) ou le droit.
+/// vers la gauche) ou le droit. Depuis un bord de l'écran, le côté de sa pose : au bord gauche de
+/// l'écran, elle est comme à droite d'une fenêtre (`Right`, penchée vers la droite, l'intérieur de
+/// l'écran) ; au bord droit, comme à gauche d'une fenêtre (`Left`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Side {
     Left,
@@ -494,12 +541,51 @@ impl Side {
         }
     }
 
-    /// Pour le journal.
+    /// Pour le journal : le côté de la fenêtre.
     pub fn describe(self) -> &'static str {
         match self {
             Side::Left => "gauche",
             Side::Right => "droit",
         }
+    }
+
+    /// Pour le journal : le bord de l'écran d'où elle guette dans cette pose (penchée vers la
+    /// droite, `Right`, elle sort du bord gauche).
+    pub fn edge(self) -> &'static str {
+        match self {
+            Side::Left => "droit",
+            Side::Right => "gauche",
+        }
+    }
+}
+
+/// Ce qui la porte quand elle guette : le côté d'une fenêtre, ou un bord de l'écran.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Support {
+    /// La fenêtre de ce numéro (voir [`Seen`]).
+    Window(u64),
+    /// L'écran : elle sort de son bord gauche ou de son bord droit (voir [`Side`]).
+    Screen,
+}
+
+impl Support {
+    /// La fenêtre qui la porte, si c'est une fenêtre.
+    pub fn window(self) -> Option<u64> {
+        match self {
+            Support::Window(id) => Some(id),
+            Support::Screen => None,
+        }
+    }
+}
+
+/// Où passe le bord derrière lequel elle guette, en x, dans la pose `side` : le côté `side` de la
+/// fenêtre de rectangle `rect` ; depuis l'écran (`rect` : la part où elle guette, [`edge_area`]),
+/// son bord gauche dans la pose [`Side::Right`], son bord droit dans la pose [`Side::Left`].
+pub fn wall(support: Support, side: Side, rect: Rect) -> f32 {
+    match (support, side) {
+        (Support::Window(_), _) => side.x(rect),
+        (Support::Screen, Side::Left) => rect.max().x,
+        (Support::Screen, Side::Right) => rect.min.x,
     }
 }
 
@@ -552,13 +638,13 @@ impl LurkStature {
     }
 }
 
-/// Où elle guette : sur quelle fenêtre, de quel côté, à quelle distance du haut de cette fenêtre
-/// est son point d'accroche, et où étaient alors le haut et le bas de la fenêtre (de quoi savoir,
-/// à la lecture suivante, si elle a été déplacée ou tirée par le haut ou le bas). Pixels de
-/// l'overlay.
+/// Où elle guette : ce qui la porte (une fenêtre, ou l'écran), dans quelle pose, à quelle distance
+/// du haut de ce qui la porte est son point d'accroche, et où étaient alors son haut et son bas (de
+/// quoi savoir, à la lecture suivante, si sa fenêtre a été déplacée ou tirée par le haut ou le bas,
+/// ou si l'écran a changé). Pixels de l'overlay.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FlankSpot {
-    pub window: u64,
+    pub support: Support,
     pub side: Side,
     pub along: f32,
     pub top: f32,
@@ -566,14 +652,13 @@ pub struct FlankSpot {
 }
 
 impl FlankSpot {
-    fn on(window: &Seen, side: Side, y: f32) -> Self {
-        Self {
-            window: window.id,
-            side,
-            along: y - window.rect.min.y,
-            top: window.rect.min.y,
-            height: window.rect.size.y,
-        }
+    fn on(support: Support, rect: Rect, side: Side, y: f32) -> Self {
+        Self { support, side, along: y - rect.min.y, top: rect.min.y, height: rect.size.y }
+    }
+
+    /// La fenêtre qui la porte, si c'est une fenêtre.
+    pub fn window(&self) -> Option<u64> {
+        self.support.window()
     }
 
     /// Son point d'accroche le long du côté de `window` (nouvelle lecture de sa fenêtre), avant
@@ -604,11 +689,14 @@ pub struct Lurk {
 
 /// Un morceau visible du côté d'une fenêtre où elle tiendrait à guetter (le pendant de [`Bench`]) :
 /// ce qui se voit d'elle sur le morceau, loin des coins de la fenêtre, et dans l'écran, sans
-/// fenêtre devant. De quoi choisir où aller (`crate::roam`).
+/// fenêtre devant ; ou un bord de l'écran ([`edges`]). De quoi choisir où aller (`crate::roam`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Flank {
-    /// Sa fenêtre : son numéro et son rectangle, en pixels de l'overlay.
-    pub window: Seen,
+    /// Ce qui la porte : une fenêtre, ou l'écran.
+    pub support: Support,
+    /// Le rectangle de ce qui la porte, en pixels de l'overlay : celui de sa fenêtre, ou la part de
+    /// l'écran où elle guette ([`edge_area`]).
+    pub rect: Rect,
     pub side: Side,
     /// D'où à où peut aller son point d'accroche, en y (`lo` ≤ `hi`).
     pub lo: f32,
@@ -616,15 +704,20 @@ pub struct Flank {
 }
 
 impl Flank {
-    /// Où est le côté, en x.
+    /// Où est le bord derrière lequel elle guette, en x ([`wall`]).
     pub fn x(&self) -> f32 {
-        self.side.x(self.window.rect)
+        wall(self.support, self.side, self.rect)
+    }
+
+    /// La fenêtre qui la porte, si c'est une fenêtre.
+    pub fn window(&self) -> Option<u64> {
+        self.support.window()
     }
 
     /// La place sur ce morceau de côté, son point d'accroche en `y` (borné au morceau).
     pub fn at(&self, y: f32) -> Lurk {
         let y = if y.is_nan() { self.lo } else { y.clamp(self.lo, self.hi) };
-        Lurk { spot: FlankSpot::on(&self.window, self.side, y), at: Vec2::new(self.x(), y) }
+        Lurk { spot: FlankSpot::on(self.support, self.rect, self.side, y), at: Vec2::new(self.x(), y) }
     }
 }
 
@@ -642,7 +735,8 @@ pub fn flanks(seen: &[Seen], screen: Rect, stature: LurkStature) -> Vec<Flank> {
                 // porte pas
                 let (lo, hi) = (lo.max(from + reach.up), hi.min(to - reach.down));
                 if lo <= hi {
-                    flanks.push(Flank { window: *window, side, lo, hi });
+                    let support = Support::Window(window.id);
+                    flanks.push(Flank { support, rect: window.rect, side, lo, hi });
                 }
             }
         }
@@ -653,14 +747,16 @@ pub fn flanks(seen: &[Seen], screen: Rect, stature: LurkStature) -> Vec<Flank> {
 /// Guettant en `spot`, d'après une nouvelle lecture des fenêtres : où mettre son point d'accroche
 /// pour rester à la même place le long du côté (borné au côté, loin de ses coins, ce qui se voit
 /// d'elle dans l'écran), ou pourquoi elle ne guette plus là : sa fenêtre partie, le côté recouvert
-/// (sous elle ou là où elle se voit), sorti de l'écran, ou plus la place.
+/// (sous elle ou là où elle se voit), sorti de l'écran, ou plus la place. Depuis un bord de
+/// l'écran, aucune fenêtre ne la porte : [`Leave::Gone`] (c'est [`follow_edge`] qui la suit).
 pub fn follow_flank(
     seen: &[Seen],
     screen: Rect,
     stature: LurkStature,
     spot: FlankSpot,
 ) -> Result<Lurk, Leave> {
-    let index = seen.iter().position(|window| window.id == spot.window).ok_or(Leave::Gone)?;
+    let index =
+        seen.iter().position(|window| spot.support == Support::Window(window.id)).ok_or(Leave::Gone)?;
     let window = &seen[index];
     let (lo, hi) = flank_room(window.rect, spot.side, screen, stature).ok_or(Leave::NoRoom)?;
     // `flank_room` garantit lo <= hi ; une place qui n'est pas un nombre donne un y qui n'en est
@@ -673,7 +769,84 @@ pub fn follow_flank(
     if !free {
         return Err(Leave::Covered);
     }
-    Ok(Lurk { spot: FlankSpot::on(window, spot.side, y), at: Vec2::new(spot.side.x(window.rect), y) })
+    let support = Support::Window(window.id);
+    Ok(Lurk {
+        spot: FlankSpot::on(support, window.rect, spot.side, y),
+        at: Vec2::new(spot.side.x(window.rect), y),
+    })
+}
+
+/// Ses deux places depuis les bords de l'écran, `area` étant la part de l'écran où elle guette
+/// ([`edge_area`]) : son bord gauche (dans la pose [`Side::Right`]) et son bord droit
+/// ([`Side::Left`]), d'où à où peut aller son point d'accroche pour que ce qui se voit d'elle tienne
+/// dans `area`, à [`CORNER`] de sa hauteur de son haut et de son bas. Aucune lecture des fenêtres :
+/// devant tout, rien ne la recouvre. Guettant sur l'une d'elles ([`Flank::at`]), [`follow_edge`]
+/// la garde là tant que l'écran ne change pas.
+pub fn edges(area: Rect, stature: LurkStature) -> Vec<Flank> {
+    Side::ALL
+        .into_iter()
+        .filter_map(|side| {
+            let (lo, hi) = edge_room(area, side, stature)?;
+            Some(Flank { support: Support::Screen, rect: area, side, lo, hi })
+        })
+        .collect()
+}
+
+/// Guettant depuis un bord de l'écran, en `spot`, `area` étant la part de l'écran où elle guette
+/// maintenant ([`edge_area`] : l'écran a pu changer de taille, le Dock apparaître) : où mettre son
+/// point d'accroche pour rester sur son bord (à la même distance du haut, ou à la même proportion
+/// si le haut et la hauteur ont changé, comme le long d'un côté, puis borné), ou pourquoi elle n'y
+/// guette plus : plus la place ([`Leave::NoRoom`]), ou ce n'est pas un bord de l'écran
+/// ([`Leave::Gone`]).
+pub fn follow_edge(area: Rect, stature: LurkStature, spot: FlankSpot) -> Result<Lurk, Leave> {
+    if spot.support != Support::Screen {
+        return Err(Leave::Gone);
+    }
+    let (lo, hi) = edge_room(area, spot.side, stature).ok_or(Leave::NoRoom)?;
+    let y = spot.y_on(area);
+    // une place qui n'est pas un nombre : elle n'y tient pas
+    if y.is_nan() {
+        return Err(Leave::NoRoom);
+    }
+    let y = y.clamp(lo, hi);
+    Ok(Lurk {
+        spot: FlankSpot::on(Support::Screen, area, spot.side, y),
+        at: Vec2::new(wall(Support::Screen, spot.side, area), y),
+    })
+}
+
+/// Où peut aller son point d'accroche le long du bord de l'écran de la pose `side`, ce qui se voit
+/// d'elle dans `area`, à [`CORNER`] de sa hauteur de son haut et de son bas. `None` : pas la place.
+fn edge_room(area: Rect, side: Side, stature: LurkStature) -> Option<(f32, f32)> {
+    let reach = stature.on(side);
+    let x = wall(Support::Screen, side, area);
+    if !(x - reach.left >= area.min.x && x + reach.right <= area.max().x) {
+        return None;
+    }
+    let gap = CORNER * stature.height;
+    let lo = area.min.y + gap + reach.up;
+    let hi = area.max().y - gap - reach.down;
+    (lo <= hi).then_some((lo, hi))
+}
+
+/// La part de l'écran (l'overlay, `screen`) où elle guette depuis ses bords : celle que laissent
+/// la barre des menus, l'encoche et le Dock (`work`, que le système dit sur macOS), dans l'écran.
+/// Sans elle (ailleurs que sur macOS), ou vide : l'écran, moins en bas ce que garde sa pose
+/// debout au-dessus du Dock ou de la barre des tâches ([`crate::roam::FLOOR`] de sa hauteur
+/// `height`).
+pub fn edge_area(screen: Rect, work: Option<Rect>, height: f32) -> Rect {
+    // des bornes qui ne sont pas des nombres : comme si rien n'était dit
+    let finite = |r: Rect| [r.min.x, r.min.y, r.size.x, r.size.y].iter().all(|v| v.is_finite());
+    if let Some(work) = work.filter(|&work| finite(work)) {
+        let min = Vec2::new(work.min.x.max(screen.min.x), work.min.y.max(screen.min.y));
+        let max = Vec2::new(work.max().x.min(screen.max().x), work.max().y.min(screen.max().y));
+        if min.x < max.x && min.y < max.y {
+            return Rect::new(min, max - min);
+        }
+    }
+    // `max` rend l'autre nombre quand l'un ne l'est pas : une hauteur qui n'en est pas un ne retire rien
+    let floor = (crate::roam::FLOOR * height).max(0.0).min(screen.size.y.max(0.0));
+    Rect::new(screen.min, Vec2::new(screen.size.x, screen.size.y - floor))
 }
 
 /// Combien ce qui se voit d'elle va vers l'extérieur de sa fenêtre.
@@ -784,10 +957,17 @@ impl Watch {
         self.last_rect = rect;
     }
 
-    /// Guettant en `spot`, à l'instant `now` : la veille de son côté, comme posée sur un bord. S'il
-    /// est l'heure de relire ([`Watch::due`] : `mouse_down`, `period`), `read` lit les fenêtres qui
-    /// comptent (`None` : la liste illisible), la lecture est notée ([`Watch::saw`]), et elle suit
-    /// son côté, ou ne guette plus là ([`follow_flank`], `screen`, `stature`). Sinon, rien n'est lu.
+    /// Guettant en `spot`, à l'instant `now` : la veille de son côté, comme posée sur un bord, et la
+    /// seule règle de ce qui la garde là, pour l'app (`perch_view`) comme pour les essais.
+    /// Derrière une fenêtre : « S'asseoir sur les fenêtres » décochée (`allowed` faux), elle n'y
+    /// guette plus, sans rien lire ([`Kept::Off`]) ; sinon, s'il est l'heure de relire
+    /// ([`Watch::due`] : `mouse_down`, `period`), `read` lit les fenêtres qui comptent (`None` : la
+    /// liste illisible), la lecture est notée ([`Watch::saw`]), et elle suit son côté, ou ne guette
+    /// plus là ([`follow_flank`], `screen`, `stature`) ; pas l'heure, rien n'est lu. Depuis un bord
+    /// de l'écran, la case n'y fait rien et `read` n'est jamais appelée : toutes les [`SLOW`]
+    /// secondes, même un bouton de la souris enfoncé (rien ne bouge avec elle), et tout de suite après
+    /// [`Watch::wake`] (une nouvelle taille, un autre écran), elle suit son bord dans la part de
+    /// l'écran où elle guette (`area`, demandée seulement alors : [`follow_edge`]).
     #[allow(clippy::too_many_arguments)]
     pub fn flank(
         &mut self,
@@ -796,14 +976,35 @@ impl Watch {
         mouse_down: bool,
         period: f64,
         screen: Rect,
+        area: impl FnOnce() -> Rect,
         stature: LurkStature,
+        allowed: bool,
         read: impl FnOnce() -> Option<Vec<Seen>>,
     ) -> Kept {
+        if spot.support == Support::Screen {
+            // rien ne bouge avec elle : jamais pressée, même un bouton de la souris enfoncé
+            let due = self.last_read.is_none_or(|last| {
+                let elapsed = now - last;
+                elapsed >= SLOW || elapsed.is_nan()
+            });
+            if !due {
+                return Kept::Waiting;
+            }
+            self.saw(now, None);
+            return match follow_edge(area(), stature, spot) {
+                Ok(lurk) => Kept::Follows(lurk),
+                Err(why) => Kept::Lost(Some(why)),
+            };
+        }
+        if !allowed {
+            return Kept::Off;
+        }
         if !self.due(now, mouse_down, period) {
             return Kept::Waiting;
         }
         let Some(seen) = read() else { return Kept::Lost(None) };
-        let rect = seen.iter().find(|window| window.id == spot.window).map(|window| window.rect);
+        let rect =
+            seen.iter().find(|window| spot.support == Support::Window(window.id)).map(|window| window.rect);
         self.saw(now, rect);
         match follow_flank(&seen, screen, stature, spot) {
             Ok(lurk) => Kept::Follows(lurk),
@@ -821,6 +1022,9 @@ pub enum Kept {
     Follows(Lurk),
     /// Relue : elle ne guette plus là, pour cette raison ; `None` : la liste illisible.
     Lost(Option<Leave>),
+    /// « S'asseoir sur les fenêtres » décochée : elle ne guette plus derrière une fenêtre (rien n'a
+    /// été lu).
+    Off,
 }
 
 #[cfg(test)]
@@ -866,6 +1070,34 @@ mod tests {
         assert_eq!(above.to_overlay(rect(-200.0, -1080.0, 10.0, 10.0)).min, Vec2::ZERO);
         // et une fenêtre de l'écran principal est sous lui
         assert_eq!(above.to_overlay(rect(0.0, 0.0, 10.0, 10.0)).min, Vec2::new(200.0, 1080.0));
+    }
+
+    #[test]
+    fn appkit_says_what_the_menu_bar_the_notch_and_the_dock_leave_from_the_bottom_up() {
+        // un écran de 1512 × 982 points (Retina), l'overlay le couvre
+        let whole = rect(0.0, 0.0, 1512.0, 982.0);
+        let work = |visible: Rect, notch: Option<f32>| appkit_work_area(whole, whole, visible, notch, 2.0);
+        // la barre des menus en haut (33 points), le Dock masqué : en haut de l'overlay, 66 pixels
+        assert_eq!(work(rect(0.0, 0.0, 1512.0, 949.0), None), Some(rect(0.0, 66.0, 3024.0, 1898.0)));
+        // et le Dock en bas (70 points), qu'AppKit compte depuis le bas : en bas de l'overlay
+        assert_eq!(work(rect(0.0, 70.0, 1512.0, 879.0), None), Some(rect(0.0, 66.0, 3024.0, 1758.0)));
+        // le Dock à gauche, puis à droite
+        assert_eq!(work(rect(70.0, 0.0, 1442.0, 949.0), None), Some(rect(140.0, 66.0, 2884.0, 1898.0)));
+        assert_eq!(work(rect(0.0, 0.0, 1442.0, 949.0), None), Some(rect(0.0, 66.0, 2884.0, 1898.0)));
+        // masqué, il laisse quelques points en bas
+        assert_eq!(work(rect(0.0, 4.0, 1512.0, 945.0), None), Some(rect(0.0, 66.0, 3024.0, 1890.0)));
+        // l'encoche de 32 points, la barre des menus masquée (plein écran) : sous l'encoche
+        assert_eq!(work(rect(0.0, 0.0, 1512.0, 982.0), Some(32.0)), Some(rect(0.0, 64.0, 3024.0, 1900.0)));
+        // l'encoche plus basse que la barre des menus ne compte que là où elle descend plus bas
+        assert_eq!(work(rect(0.0, 0.0, 1512.0, 949.0), Some(32.0)), Some(rect(0.0, 66.0, 3024.0, 1898.0)));
+        assert_eq!(work(rect(0.0, 0.0, 1512.0, 949.0), Some(0.0)), Some(rect(0.0, 66.0, 3024.0, 1898.0)));
+        // un écran à droite de l'écran principal, plus bas que lui (son origine en points), densité 1
+        let side = rect(1512.0, -200.0, 1920.0, 1080.0);
+        let visible = rect(1512.0, -200.0, 1920.0, 1055.0);
+        assert_eq!(appkit_work_area(side, side, visible, None, 1.0), Some(rect(0.0, 25.0, 1920.0, 1055.0)));
+        // rien ne reste, ou des bornes absurdes : rien
+        assert_eq!(work(rect(0.0, 0.0, 0.0, 949.0), None), None);
+        assert_eq!(work(rect(0.0, f32::NAN, 1512.0, 949.0), None), None);
     }
 
     #[test]
@@ -1254,13 +1486,15 @@ mod tests {
             found,
             [
                 Flank {
-                    window: tall,
+                    support: Support::Window(1),
+                    rect: tall.rect,
                     side: Side::Left,
                     lo: 60.0 + corner + 390.0,
                     hi: 1860.0 - corner - 240.0
                 },
                 Flank {
-                    window: tall,
+                    support: Support::Window(1),
+                    rect: tall.rect,
                     side: Side::Right,
                     lo: 60.0 + corner + 390.0,
                     hi: 1860.0 - corner - 240.0
@@ -1294,8 +1528,11 @@ mod tests {
         // une fenêtre devant, sur la bande où elle se voit (sans toucher le côté) : coupé
         let front = seen(4, rect(450.0, 1000.0, 100.0, 100.0));
         let cut = flanks(&[front, tall], screen(), lurking());
-        let left: Vec<(f32, f32)> =
-            cut.iter().filter(|f| f.window.id == 1 && f.side == Side::Left).map(|f| (f.lo, f.hi)).collect();
+        let left: Vec<(f32, f32)> = cut
+            .iter()
+            .filter(|f| f.window() == Some(1) && f.side == Side::Left)
+            .map(|f| (f.lo, f.hi))
+            .collect();
         assert_eq!(
             left,
             [(60.0 + corner + 390.0, 1000.0 - 240.0), (1100.0 + 390.0, 1860.0 - corner - 240.0)]
@@ -1310,7 +1547,16 @@ mod tests {
         let tall = seen(1, rect(600.0, 60.0, 1600.0, 1800.0));
         let lurk = flanks(&[tall], screen(), lurking())[0].at(1000.0);
         let spot = lurk.spot;
-        assert_eq!(spot, FlankSpot { window: 1, side: Side::Left, along: 940.0, top: 60.0, height: 1800.0 });
+        assert_eq!(
+            spot,
+            FlankSpot {
+                support: Support::Window(1),
+                side: Side::Left,
+                along: 940.0,
+                top: 60.0,
+                height: 1800.0
+            }
+        );
         // déplacée : elle la suit
         let moved = seen(1, rect(700.0, 100.0, 1600.0, 1800.0));
         assert_eq!(
@@ -1349,7 +1595,7 @@ mod tests {
         let right = |windows: &[Seen]| -> Vec<(f32, f32)> {
             flanks(windows, screen(), lurking())
                 .iter()
-                .filter(|f| f.window.id == 1 && f.side == Side::Right)
+                .filter(|f| f.window() == Some(1) && f.side == Side::Right)
                 .map(|f| (f.lo, f.hi))
                 .collect()
         };
@@ -1403,7 +1649,7 @@ mod tests {
             let until = *step + (seconds * 120.0) as u32;
             while *step < until {
                 let now = f64::from(*step) * period;
-                let kept = watch.flank(spot, now, false, period, screen(), lurking(), || {
+                let kept = watch.flank(spot, now, false, period, screen(), screen, lurking(), true, || {
                     *reads += 1;
                     Some(vec![window])
                 });
@@ -1439,11 +1685,14 @@ mod tests {
         // sa fenêtre partie, ou la liste illisible : elle ne guette plus
         watch.wake();
         assert_eq!(
-            watch.flank(spot, 100.0, false, period, screen(), lurking(), || Some(Vec::new())),
+            watch.flank(spot, 100.0, false, period, screen(), screen, lurking(), true, || Some(Vec::new())),
             Kept::Lost(Some(Leave::Gone))
         );
         watch.wake();
-        assert_eq!(watch.flank(spot, 101.0, false, period, screen(), lurking(), || None), Kept::Lost(None));
+        assert_eq!(
+            watch.flank(spot, 101.0, false, period, screen(), screen, lurking(), true, || None),
+            Kept::Lost(None)
+        );
     }
 
     #[test]
@@ -1455,6 +1704,203 @@ mod tests {
         assert!(
             Leave::Covered.describe_side().contains("côté") && Leave::NoRoom.describe_side().contains("côté")
         );
+        // depuis un bord de l'écran : son bord, jamais une fenêtre
+        for why in [Leave::Gone, Leave::Covered, Leave::NoRoom] {
+            assert!(why.describe_edge().contains("écran") && !why.describe_edge().contains("fenêtre"));
+        }
+        // la pose de droite d'une fenêtre sort du bord gauche de l'écran, et l'inverse
+        assert_eq!((Side::Right.edge(), Side::Left.edge()), ("gauche", "droit"));
+    }
+
+    /// Ses tailles sur un écran Retina : 40 %, 80 %, 100 % et 140 % de sa hauteur d'origine.
+    const SIZES: [f32; 4] = [240.0, 480.0, 600.0, 840.0];
+
+    #[test]
+    fn from_the_edges_of_the_screen_what_shows_of_her_stays_inside_away_from_its_top_and_bottom() {
+        // un écran Retina de 1512 × 982 points, la barre des menus de 33 points, un Dock de 70 en bas
+        let area = rect(0.0, 66.0, 3024.0, 1964.0 - 66.0 - 140.0);
+        for height in SIZES {
+            let need = crate::look::lurking_stature(height);
+            let gap = CORNER * height;
+            let found = edges(area, need);
+            assert_eq!(found.iter().map(|edge| edge.side).collect::<Vec<_>>(), Side::ALL, "{height}");
+            for edge in &found {
+                assert_eq!((edge.support, edge.window()), (Support::Screen, None));
+                let reach = need.on(edge.side);
+                // au bord gauche de l'écran, la pose de droite d'une fenêtre ; au bord droit, celle
+                // de gauche ; rien d'elle ne se voit au-delà de l'écran
+                let x = match edge.side {
+                    Side::Right => 0.0,
+                    Side::Left => 3024.0,
+                };
+                assert_eq!(edge.x(), x, "{height}, {:?}", edge.side);
+                assert_eq!(reach.left.min(reach.right), 0.0);
+                assert!((edge.lo - (66.0 + gap + reach.up)).abs() < 1e-3, "{height} : {edge:?}");
+                assert!((edge.hi - (1964.0 - 140.0 - gap - reach.down)).abs() < 1e-3, "{height} : {edge:?}");
+                for y in [edge.lo, (edge.lo + edge.hi) / 2.0, edge.hi] {
+                    let lurk = edge.at(y);
+                    assert_eq!(lurk.at, Vec2::new(x, y));
+                    // ce qui se voit d'elle : dans la part de l'écran où elle guette (ni sous la barre
+                    // des menus ni dans le Dock), loin de son haut et de son bas, et jamais vide
+                    let (left, right) = (lurk.at.x - reach.left, lurk.at.x + reach.right);
+                    let (top, bottom) = (lurk.at.y - reach.up, lurk.at.y + reach.down);
+                    assert!(left >= area.min.x && right <= area.max().x, "{height} : {left} → {right}");
+                    assert!(top >= area.min.y + gap - 1e-3 && bottom <= area.max().y - gap + 1e-3);
+                    assert!(right - left > 0.0 && bottom - top > 0.0, "{height} : rien ne se voit");
+                    // guettant là, elle y reste ; aucune fenêtre ne la porte
+                    assert_eq!(follow_edge(area, need, lurk.spot), Ok(lurk), "{height} en {y}");
+                    assert_eq!(follow_flank(&[], screen(), need, lurk.spot), Err(Leave::Gone));
+                }
+            }
+        }
+        // trop basse pour ce qui se voit d'elle, ou trop étroite : aucun bord
+        let need = crate::look::lurking_stature(600.0);
+        assert!(edges(rect(0.0, 0.0, 3024.0, 300.0), need).is_empty());
+        assert!(edges(rect(0.0, 0.0, 100.0, 1964.0), need).is_empty());
+        assert!(edges(rect(0.0, f32::NAN, 3024.0, 1964.0), need).is_empty());
+    }
+
+    #[test]
+    fn on_an_edge_of_the_screen_she_keeps_her_height_and_goes_with_the_screen_when_it_changes() {
+        for height in SIZES {
+            let need = crate::look::lurking_stature(height);
+            for side in Side::ALL {
+                let edge = edges(screen(), need).into_iter().find(|edge| edge.side == side).unwrap();
+                let lurk = edge.at(1000.0);
+                // l'écran change de résolution : sur son nouveau bord, à la même hauteur
+                let smaller = rect(0.0, 0.0, 2560.0, 1600.0);
+                let kept = follow_edge(smaller, need, lurk.spot).expect("elle reste");
+                let x = if side == Side::Left { 2560.0 } else { 0.0 };
+                assert_eq!(kept.at, Vec2::new(x, 1000.0), "{height}, {side:?}");
+                assert_eq!(kept.spot.side, side);
+                // plus bas qu'elle n'était : bornée, toujours dedans
+                let short = rect(0.0, 0.0, 2560.0, 1100.0);
+                let (_, hi) = edge_room(short, side, need).expect("la place");
+                assert_eq!(follow_edge(short, need, lurk.spot).map(|l| l.at.y), Ok(hi.min(1000.0)));
+                // la barre des menus et le Dock prennent leur place (le haut et la hauteur changent) :
+                // la même proportion de son bord, comme le long du côté d'une fenêtre
+                let worked = rect(0.0, 66.0, 3024.0, 1758.0);
+                let moved = follow_edge(worked, need, lurk.spot).expect("elle reste");
+                let (lo, hi) = edge_room(worked, side, need).unwrap();
+                let kept = 66.0 + 1000.0 * 1758.0 / 1964.0;
+                assert!(lo <= kept && kept <= hi, "{height}");
+                assert!(
+                    (moved.at.y - kept).abs() < 0.01,
+                    "{height}, {side:?} : {} au lieu de {kept}",
+                    moved.at.y
+                );
+                assert_eq!(moved.at.x, wall(Support::Screen, side, worked));
+                // seul le bas change (le Dock apparaît) : la même distance au haut
+                let docked = rect(0.0, 0.0, 3024.0, 1824.0);
+                assert_eq!(follow_edge(docked, need, lurk.spot).map(|l| l.at.y), Ok(1000.0));
+                // trop bas pour ce qui se voit d'elle, même à sa plus petite taille : plus la place
+                assert_eq!(follow_edge(rect(0.0, 0.0, 3024.0, 120.0), need, lurk.spot), Err(Leave::NoRoom));
+                // le côté d'une fenêtre n'est pas un bord de l'écran ; une place qui n'est pas un nombre
+                let window = FlankSpot { support: Support::Window(1), ..lurk.spot };
+                assert_eq!(follow_edge(screen(), need, window), Err(Leave::Gone));
+                let odd = FlankSpot { along: f32::NAN, ..lurk.spot };
+                assert_eq!(follow_edge(screen(), need, odd), Err(Leave::NoRoom));
+            }
+        }
+    }
+
+    #[test]
+    fn the_part_of_the_screen_she_lurks_in_leaves_out_the_menu_bar_and_the_dock() {
+        let screen = screen();
+        // ce que dit le système, dans l'écran
+        let work = rect(0.0, 66.0, 3024.0, 1758.0);
+        assert_eq!(edge_area(screen, Some(work), 600.0), work);
+        let wider = rect(-100.0, 66.0, 3300.0, 2000.0);
+        assert_eq!(edge_area(screen, Some(wider), 600.0), rect(0.0, 66.0, 3024.0, 1898.0));
+        // le Dock à gauche : son bord gauche, c'est celui du Dock
+        let docked = rect(150.0, 66.0, 2874.0, 1898.0);
+        assert_eq!(edge_area(screen, Some(docked), 600.0), docked);
+        // rien de dit, vide ou absurde : l'écran, moins en bas la place que garde sa pose debout
+        let fallback = rect(0.0, 0.0, 3024.0, 1964.0 - crate::roam::FLOOR * 600.0);
+        assert_eq!(edge_area(screen, None, 600.0), fallback);
+        assert_eq!(edge_area(screen, Some(rect(0.0, 0.0, 0.0, 0.0)), 600.0), fallback);
+        assert_eq!(edge_area(screen, Some(rect(f32::NAN, 0.0, 10.0, 10.0)), 600.0), fallback);
+        assert_eq!(edge_area(screen, None, f32::NAN), screen);
+    }
+
+    #[test]
+    fn lurking_from_an_edge_of_the_screen_she_never_reads_the_list_and_asks_the_screen_slowly() {
+        let period = 1.0 / 120.0;
+        let need = crate::look::lurking_stature(600.0);
+        let lurk = edges(screen(), need)[0].at(1000.0);
+        // deux secondes à 120 Hz, le bouton de la souris enfoncé tout du long ou jamais, la case
+        // « S'asseoir » cochée ou non : la liste jamais lue, la part de l'écran demandée toutes les
+        // `SLOW` secondes seulement (9 fois en 2 s, la première tout de suite), jamais pressée
+        for (mouse_down, allowed) in [(true, true), (false, true), (true, false)] {
+            let mut watch = Watch::new();
+            let (mut reads, mut asked) = (0, 0);
+            for step in 0..240u32 {
+                let now = f64::from(step) * period;
+                let kept = watch.flank(
+                    lurk.spot,
+                    now,
+                    mouse_down,
+                    period,
+                    screen(),
+                    || {
+                        asked += 1;
+                        screen()
+                    },
+                    need,
+                    allowed,
+                    || {
+                        reads += 1;
+                        None
+                    },
+                );
+                assert!(matches!(kept, Kept::Waiting | Kept::Follows(_)), "{kept:?}");
+                assert!(!watch.hurried(now, mouse_down) || !mouse_down || watch.last_rect.is_none());
+            }
+            assert_eq!(reads, 0, "bouton {mouse_down}, case {allowed}");
+            assert!((8..=9).contains(&asked), "bouton {mouse_down}, case {allowed} : {asked} fois");
+            // une nouvelle taille, un autre écran (`wake`) : tout de suite, puis de nouveau lentement
+            watch.wake();
+            let mut asked = 0;
+            for step in 240..250u32 {
+                let now = f64::from(step) * period;
+                watch.flank(
+                    lurk.spot,
+                    now,
+                    mouse_down,
+                    period,
+                    screen(),
+                    || {
+                        asked += 1;
+                        screen()
+                    },
+                    need,
+                    allowed,
+                    || None,
+                );
+            }
+            assert_eq!(asked, 1, "bouton {mouse_down}");
+        }
+        // l'écran trop petit pour elle : elle n'y guette plus
+        let mut watch = Watch::new();
+        let tiny = rect(0.0, 0.0, 3024.0, 120.0);
+        assert_eq!(
+            watch.flank(lurk.spot, 10.0, false, period, tiny, || tiny, need, true, || None),
+            Kept::Lost(Some(Leave::NoRoom))
+        );
+        // derrière le côté d'une fenêtre, la case décochée : elle n'y guette plus, sans rien lire
+        let tall = seen(1, rect(600.0, 60.0, 1600.0, 1800.0));
+        let side = flanks(&[tall], screen(), need)[0].at(1000.0);
+        let mut watch = Watch::new();
+        let mut reads = 0;
+        let kept = watch.flank(side.spot, 0.0, false, period, screen(), screen, need, false, || {
+            reads += 1;
+            Some(vec![tall])
+        });
+        assert_eq!((kept, reads), (Kept::Off, 0));
+        // cochée : lue, et elle y reste
+        let kept =
+            watch.flank(side.spot, 0.0, false, period, screen(), screen, need, true, || Some(vec![tall]));
+        assert_eq!(kept, Kept::Follows(side));
     }
 
     #[test]
