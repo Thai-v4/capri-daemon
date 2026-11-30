@@ -793,6 +793,15 @@ mod tests {
                 assert!(!outside, "{strip:?} {index}");
             }
         }
+        // chacun des 60 dessins de ses boucles est montré : aucun n'est décalé de ses voisins là où
+        // elle repose sur le bord (de ses hanches au dessous de ses cuisses)
+        for strip in [Strip::Perch, Strip::PerchTalk, Strip::PerchMusic] {
+            let cells: Vec<Vec<u8>> = (0..strip.count())
+                .map(|index| sheets::cell_pixels(strip, &sheets.get(strip).rgba, index).unwrap())
+                .collect();
+            let shifted = shifted_neighbours(&cells, strip.cell(), seat - 30..seat + 6);
+            assert!(shifted.is_empty(), "{strip:?} : {shifted:?}");
+        }
         // ses masques de clic : sur elle là où elle est assise, pas à côté
         let masks = sheets.masks();
         let uv = |x: u32, y: u32| capri_core::Vec2::new(x as f32 / 196.0, y as f32 / 384.0);
@@ -963,6 +972,59 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Le défaut à chercher depuis que ses boucles montrent chacun de leurs dessins
+    /// (`sheets::LOOP_HOLD`) : un dessin décalé de ses voisins, qui la ferait sauter d'un pixel une
+    /// image sur deux. Pour chaque dessin d'une boucle (des cases RGBA de `cell` pixels), le
+    /// décalage d'au plus deux pixels de côté et en hauteur qui rapproche le plus le dessin suivant
+    /// (le premier, pour le dernier) de ses pixels pleins (alpha > 96) des lignes `rows` : rend les
+    /// dessins pour lesquels il n'est pas nul, et ce décalage.
+    fn shifted_neighbours(
+        cells: &[Vec<u8>],
+        (width, height): (u32, u32),
+        rows: std::ops::Range<u32>,
+    ) -> Vec<(usize, (i32, i32))> {
+        let solid = |pixels: &[u8], x: i32, y: i32| {
+            (0..width as i32).contains(&x)
+                && (0..height as i32).contains(&y)
+                && pixels[((y as u32 * width + x as u32) * 4 + 3) as usize] > super::ALPHA_THRESHOLD
+        };
+        let apart = |a: &[u8], b: &[u8], (dx, dy): (i32, i32)| {
+            rows.clone()
+                .flat_map(|y| (0..width).map(move |x| (x as i32, y as i32)))
+                .filter(|&(x, y)| solid(a, x, y) != solid(b, x + dx, y + dy))
+                .count()
+        };
+        let mut shifted = Vec::new();
+        for (index, a) in cells.iter().enumerate() {
+            let b = &cells[(index + 1) % cells.len()];
+            let shifts = (-2..=2).flat_map(|dx| (-2..=2).map(move |dy| (dx, dy)));
+            let best = shifts.min_by_key(|&shift| (apart(a, b, shift), shift != (0, 0))).unwrap_or((0, 0));
+            if best != (0, 0) {
+                shifted.push((index, best));
+            }
+        }
+        shifted
+    }
+
+    /// `shifted_neighbours` voit un dessin décalé d'un pixel de ses voisins, et rien quand aucun ne
+    /// l'est, même si son dessin change d'un dessin à l'autre.
+    #[test]
+    fn a_drawing_shifted_from_its_neighbours_is_seen() {
+        // quatre cases de 12 × 10 : un carré plein, sa main qui monte et descend à côté
+        let drawing = |dx: u32, hand: u32| {
+            let mut rgba = vec![0u8; 12 * 10 * 4];
+            for (x, y) in (3..7).flat_map(|x| (3..7).map(move |y| (x + dx, y))).chain([(9 + dx, hand)]) {
+                rgba[((y * 12 + x) * 4 + 3) as usize] = 255;
+            }
+            rgba
+        };
+        let still = [drawing(0, 2), drawing(0, 3), drawing(0, 4), drawing(0, 3)];
+        assert_eq!(shifted_neighbours(&still, (12, 10), 0..10), []);
+        // le deuxième décalé d'un pixel vers la droite : vu de son voisin d'avant et de lui-même
+        let jumpy = [drawing(0, 2), drawing(1, 3), drawing(0, 4), drawing(0, 3)];
+        assert_eq!(shifted_neighbours(&jumpy, (12, 10), 0..10), [(0, (1, 0)), (1, (-1, 0))]);
     }
 
     /// Les lignes d'un script ou d'un workflow, sans les commentaires ni les blancs.
@@ -1159,6 +1221,14 @@ mod tests {
             assert_eq!(lowest + 1, stand::BOTTOM);
             assert_eq!(tops.iter().min(), Some(&stand::TOP));
             assert_eq!(tops.iter().max(), Some(&(stand::TOP + stand::HAIR_DROP)));
+            // chacun des 60 dessins de sa boucle est montré : aucun n'est décalé de ses voisins, ni
+            // de son visage (ses yeux, sa bouche) à ses pieds
+            let cells: Vec<Vec<u8>> =
+                (0..Strip::Stand.count()).map(|index| cell(Strip::Stand, index)).collect();
+            for rows in [100..140, 300..stand::BOTTOM] {
+                let shifted = super::shifted_neighbours(&cells, Strip::Stand.cell(), rows.clone());
+                assert!(shifted.is_empty(), "lignes {rows:?} : {shifted:?}");
+            }
 
             // la bouche ne dessine rien hors de sa boîte
             let ((x0, y0), (x1, y1)) = stand::MOUTH_BOX;
@@ -1572,7 +1642,8 @@ mod tests {
                 let (sx, srow) = lowest(&loop_cell(index), stand::CELL_WIDTH);
                 assert_eq!((sx, srow), life::STAND_LOWEST, "dessin {index} de la boucle");
             }
-            for index in (0..stand::Strip::Stand.count()).step_by(2) {
+            // chacun de ses dessins : ils sont tous montrés (`sheets::LOOP_HOLD`)
+            for index in 0..stand::Strip::Stand.count() {
                 let (sx, srow) = lowest(&loop_cell(index), stand::CELL_WIDTH);
                 assert_eq!(srow, row, "dessin {index} : ses pieds sur la même ligne");
                 assert!((sx + life::STAND_LEFT as f32 - x).abs() <= 1.0, "dessin {index} : {sx}");
@@ -1961,6 +2032,15 @@ mod tests {
             }
             // sa hanche est au bout de ce qui repose sur le bord, là où ses jambes commencent à pendre
             const { assert!(lie::HIP > 294.0 && lie::HIP < 309.0) };
+            // chacun des 60 dessins de sa boucle et de sa parole est montré : aucun n'est décalé de ses
+            // voisins là où son torse repose sur le bord
+            for image in [&lying, &talk] {
+                let cells: Vec<Vec<u8>> =
+                    (0..60).map(|index| cell(image, lie::NARROW, index).into_raw()).collect();
+                let rows = lie::SEAT_Y - 22..lie::SEAT_Y + 4;
+                let shifted = super::shifted_neighbours(&cells, (lie::NARROW, lie::CELL_HEIGHT), rows);
+                assert!(shifted.is_empty(), "{shifted:?}");
+            }
             // sa parole : la même silhouette que sa boucle, dessin pour dessin
             for index in [0, 13, 31, 47] {
                 assert_eq!(
@@ -1989,7 +2069,9 @@ mod tests {
                 assert!((best.0 - lie::WIDE_SHIFT as i32).abs() <= 1 && best.1.abs() <= 1, "{best:?}");
             }
             // son sommeil, un dessin sur trois : deux dessins montrés voisins diffèrent moins que deux
-            // dessins voisins de sa boucle éveillée, un sur deux
+            // dessins voisins de sa boucle éveillée telle qu'elle était montrée jusqu'au 29 novembre
+            // 2026, un sur deux ; plus que ceux de sa boucle éveillée montrée en entier aujourd'hui
+            // (voir `lie`) : endormie, elle respire un peu moins fluide qu'éveillée, et coûte moins
             let shown = |image: &image::RgbaImage, step: usize| -> Vec<HashSet<(i32, i32)>> {
                 (0..60).step_by(step).map(|index| solid(&cell(image, lie::NARROW, index as u32))).collect()
             };
@@ -2001,8 +2083,11 @@ mod tests {
                     })
                     .fold(0.0, f64::max)
             };
-            let (asleep, awake) = (most(&shown(&sleep, lie::SLEEP_STEP as usize)), most(&shown(&lying, 2)));
-            assert!(asleep < awake && asleep < 0.04, "endormie {asleep}, éveillée {awake}");
+            let asleep = most(&shown(&sleep, lie::Strip::LieSleep.step() as usize));
+            let (before, awake) =
+                (most(&shown(&lying, 2)), most(&shown(&lying, lie::Strip::Lie.step() as usize)));
+            assert!(asleep < before && asleep < 0.04, "endormie {asleep}, éveillée un sur deux {before}");
+            assert!(awake < asleep && awake < 0.025, "éveillée {awake}, endormie {asleep}");
             // ses yeux, à la même place dans sa boucle et son sommeil (le haut de son visage)
             let (ex, ey) = eyes(&cell(&lying, lie::NARROW, 0), (110, 70, 150, 105));
             assert!((ex - 133.5).abs() < 1.0 && (ey - 89.2).abs() < 1.0, "({ex}, {ey})");

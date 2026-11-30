@@ -13,6 +13,13 @@ pub fn frame_at(elapsed: Duration) -> u64 {
     (elapsed.as_secs_f64() * FRAME_RATE) as u64
 }
 
+/// L'instant où commence l'image d'animation n° `frame` : le premier, à la nanoseconde près, où
+/// [`frame_at`] la donne (calculé en nombres entiers, arrondi au-dessus).
+pub fn frame_start(frame: u64) -> Duration {
+    let nanos = (u128::from(frame) * 1_000_000_000).div_ceil(FRAME_RATE as u128);
+    Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))
+}
+
 /// Une suite de dessins, chacun tenu `hold` images, qui boucle.
 #[derive(Clone, Debug)]
 pub struct Sheet<T> {
@@ -77,6 +84,21 @@ mod tests {
     fn zero_hold_counts_as_one() {
         let s = Sheet::new(&[(1, 0), (2, 1)]);
         assert_eq!((s.at(0), s.at(1), s.at(2)), (1, 2, 1));
+    }
+
+    #[test]
+    fn an_image_starts_exactly_where_frame_at_gives_it() {
+        // les premières, et bien plus loin (un mois de marche)
+        let far = 24 * 3600 * 24 * 31;
+        for frame in (0..2000).chain(far..far + 2000) {
+            let start = frame_start(frame);
+            assert_eq!(frame_at(start), frame, "image {frame}");
+            if frame > 0 {
+                assert_eq!(frame_at(start - Duration::from_nanos(1)), frame - 1, "image {frame}");
+            }
+        }
+        assert_eq!(frame_start(24), Duration::from_secs(1));
+        assert_eq!(frame_start(1), Duration::from_nanos(41_666_667));
     }
 
     #[test]

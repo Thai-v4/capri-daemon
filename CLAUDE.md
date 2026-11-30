@@ -105,6 +105,25 @@ bord ni côté). Le 25 novembre 2026, la Capri du dépôt, avec tous ces lots, e
 dans l'app, signature vérifiée, rien resté à côté ; pas lancée par le script. Elle porte encore
 le numéro 0.2.0, comme la version publiée, qui n'a aucun de ces lots ; le hook de Claude Code
 n'était pas branché, rien n'y a été écrit.
+
+Le 29 novembre 2026, avant de publier la 0.3.0, l'utilisateur demande plus de fluidité et de
+variété quand elle vit sa vie. Décidé avec lui, en sept lots, un après l'autre (ils touchent les
+mêmes fichiers). Le dixième : ses boucles montrent **tous les dessins de son artiste**, 24 par
+seconde au lieu de 12 (écrit et testé sans écran le 30 novembre 2026, relu à part puis corrigé ;
+pas regardé en mouvement ; le processeur et la durée réelle de chaque dessin pas mesurés dans la
+vraie app depuis que la boucle se cale sur chaque dessin, l'écran étant éteint ce soir-là). À
+écrire ensuite, dans cet ordre : le treizième (guetter depuis les bords de l'écran quand il n'y
+a ni bord ni côté de fenêtre, et se retirer quand la souris approche) ; le onzième (se
+téléporter dans un glitch calculé sur son dessin du moment : il **remplace** son effacement
+debout, où se montre son ancien dessin, et se tire au sort une fois sur deux assise ; son rythme
+ne change pas) ; le quatorzième (venir près du curseur quand Claude Code attend une réponse, et
+un gros glitch quand une de ses commandes échoue) ; le septième (se tourner des deux côtés, avec
+les planches retournées de son artiste) ; le douzième (bouger avec son élan : penchée quand on
+la lance, quand elle vole, un peu quand elle flotte) ; le quinzième (la caresser : un va-et-vient
+de la souris sur ses cheveux la fait sourire). Les idées des lots 13, 14 et 15 viennent de
+mochiiwuff/capri-desktop : des idées seulement, réécrites. Écartés le même jour : une danse
+(planche `dance` de son ancien dessin), des gestes d'elle-même debout, et un nouvel essai
+d'images générées (« d'abord ce qui existe »).
 Reste : se tourner des deux côtés (lot 7). Des dessins
 générés par un outil d'images ont été essayés le même jour pour un coucou de la main, trois
 fois, et écartés : aucun ne se mêlait à ses dessins ; deux essais de plus le 24 novembre, pour
@@ -124,8 +143,11 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   Et `sheets` : les planches de sa pose assise (cases, dessins tenus en deux, ligne du bord de la
   fenêtre), et dans `sheets::stand` celles de sa pose debout (sa hauteur, ses pieds, son échelle
   face à la pose assise ; la boucle ne flotte pas, le flottement reste au programme), mesurées sur
-  les images ; `shown` serre les seuls dessins montrés (un sur deux pour les boucles et le
-  clignement) dans les grilles confiées à la carte graphique. Et dans `sheets::life` les planches
+  les images ; ses boucles de 60 dessins et leurs clignements montrent chaque dessin, un par
+  image (`LOOP_HOLD` ; `HOLD`, « en deux », reste pour ses suites jouées une fois), et `shown` dit
+  quels dessins vont dans les grilles confiées à la carte graphique : tous pour ses boucles
+  (`Shown::is_whole` : la grille est alors confiée telle quelle, sans copie), un sur trois pour
+  son sommeil allongée. Et dans `sheets::life` les planches
   de sa vie : des cases de 240 px d'un dessin plus ancien d'elle (de face, un bras tendu) :
   `arrive` et `leave` (`APPEAR`, qui vont ensemble), `walk`, `dangle`, `glitch` et `grin`
   (`MOVES`, chacune facultative à part), à la même échelle que sa pose debout et alignées sur elle
@@ -139,8 +161,9 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   `sheets::stand` (`StandBlinkGlitch`). Et dans `sheets::lie` sa pose allongée, de son artiste :
   six planches (cases de 372 px, et de 440 px pour son éclat et son départ), à 0,85 fois
   l'échelle de sa pose assise, sa hanche sur le point où elle était assise (`SEAT_X`, `SEAT_Y`),
-  sa boucle montrée un dessin sur deux et son sommeil un sur trois ; `Shown::pack_strip` serre
-  une grille directement depuis la bande. `sheets::life` porte aussi `sleep` et `wake`, son
+  sa boucle montrée en entier et son sommeil un dessin sur trois ; `Shown::pack_strip` serre
+  une grille directement depuis la bande, et `pack_strip_owned` la range dans la bande même,
+  sans seconde allocation (la grille de sa boucle allongée, 2232 × 2500 px, pèse 22,3 Mo). `sheets::life` porte aussi `sleep` et `wake`, son
   sommeil debout (`NAP`, lues à la demande, à part de `AT_LAUNCH`).
   Et `look` : **son dessin**, quelle case montrer à chaque image (debout, la boucle et ses
   clignements aux tours de `BLINKS`, sa bouche posée par-dessus quand elle parle ; posée,
@@ -531,7 +554,9 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   se dit par `Chat::greet`, le chemin de la ligne du miroir.
   `on_demand` charge **à la demande** un jeu de planches (générique : un trait `Kind`,
   `OnDemand`) : un thread « capri-repos » lit, décode, serre en grille et prémultiplie, par un
-  canal d'une place que la boucle ne fait que consulter ; les planches sont confiées à la carte
+  canal d'une place que la boucle ne fait que consulter (le thread attend que chaque grille ait
+  été confiée et lâchée avant de lire la planche suivante : jamais deux blocs de cette taille à
+  la fois) ; les planches sont confiées à la carte
   graphique quand elles sont prêtes, et rendues `KEEP` (60 s) après qu'elle n'en veut plus, puis
   `settle`. Une panne (fichier disparu, illisible, mauvaise taille, refus de la carte graphique)
   lâche tout, le dit au journal, et elle s'en passe jusqu'au prochain lancement. `assets::rest`
@@ -772,12 +797,20 @@ une fausse commande `security` placée en tête du `PATH`.
 - Chaque bloc `unsafe` a un commentaire `// SAFETY:` qui justifie pourquoi il est sûr.
 - Commentaires et textes affichés en français ; identifiants en anglais.
 - Animation façon anime : poses clés tenues un nombre entier d'images à 24 i/s, pas
-  d'interpolation (voir `capri-core/src/anim.rs`). Cela vaut pour ses **dessins**, pas pour sa
+  d'interpolation (voir `capri-core/src/anim.rs`). Ses boucles de 60 dessins montrent chaque
+  dessin de son artiste, un par image (décidé par l'utilisateur le 29 novembre 2026 : 24 dessins
+  par seconde, 12 avant) ; un tour dure toujours 60 images (`look::TOUR`). Ses apparitions, ses
+  départs, ses éclats et ses planches de vie restent tenus en deux ; son sommeil, plus lent
+  encore. Jamais un dessin inventé ni interpolé. Cela vaut pour ses **dessins**, pas pour sa
   **position** : ce qui la porte (le curseur qui la tient, la fenêtre où elle est posée, son vol)
   est suivi à la cadence de l'écran (`capri_core::pace`, `perch::Watch`, en secondes et non en
   images d'animation).
 - Elle tourne toute la journée : ne redessiner que quand la pose ou la position change, rester
-  léger en CPU et en batterie. Au repos, la boucle se réveille à 60 Hz (`pace::REST`) ; pressée
+  léger en CPU et en batterie. Au repos, la boucle se réveille à 60 Hz (`pace::REST`), et à
+  l'instant exact où son dessin change (`pace::rest_wake`, d'après `Look::changes` et
+  `anim::frame_start`), pour que chaque dessin dure le même temps à l'écran : 5 rafraîchissements
+  d'un écran à 120 Hz, au lieu de 2 puis 3 réveils en alternance ; endormie, seulement quand son
+  dessin change ; cachée, `REST` seul. Pressée
   seulement (tenue, en vol, en marche, en chute, en glissade vers ou depuis le côté d'une fenêtre, ou sa fenêtre qui bouge ou un bouton de la souris enfoncé,
   plus une demi-seconde), elle suit l'écran : `Overlay::follow_refresh` (sur macOS 14 et suivants, un
   `CADisplayLink` de la vue, en pause le reste du temps ; ailleurs, refus, et un `pace::Clock` à
@@ -1104,7 +1137,7 @@ une fausse commande `security` placée en tête du `PATH`.
   attend une réponse) ; tant qu'elle se repose, elle ne part pas d'elle-même, et « Changer de
   place » la réveille et la fait partir ; jamais plus de `LIE_LONGEST` (une heure) allongée
   d'affilée ; rassise ou réveillée, elle reste là une attente ordinaire. Endormie, elle doit
-  coûter moins qu'éveillée (8 dessins par seconde allongée, 6 debout, contre 12). Elle ne
+  coûter moins qu'éveillée (8 dessins par seconde allongée, 6 debout, contre 24). Elle ne
   commence à se reposer que case « Vivre sa vie » cochée, donc jamais pendant une répétition.
   **Guetter** : sans aucun bord où s'asseoir, cases « S'asseoir sur les fenêtres » et « Vivre
   sa vie » cochées, elle va guetter de derrière le côté d'une fenêtre plutôt que debout en bas

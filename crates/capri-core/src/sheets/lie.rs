@@ -45,18 +45,25 @@
 //! de la case qui va sur le point posé de sa pose assise, `super::SEAT_X`). Elle s'étend vers la
 //! gauche : il lui faut de la place de ce côté (voir `look::lying_stature`).
 //!
+//! **Éveillée**, sa boucle, sa parole et son clignement montrent chacun de leurs dessins, tenu une
+//! image ([`super::LOOP_HOLD`] : 24 dessins par seconde, un tour de 2,5 s).
+//!
 //! **Son sommeil** est montré un dessin sur trois, chacun tenu trois images (8 dessins par seconde,
 //! un tour de 2,5 s comme ses autres boucles) : endormie, elle est redessinée 8 fois par seconde
-//! au lieu de 12 éveillée. Mesuré : deux dessins montrés voisins de son sommeil diffèrent au plus de
-//! 3,7 % de ses pixels pleins, moins que deux dessins voisins de sa boucle éveillée, un sur deux
-//! (3,9 %) ; un sur quatre (6 par seconde) irait jusqu'à 4,9 %, une respiration plus saccadée.
+//! au lieu de 24 éveillée. Mesuré : deux dessins montrés voisins de son sommeil diffèrent au plus de
+//! 3,7 % de ses pixels pleins, moins que deux dessins voisins de sa boucle éveillée telle qu'elle
+//! était montrée jusqu'au 29 novembre 2026, un sur deux (3,9 %) ; un sur quatre (6 par seconde)
+//! irait jusqu'à 4,9 %, une respiration plus saccadée. Sa boucle éveillée, montrée en entier, ne
+//! diffère plus que de 2,2 % au plus d'un dessin au suivant : endormie, sa respiration est un peu
+//! moins fluide qu'éveillée. Son sommeil est resté tel quel, par décision de l'utilisateur le 29
+//! novembre 2026 : endormie, elle doit coûter moins qu'éveillée.
 //!
 //! Le texte est en pixels des planches (y vers le bas, origine en haut à gauche de la case).
 
 use crate::anim::Sheet;
 use crate::geom::Vec2;
 
-use super::{HOLD, Layout, STEP, Shown, stand};
+use super::{HOLD, LOOP_HOLD, Layout, Shown, stand};
 
 /// Le dossier des planches, dans celui des images (`assets/`).
 pub const DIR: &str = "capri/laydown";
@@ -159,18 +166,24 @@ impl Strip {
         (self.cell().0 * self.count(), CELL_HEIGHT)
     }
 
-    /// Un dessin sur combien est montré : un sur [`STEP`] pour les boucles et le clignement, un sur
-    /// [`SLEEP_STEP`] pour son sommeil, tous pour l'éclat et le départ.
+    /// Un dessin sur combien est montré : un sur [`SLEEP_STEP`] pour son sommeil, tous pour ses
+    /// boucles éveillées et son clignement ([`super::LOOP_HOLD`]), son éclat et son départ.
     pub fn step(self) -> u32 {
         match self {
-            Strip::Lie | Strip::LieTalk | Strip::LieBlink => STEP,
             Strip::LieSleep => SLEEP_STEP,
-            Strip::LieGlitch | Strip::LieLeave => 1,
+            Strip::Lie | Strip::LieTalk | Strip::LieBlink | Strip::LieGlitch | Strip::LieLeave => 1,
         }
     }
 
-    /// Combien de dessins montrés par ligne, dans la grille confiée à la carte graphique : aucun
-    /// côté au-delà de 2 304 px, des lignes pleines.
+    /// Combien de dessins montrés par ligne, dans la grille confiée à la carte graphique : des
+    /// lignes pleines, et aucun côté au-delà de 2 304 px, sauf ses deux boucles éveillées. Leurs 60
+    /// cases de 372 × 250 px ne tiennent pas dans 2 304 px de côté (54 au plus, 6 colonnes de 9
+    /// lignes) : 6 colonnes de 10 lignes, 2 232 × 2 500 px, la grille pleine la plus carrée. Bien
+    /// en deçà de ce que la carte graphique accepte (`capri-render` prend sa propre limite) : mesuré
+    /// le 30 novembre 2026, 32 768 px sur le Mac de l'utilisateur (puce M5 Pro) ; d'après les
+    /// sources de wgpu-hal 30, avec Metal, 32 768 sur les puces de la famille Apple 10, 16 384 sur
+    /// tout autre Mac, 8 192 au moins, et 16 384 avec DirectX 12. Refusée quand même, elle ne
+    /// s'allonge pas (`capri-app`, `on_demand`).
     fn columns(self) -> u32 {
         match self {
             Strip::Lie | Strip::LieTalk => 6,
@@ -194,7 +207,7 @@ impl Strip {
 
 /// Les seuls dessins montrés d'une planche, serrés dans une grille : ce qui est confié à la carte
 /// graphique, fait directement à partir de la bande (`Shown::pack_strip`). La boucle : 2 232 ×
-/// 1 250 px (30 dessins), son sommeil 1 860 × 1 000 (20).
+/// 2 500 px (ses 60 dessins), son sommeil 1 860 × 1 000 (20, un sur trois).
 pub fn shown(strip: Strip) -> Shown {
     // la grille complète n'est jamais faite : seule la taille d'une case et le nombre de dessins
     // comptent ici
@@ -234,15 +247,16 @@ fn once(strip: Strip) -> Sheet<Cell> {
     Sheet::new(&keys)
 }
 
-/// Allongée, en boucle : un dessin sur deux, tenu en deux (60 images, 2,5 s par tour). Avec
-/// `blink`, elle cligne au milieu du tour.
+/// Allongée, en boucle : chacun de ses 60 dessins, dans l'ordre, tenu [`LOOP_HOLD`] image (60
+/// images, 2,5 s par tour). Avec `blink`, elle cligne au milieu du tour (ses cases 1 à 6 ont les
+/// yeux fermés, 0 et 7 ouverts, regardé : fermés 6 images, 0,25 s).
 pub fn lying(blink: bool) -> Sheet<Cell> {
-    looped(Strip::Lie, STEP, HOLD, blink.then_some(Strip::LieBlink))
+    looped(Strip::Lie, Strip::Lie.step(), LOOP_HOLD, blink.then_some(Strip::LieBlink))
 }
 
 /// Elle parle, allongée : la même boucle que [`lying`], image pour image.
 pub fn talking() -> Sheet<Cell> {
-    looped(Strip::LieTalk, STEP, HOLD, None)
+    looped(Strip::LieTalk, Strip::LieTalk.step(), LOOP_HOLD, None)
 }
 
 /// Elle dort, allongée : un dessin sur trois, tenu trois images (60 images, 2,5 s par tour).
@@ -284,7 +298,10 @@ mod tests {
         for strip in Strip::ALL {
             let grid = shown(strip);
             let (gw, gh) = grid.grid_size();
-            assert!(gw <= 2304 && gh <= 2304, "{strip:?} : {gw} × {gh}");
+            // aucun côté au-delà de 2 304 px, sauf ses deux boucles éveillées : 2 500 px de haut
+            // (voir `Strip::columns`)
+            let tallest = if matches!(strip, Strip::Lie | Strip::LieTalk) { 2500 } else { 2304 };
+            assert!(gw <= 2304 && gh <= tallest, "{strip:?} : {gw} × {gh}");
             let (cw, ch) = strip.cell();
             assert_eq!(gw / cw * (gh / ch), grid.count(), "{strip:?} : des lignes pleines");
             let mut seen = std::collections::HashSet::new();
@@ -294,10 +311,17 @@ mod tests {
             assert_eq!(seen.len() as u32, grid.count());
             bytes += u64::from(gw * gh * 4);
         }
-        assert_eq!(shown(Strip::Lie).grid_size(), (2232, 1250));
+        // ses boucles éveillées et son clignement : tous leurs dessins ; son sommeil, un sur trois
+        for strip in [Strip::Lie, Strip::LieTalk, Strip::LieBlink, Strip::LieGlitch, Strip::LieLeave] {
+            assert_eq!(shown(strip).count(), strip.count(), "{strip:?}");
+        }
+        assert_eq!(shown(Strip::LieSleep).count(), 20);
+        assert_eq!(shown(Strip::Lie).grid_size(), (2232, 2500));
+        assert_eq!(shown(Strip::LieBlink).grid_size(), (1488, 500));
         assert_eq!(shown(Strip::LieSleep).grid_size(), (1860, 1000));
-        // ce qu'elles pèsent sur la carte graphique, toutes ensemble : 40,9 Mo
-        assert_eq!(bytes, 40_928_000);
+        // ce qu'elles pèsent sur la carte graphique, toutes ensemble : 64,7 Mo (40,9 quand ses
+        // boucles éveillées et son clignement ne montraient qu'un dessin sur deux)
+        assert_eq!(bytes, 64_736_000);
     }
 
     #[test]
@@ -306,12 +330,18 @@ mod tests {
             assert_eq!(sheet.len(), 60);
             assert_eq!(sheet.len() as f64 / FRAME_RATE, 2.5);
         }
-        // éveillée, un dessin toutes les deux images ; endormie, toutes les trois
+        // éveillée, chacun de ses 60 dessins, dans l'ordre, un par image ; endormie, un dessin sur
+        // trois, tenu trois images
         let (awake, asleep) = (lying(false), sleeping());
-        for frame in (0..60).step_by(2) {
-            assert_eq!(awake.at(frame), awake.at(frame + 1));
-            assert_ne!(awake.at(frame), awake.at(frame + 2));
+        for sheet in [lying(false), talking()] {
+            for frame in 0..60 {
+                let cell = sheet.at(frame);
+                assert_eq!(cell.index as u64, frame, "{cell:?}");
+                assert_ne!(cell, sheet.at(frame + 1), "image {frame}");
+                assert_eq!(cell, sheet.at(frame + 60), "image {frame}");
+            }
         }
+        assert_eq!(awake.at(59), Cell { strip: Strip::Lie, index: 59 });
         for frame in (0..60).step_by(3) {
             assert!((frame..frame + 3).all(|f| asleep.at(f) == asleep.at(frame)));
             assert_ne!(asleep.at(frame), asleep.at(frame + 3));
@@ -326,16 +356,21 @@ mod tests {
     #[test]
     fn she_blinks_and_talks_on_the_drawings_of_her_loop() {
         let (open, blink, talk) = (lying(false), lying(true), talking());
+        let mut shut = 0;
         for frame in 0..60 {
-            let drawing = frame as u32 / 2 * 2;
+            let drawing = frame as u32;
             assert_eq!(open.at(frame), Cell { strip: Strip::Lie, index: drawing });
             assert_eq!(talk.at(frame), Cell { strip: Strip::LieTalk, index: drawing });
             if (28..36).contains(&drawing) {
                 assert_eq!(blink.at(frame), Cell { strip: Strip::LieBlink, index: drawing - 28 });
+                // cases 1 à 6 : yeux fermés
+                shut += u32::from((1..7).contains(&(drawing - 28)));
             } else {
                 assert_eq!(blink.at(frame), open.at(frame));
             }
         }
+        // ses yeux fermés 6 images, 0,25 s, comme quand ses cases 2, 4 et 6 étaient tenues deux images
+        assert_eq!(shut, 6);
     }
 
     #[test]

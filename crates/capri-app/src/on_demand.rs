@@ -4,11 +4,13 @@
 //!
 //! **Au lancement**, seuls leurs en-têtes sont lus (`assets::rest`) : de quoi savoir si elle
 //! pourra s'en servir, sans rien décoder. Quand elle en veut (`capri_core::look::Look::wants`) :
-//! - un thread (« capri-repos ») lit chaque planche, la décode, n'en garde que les dessins montrés,
-//!   serrés en grille directement depuis la bande (`Shown::pack_strip` : jamais la grille
-//!   complète), les prémultiplie, et la passe à la boucle, une à la fois (un canal d'une place : il
-//!   n'y a jamais plus d'une grille qui attend, et d'une en route) ; il fait aussi leurs masques de
-//!   clic (l'union de leurs dessins), puis s'arrête ;
+//! - un thread (« capri-repos ») lit chaque planche, la décode, en range les dessins montrés en
+//!   grille (`Shown::pack_strip_owned` : dans la bande même quand elle les garde tous, sans seconde
+//!   allocation de sa taille ; sinon une grille plus petite, à part), les prémultiplie, et la passe
+//!   à la boucle, puis attend qu'elle l'ait confiée et lâchée avant de lire la suivante : **une seule
+//!   grande planche en mémoire à la fois** (sa boucle allongée et sa parole pèsent 22,3 Mo chacune,
+//!   et l'allocateur garde en réserve ce qui a été tenu en même temps) ; il fait aussi leurs masques
+//!   de clic (l'union de leurs dessins), puis s'arrête ;
 //! - la boucle confie chaque grille à la carte graphique dès qu'elle arrive (une toile neuve,
 //!   peinte en place : une copie en mémoire, sans attendre), **sans jamais attendre le thread** ; la
 //!   dernière arrivée, elle donne ses masques à son dessin, qui peut alors s'en servir.
@@ -75,8 +77,8 @@ enum State<K: Kind, Id> {
     Never,
     /// Rien de chargé.
     Idle,
-    /// Le thread les prépare ; celles déjà confiées.
-    Loading { from: Receiver<Loaded<K>>, ids: Vec<(K::Strip, Id)>, started: Instant },
+    /// Le thread les prépare (et attend `done` avant chaque planche) ; celles déjà confiées.
+    Loading { from: Receiver<Loaded<K>>, done: SyncSender<()>, ids: Vec<(K::Strip, Id)>, started: Instant },
     /// Toutes confiées ; depuis quand elle n'en veut plus.
     Ready { ids: Vec<(K::Strip, Id)>, unwanted: Option<Instant> },
 }
@@ -140,23 +142,27 @@ impl<K: Kind, Id: Copy> OnDemand<K, Id> {
             State::Never => Change::Nothing,
             State::Idle if !wanted => Change::Nothing,
             State::Idle => match spawn::<K>(self.dir.clone()) {
-                Ok(from) => {
+                Ok((from, done)) => {
                     log::debug!("{} : chargement", K::NAME);
-                    self.state = State::Loading { from, ids: Vec::new(), started: now };
+                    self.state = State::Loading { from, done, ids: Vec::new(), started: now };
                     Change::Nothing
                 }
                 Err(err) => self.fail(&format!("pas de thread pour les lire ({err})"), gpu),
             },
-            State::Loading { from, ids, started } => loop {
+            State::Loading { from, done, ids, started } => loop {
                 match from.try_recv() {
                     Ok(Loaded::Grid { strip, size, pixels }) => {
                         let confided = gpu.create(size).and_then(|id| {
                             ids.push((strip, id));
                             gpu.paint(id, &pixels)
                         });
+                        // la grille lâchée, puis le thread prévenu qu'il peut lire la suivante :
+                        // jamais deux grandes planches en mémoire à la fois
+                        drop(pixels);
                         if let Err(err) = confided {
                             return self.fail(&format!("refusée par la carte graphique ({err})"), gpu);
                         }
+                        let _ = done.try_send(());
                     }
                     Ok(Loaded::Done(masks)) => {
                         let bytes: u64 = K::strips()
@@ -218,21 +224,32 @@ impl<K: Kind, Id: Copy> OnDemand<K, Id> {
     }
 }
 
-/// Lance le thread qui prépare les planches de `K`, prises dans le dossier d'images `dir`.
-fn spawn<K: Kind>(dir: PathBuf) -> std::io::Result<Receiver<Loaded<K>>> {
-    // une place : une grille attend la boucle pendant que le thread fait la suivante, pas plus
+/// Lance le thread qui prépare les planches de `K`, prises dans le dossier d'images `dir` : de quoi
+/// recevoir ce qu'il prépare, et de quoi lui dire qu'une grille reçue a été confiée et lâchée.
+fn spawn<K: Kind>(dir: PathBuf) -> std::io::Result<(Receiver<Loaded<K>>, SyncSender<()>)> {
+    // une place : une grille attend la boucle, pas plus ; et le thread ne lit la planche suivante
+    // qu'une fois celle-ci confiée et lâchée (`done`) : une seule grande planche en mémoire à la fois
     let (sender, from) = sync_channel(1);
-    std::thread::Builder::new().name("capri-repos".to_owned()).spawn(move || prepare::<K>(&dir, &sender))?;
-    Ok(from)
+    let (done, confided) = sync_channel(1);
+    std::thread::Builder::new()
+        .name("capri-repos".to_owned())
+        .spawn(move || prepare::<K>(&dir, &sender, &confided))?;
+    Ok((from, done))
 }
 
-/// Le travail du thread : chaque planche lue, décodée, serrée en grille depuis sa bande,
-/// prémultipliée et passée à la boucle ; puis leurs masques. Il s'arrête à la première planche qui
-/// manque, ou dès que plus personne n'attend (la boucle a lâché le canal).
-fn prepare<K: Kind>(dir: &Path, sender: &SyncSender<Loaded<K>>) {
+/// Le travail du thread : chaque planche lue, décodée, rangée en grille dans sa bande même (ou
+/// serrée à part quand elle ne garde pas tous ses dessins), prémultipliée et passée à la boucle,
+/// puis il attend qu'elle l'ait confiée et lâchée avant de lire la suivante ; enfin leurs masques.
+/// Il s'arrête à la première planche qui manque, ou dès que plus personne n'attend (la boucle a
+/// lâché ses canaux).
+fn prepare<K: Kind>(dir: &Path, sender: &SyncSender<Loaded<K>>, confided: &Receiver<()>) {
     let mut unions: Vec<Vec<u8>> =
         K::MASKS.iter().map(|&(w, h)| vec![0u8; (w as usize) * (h as usize)]).collect();
-    for &strip in K::strips() {
+    for (number, &strip) in K::strips().iter().enumerate() {
+        // la grille d'avant confiée et lâchée par la boucle, ou elle n'attend plus rien
+        if number > 0 && confided.recv().is_err() {
+            return;
+        }
         let file = K::file(strip);
         let shown = K::shown(strip);
         let image = match image::open(dir.join(&file)) {
@@ -243,7 +260,14 @@ fn prepare<K: Kind>(dir: &Path, sender: &SyncSender<Loaded<K>>) {
             }
         };
         let (width, height) = image.dimensions();
-        let mut pixels = match shown.pack_strip(width, height, image.as_raw()) {
+        if shown.strip_size() == (width, height)
+            && let Some(index) = K::mask(strip)
+            && let (Some(union), Some(&cell)) = (unions.get_mut(index), K::MASKS.get(index))
+        {
+            accumulate(union, cell, &image, shown);
+        }
+        // rangée dans la bande même quand elle garde tous ses dessins : aucune seconde allocation
+        let mut pixels = match shown.pack_strip_owned(width, height, image.into_raw()) {
             Ok(pixels) => pixels,
             Err(wrong) => {
                 let (w, h) = wrong.expected;
@@ -252,17 +276,14 @@ fn prepare<K: Kind>(dir: &Path, sender: &SyncSender<Loaded<K>>) {
                 return;
             }
         };
-        if let Some(index) = K::mask(strip)
-            && let (Some(union), Some(&cell)) = (unions.get_mut(index), K::MASKS.get(index))
-        {
-            accumulate(union, cell, &image, shown);
-        }
-        // la bande lâchée avant d'envoyer : jamais plus d'une bande en mémoire
-        drop(image);
         capri_render::premultiply_in_place(&mut pixels);
         if sender.send(Loaded::Grid { strip, size: shown.grid_size(), pixels }).is_err() {
             return;
         }
+    }
+    // la dernière grille confiée et lâchée, puis ses masques
+    if confided.recv().is_err() {
+        return;
     }
     let masks = unions
         .iter()
@@ -327,6 +348,32 @@ mod tests {
         }
     }
 
+    /// Six planches de vraies tailles (celles de sa vie debout, de 240 px), pour un jeu qui en
+    /// confie plusieurs, comme sa pose allongée.
+    struct Six;
+
+    impl Kind for Six {
+        type Strip = Strip;
+        type Masks = Vec<AlphaMask>;
+        const NAME: &'static str = "essai à six";
+        const MASKS: &'static [(u32, u32)] = &[(240, 384)];
+        fn strips() -> &'static [Strip] {
+            &[Strip::Arrive, Strip::Leave, Strip::Walk, Strip::Glitch, Strip::Sleep, Strip::Wake]
+        }
+        fn file(strip: Strip) -> String {
+            format!("{}/{}", life::DIR, strip.file())
+        }
+        fn shown(strip: Strip) -> Shown {
+            life::shown(strip)
+        }
+        fn mask(_strip: Strip) -> Option<usize> {
+            Some(0)
+        }
+        fn masks(masks: Vec<AlphaMask>) -> Vec<AlphaMask> {
+            masks
+        }
+    }
+
     /// Une fausse carte graphique.
     #[derive(Default)]
     struct Fake {
@@ -335,12 +382,17 @@ mod tests {
         removed: Vec<u32>,
         settled: usize,
         refuse: bool,
+        /// Elle refuse la grille n° tant (depuis 1), et seulement elle.
+        refuse_at: Option<usize>,
+        /// Combien de grilles lui ont été demandées.
+        asked: usize,
     }
 
     impl Canvas for Fake {
         type Id = u32;
         fn create(&mut self, size: (u32, u32)) -> Result<u32, RenderError> {
-            if self.refuse {
+            self.asked += 1;
+            if self.refuse || self.refuse_at == Some(self.asked) {
                 return Err(RenderError::TooLarge { width: size.0, height: size.1, max: 16 });
             }
             self.made.push(size);
@@ -385,7 +437,11 @@ mod tests {
     }
 
     /// Fait des pas jusqu'à ce que quelque chose change (cinq secondes au plus).
-    fn until_change(demand: &mut OnDemand<Nap, u32>, gpu: &mut Fake, now: Instant) -> Change<Vec<AlphaMask>> {
+    fn until_change<K: Kind<Masks = Vec<AlphaMask>>>(
+        demand: &mut OnDemand<K, u32>,
+        gpu: &mut Fake,
+        now: Instant,
+    ) -> Change<Vec<AlphaMask>> {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             match demand.step(true, now, gpu) {
@@ -469,5 +525,35 @@ mod tests {
         let mut demand = OnDemand::<Nap, u32>::new(None);
         assert!(matches!(demand.step(true, now, &mut Fake::default()), Change::Nothing));
         assert!(!demand.is_loading() && !demand.is_available());
+    }
+
+    /// Une grille refusée au milieu de son chargement (la 2e, la 4e, la dernière), comme la première
+    /// : toutes celles déjà confiées sont lâchées et rendues, aucune n'est montrée, et jamais plus.
+    #[test]
+    fn a_grid_refused_midway_lets_every_one_confided_go() {
+        let scratch = Scratch::new("refus-en-route");
+        for &strip in Six::strips() {
+            scratch.write(strip, strip.strip_size());
+        }
+        let now = Instant::now();
+        // toutes acceptées : six grilles confiées
+        let mut gpu = Fake::default();
+        let mut demand = OnDemand::<Six, u32>::new(Some(scratch.0.clone()));
+        assert!(matches!(until_change(&mut demand, &mut gpu, now), Change::Dressed(_)));
+        assert_eq!((gpu.made.len(), gpu.painted, gpu.removed.len()), (6, 6, 0));
+        for refused in [1, 2, 4, 6] {
+            let mut gpu = Fake { refuse_at: Some(refused), ..Fake::default() };
+            let mut demand = OnDemand::<Six, u32>::new(Some(scratch.0.clone()));
+            assert!(matches!(until_change(&mut demand, &mut gpu, now), Change::Failed), "la {refused}e");
+            assert_eq!(gpu.made.len(), refused - 1, "la {refused}e : celles d'avant confiées");
+            let mut removed = gpu.removed.clone();
+            removed.sort_unstable();
+            assert_eq!(removed, (1..refused as u32).collect::<Vec<_>>(), "la {refused}e : toutes lâchées");
+            assert_eq!(gpu.settled, 1, "la {refused}e : rendues tout de suite");
+            assert!(Six::strips().iter().all(|&strip| demand.image(strip).is_none()), "la {refused}e");
+            // jamais plus, même voulues
+            assert!(matches!(demand.step(true, now, &mut gpu), Change::Nothing));
+            assert!(!demand.is_loading() && !demand.is_available(), "la {refused}e");
+        }
     }
 }

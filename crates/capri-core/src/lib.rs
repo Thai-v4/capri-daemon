@@ -1,8 +1,9 @@
 //! Cœur de Capri : tout ce qui ne dépend ni du système, ni du GPU.
 //!
 //! Unités : pixels physiques de la fenêtre overlay, origine en haut à gauche, y vers le bas.
-//! Temps : la base est l'image d'animation à 24 i/s ; les dessins sont tenus « en deux »
-//! (12 dessins par seconde), comme en anime.
+//! Temps : la base est l'image d'animation à 24 i/s ; chaque dessin est tenu un nombre entier
+//! d'images, sans interpolation, comme en anime : une image pour ses boucles de 60 dessins (24
+//! dessins par seconde, `sheets::LOOP_HOLD`), « en deux » (12 par seconde) pour la plupart du reste.
 //!
 //! [`form`] décrit un formulaire de réglages (rubriques, lignes, événements) sans rien savoir de
 //! l'écran : le modèle des réglages le produit, la fenêtre de `capri-platform` l'affiche.

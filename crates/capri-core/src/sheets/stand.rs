@@ -12,8 +12,10 @@
 //! dans le code du dépôt d'origine sans rien en reprendre : la cadence d'origine (24 images par
 //! seconde pour la boucle et le clignement, 12 pour la bouche) et le rapport d'échelle entre ses
 //! poses debout et assise ([`STAND_OVER_PERCH`] : le rapport du projet d'origine est 1,11 ; c'est
-//! 1,20 qui a été choisi, à l'œil). Comme pour sa pose assise, les dessins sont tenus « en deux » à
-//! 24 i/s (voir [`crate::anim`]).
+//! 1,20 qui a été choisi, à l'œil). Comme sa pose assise, sa boucle et ses clignements montrent
+//! chacun de leurs dessins, tenu une image ([`super::LOOP_HOLD`] : exactement leur cadence
+//! d'origine) ; sa bouche est tenue « en deux » ([`HOLD`], sa cadence d'origine) (voir
+//! [`crate::anim`]).
 //!
 //! **Les planches** sont des bandes horizontales de cases de [`CELL_WIDTH`] × 384 px : la boucle
 //! (60 dessins), le clignement (8) et la bouche (5), toutes trois nécessaires ([`Strip::SET`]) ; et,
@@ -61,7 +63,7 @@ use crate::anim::Sheet;
 use crate::geom::{Rect, Vec2};
 use crate::perch::Side;
 
-use super::{CELL_HEIGHT, HOLD, Layout, STEP, Shown, WrongSize};
+use super::{CELL_HEIGHT, HOLD, LOOP_HOLD, Layout, Shown, WrongSize};
 
 /// Le dossier des planches, dans celui des images (`assets/`).
 pub const DIR: &str = "capri/stand";
@@ -231,26 +233,17 @@ impl Strip {
         Layout { cell: self.cell(), count: self.count(), columns: self.columns() }
     }
 
-    /// Un dessin sur combien est montré : un sur [`STEP`] pour la boucle et les clignements (qui
-    /// remplacent les dessins 24 à 31, un sur deux aussi), toutes les formes de la bouche.
+    /// Un dessin sur combien est montré : tous, sa boucle et ses clignements
+    /// ([`super::LOOP_HOLD`]) comme les formes de sa bouche.
     pub fn step(self) -> u32 {
-        match self {
-            Strip::Stand | Strip::StandBlink | Strip::StandBlinkGlitch => STEP,
-            Strip::StandMouth => 1,
-        }
+        1
     }
 }
 
-/// Les seuls dessins montrés d'une planche, serrés dans une grille plus petite : ce qui est
-/// confié à la carte graphique (voir [`super::shown`]). La boucle : 1 740 × 768 px au lieu de
-/// 1 740 × 1 536.
+/// Les dessins montrés d'une planche, dans la grille confiée à la carte graphique (voir
+/// [`super::shown`]) : tous, la grille même de [`repack`] (la boucle : 1 740 × 1 536 px).
 pub fn shown(strip: Strip) -> Shown {
-    let columns = match strip {
-        Strip::Stand => 15,
-        Strip::StandBlink | Strip::StandBlinkGlitch => 4,
-        Strip::StandMouth => 5,
-    };
-    Shown::new(strip.layout(), strip.step(), columns)
+    Shown::new(strip.layout(), strip.step(), strip.columns())
 }
 
 /// Un dessin : quelle planche, quelle case.
@@ -273,10 +266,10 @@ pub fn cell_pixels(strip: Strip, grid: &[u8], index: u32) -> Option<Vec<u8>> {
     strip.layout().cell_pixels(grid, index)
 }
 
-/// Debout, en boucle : un dessin sur deux, chacun tenu [`HOLD`] images (30 dessins, 60 images :
-/// 2,5 s par tour, la durée d'origine). Avec `blink`, elle cligne des yeux au milieu du tour (les
-/// dessins 24 à 31 viennent du clignement : yeux fermés pendant 6 images, 0,25 s) ; sans, les yeux
-/// restent ouverts. À l'appelant de choisir les tours où elle cligne.
+/// Debout, en boucle : chacun de ses 60 dessins, dans l'ordre, tenu [`super::LOOP_HOLD`] image (60
+/// images : 2,5 s par tour, la durée d'origine). Avec `blink`, elle cligne des yeux au milieu du
+/// tour (les dessins 24 à 31 viennent du clignement : yeux fermés pendant 6 images, 0,25 s) ; sans,
+/// les yeux restent ouverts. À l'appelant de choisir les tours où elle cligne.
 pub fn standing(blink: bool) -> Sheet<Cell> {
     looped(blink.then_some(Strip::StandBlink))
 }
@@ -290,7 +283,6 @@ pub fn standing_glitchy() -> Sheet<Cell> {
 /// Sa boucle debout, les dessins 24 à 31 pris dans `blink` s'il y en a un.
 fn looped(blink: Option<Strip>) -> Sheet<Cell> {
     let keys: Vec<(Cell, u32)> = (0..Strip::Stand.count())
-        .step_by(STEP as usize)
         .map(|index| {
             let cell = match blink {
                 Some(strip) if (BLINK_FROM..BLINK_FROM + strip.count()).contains(&index) => {
@@ -298,7 +290,7 @@ fn looped(blink: Option<Strip>) -> Sheet<Cell> {
                 }
                 _ => Cell { strip: Strip::Stand, index },
             };
-            (cell, HOLD)
+            (cell, LOOP_HOLD)
         })
         .collect();
     Sheet::new(&keys)
@@ -500,13 +492,24 @@ mod tests {
     }
 
     #[test]
-    fn a_loop_lasts_two_and_a_half_seconds_in_twos() {
-        for sheet in [standing(false), standing(true)] {
+    fn her_loop_shows_its_sixty_drawings_in_order_one_per_frame_in_two_and_a_half_seconds() {
+        for sheet in [standing(false), standing(true), standing_glitchy()] {
+            // un tour : 60 images, 2,5 s, comme avant
             assert_eq!(sheet.len(), 60);
             assert_eq!(sheet.len() as f64 / FRAME_RATE, 2.5);
-            for frame in (0..60).step_by(2) {
-                assert_eq!(sheet.at(frame), sheet.at(frame + 1));
-                assert_ne!(sheet.at(frame), sheet.at(frame + 2));
+            for frame in 0..60 {
+                // à l'image `frame`, son dessin n° `frame` (ou la case du clignement qui le remplace)
+                let cell = sheet.at(frame);
+                let drawing = frame as u32;
+                if cell.strip == Strip::Stand {
+                    assert_eq!(cell.index, drawing, "image {frame}");
+                } else {
+                    assert!((BLINK_FROM..BLINK_FROM + 8).contains(&drawing), "{cell:?} à l'image {frame}");
+                    assert_eq!(cell.index, drawing - BLINK_FROM, "{cell:?} à l'image {frame}");
+                }
+                // tenu une seule image, et le tour suivant le même
+                assert_ne!(cell, sheet.at(frame + 1), "image {frame}");
+                assert_eq!(cell, sheet.at(frame + 60), "image {frame}");
             }
         }
     }
@@ -516,7 +519,7 @@ mod tests {
         let (open, blink) = (standing(false), standing(true));
         let mut shut = 0;
         for frame in 0..60 {
-            let drawing = frame as u32 / 2 * 2;
+            let drawing = frame as u32;
             assert_eq!(open.at(frame), Cell { strip: Strip::Stand, index: drawing });
             if (24..32).contains(&drawing) {
                 let cell = blink.at(frame);
@@ -527,6 +530,7 @@ mod tests {
                 assert_eq!(blink.at(frame), open.at(frame));
             }
         }
+        // les yeux fermés 6 images, 0,25 s, comme quand ses cases 2, 4 et 6 étaient tenues deux images
         assert_eq!(shut, 6, "les yeux fermés 6 images, 0,25 s");
         // sa variante glitchée : les mêmes dessins, de l'autre planche
         let glitchy = standing_glitchy();
@@ -557,26 +561,45 @@ mod tests {
     }
 
     #[test]
-    fn only_the_drawings_shown_are_packed_and_every_one_shown_is_there() {
+    fn every_drawing_is_given_to_the_graphics_card_and_every_one_shown_is_there() {
         for sheet in [standing(true), standing(false), standing_glitchy(), talking()] {
             for frame in 0..sheet.len() {
                 let cell = sheet.at(frame);
                 assert!(shown(cell.strip).origin(cell.index).is_some(), "{cell:?}");
             }
         }
-        assert_eq!(shown(Strip::Stand).grid_size(), (1740, 768));
-        assert_eq!(shown(Strip::StandBlink).grid_size(), (464, 384));
-        assert_eq!(shown(Strip::StandMouth).grid_size(), Strip::StandMouth.grid_size());
-        // la boucle serrée : le dessin 58 à sa place, intact
+        // tous ses dessins, à leur place dans la grille de `repack` : la grille entière
+        for strip in Strip::ALL {
+            let grid = shown(strip);
+            assert_eq!((grid.count(), grid.grid_size()), (strip.count(), strip.grid_size()), "{strip:?}");
+            for index in 0..strip.count() {
+                assert_eq!(grid.origin(index), Some(strip.cell_origin(index)), "{strip:?} {index}");
+            }
+            assert_eq!(grid.origin(strip.count()), None, "{strip:?} : une case de trop");
+            assert!(grid.is_whole(), "{strip:?} : confiée telle quelle");
+        }
+        assert_eq!(shown(Strip::Stand).grid_size(), (1740, 1536));
+        assert_eq!(shown(Strip::StandBlink).grid_size(), (928, 384));
+        // ce que sa pose debout pèse sur la carte graphique (RGBA 8 bits), toutes ses planches :
+        // 14,4 Mo (7,7 quand sa boucle et ses clignements ne montraient qu'un dessin sur deux) ; une
+        // hausse se voit ici
+        let bytes: u64 = Strip::ALL
+            .iter()
+            .map(|&strip| shown(strip).grid_size())
+            .map(|(w, h)| u64::from(w) * u64::from(h) * 4)
+            .sum();
+        assert_eq!(bytes, 14_432_256);
+        // la boucle : ses dessins 58 et 59 à leur place, intacts
         let strip = Strip::Stand;
         let (w, h) = strip.strip_size();
         let rgba: Vec<u8> = (0..w * h).flat_map(|i| [((i % w) / CELL_WIDTH) as u8, 1, 2, 255]).collect();
         let grid = repack(strip, w, h, &rgba).unwrap();
         let packed = shown(strip).pack(&grid).expect("la bonne taille");
-        let (x, y) = shown(strip).origin(58).unwrap();
-        let at = (((y + 383) * 1740 + x + CELL_WIDTH - 1) * 4) as usize;
-        assert_eq!(packed[at..at + 4], [58, 1, 2, 255]);
-        assert_eq!(shown(strip).origin(59), None, "jamais montré");
+        for index in [58, 59] {
+            let (x, y) = shown(strip).origin(index).unwrap();
+            let at = (((y + 383) * 1740 + x + CELL_WIDTH - 1) * 4) as usize;
+            assert_eq!(packed[at..at + 4], [index as u8, 1, 2, 255], "dessin {index}");
+        }
     }
 
     #[test]

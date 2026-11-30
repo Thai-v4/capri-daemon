@@ -1,7 +1,7 @@
 //! Le bandeau au-dessus de Capri : quand il apparaît, comment, et où il se pose.
 //!
-//! Comme elle, il est animé « en deux » : chaque dessin est tenu deux images à 24 i/s, sans
-//! interpolation. Il surgit en trois dessins, tressaute quand son texte change et s'éclipse en
+//! Il est animé « en deux », comme ses suites jouées une fois (ses boucles, elles, montrent un
+//! dessin par image) : chaque dessin est tenu deux images à 24 i/s, sans interpolation. Il surgit en trois dessins, tressaute quand son texte change et s'éclipse en
 //! deux. Entre-temps il ne bouge pas : rien à redessiner.
 
 use crate::geom::{Rect, Vec2};

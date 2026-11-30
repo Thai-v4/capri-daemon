@@ -21,7 +21,9 @@
 //! 60 fois par seconde (la fenêtre ne reçoit pas les mouvements quand elle se laisse traverser),
 //! à chaque rafraîchissement de l'écran quand on la tient, qu'elle vole ou que sa fenêtre bouge
 //! (`capri_core::pace`), mais on ne redessine que quand sa pose, sa position ou son bandeau
-//! change : environ 12 fois par seconde au repos.
+//! change : 24 fois par seconde au repos (chacun des dessins de ses boucles), 8 ou 6 endormie. Au
+//! repos, la boucle se réveille aussi exactement au début de chacun de ses dessins
+//! (`pace::rest_wake`), pour qu'ils durent tous le même temps à l'écran.
 //!
 //! `capri hook install | uninstall | status | mirror … | style …` branche Claude Code sur Capri,
 //! règle le miroir et installe son style de sortie,
@@ -1798,10 +1800,12 @@ impl Running {
     }
 
     /// Quand se réveiller ensuite. Au repos (elle flotte, posée sur une fenêtre immobile, ou elle y
-    /// guette), dans un pas de 60 Hz, comme avant. Pressée (on la tient, elle vole, elle marche, elle
-    /// glisse de derrière une fenêtre, ou sa fenêtre bouge), à chaque rafraîchissement de l'écran :
-    /// sur macOS, c'est l'écran qui réveille la boucle ; ailleurs, un minuteur à sa fréquence.
-    /// Cachée, jamais pressée.
+    /// guette), dans un pas de 60 Hz, comme avant, et exactement au début de la prochaine image où
+    /// son dessin peut changer (`pace::rest_wake`, d'après `Look::changes`) : chaque dessin reste à
+    /// l'écran le temps qu'il est tenu. Pressée (on la tient, elle vole, elle marche, elle glisse de
+    /// derrière une fenêtre, ou sa fenêtre bouge), à chaque rafraîchissement de l'écran : sur macOS,
+    /// c'est l'écran qui réveille la boucle ; ailleurs, un minuteur à sa fréquence. Cachée, jamais
+    /// pressée, et rien à dessiner : un pas de 60 Hz.
     fn next_wake(&mut self, hidden: bool) -> Instant {
         let now = Instant::now();
         let moving = self.capri.follows_screen();
@@ -1809,7 +1813,11 @@ impl Running {
         self.by_screen = self.overlay.follow_refresh(hurried);
         if !hurried {
             self.clock.reset();
-            return now + pace::REST;
+            if hidden {
+                return now + pace::REST;
+            }
+            // le même temps que `frame_at` dans `tick` : depuis `start`
+            return self.start + pace::rest_wake(now - self.start, self.figure.look.changes());
         }
         let period = pace::refresh_period(self.refresh);
         if self.by_screen {

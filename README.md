@@ -9,8 +9,8 @@ Capri, la construct de *Cyberpunk: Edgerunners* saison 2, vit sur ton bureau. É
 
 - Elle flotte en bas à droite de l'écran, animée façon anime : la boucle dessinée par l'artiste du
   projet [Capri](https://github.com/lachydotmcg/capri-desktop) (voir
-  [plus bas](#ses-dessins--debout-assise-et-sur-ta-musique)), tenue « en deux » (12 dessins par
-  seconde), et un flottement en poses clés. Sans ces planches, son dessin d'avant : un trait qui
+  [plus bas](#ses-dessins--debout-assise-et-sur-ta-musique)), montrée en entier (ses 60 dessins,
+  24 par seconde), et un flottement en poses clés. Sans ces planches, son dessin d'avant : un trait qui
   « bout » à chaque dessin, une copie violette mal repérée.
 - La souris traverse la fenêtre partout, sauf sur elle, au pixel près.
 - **Attrape-la** au clic gauche pour la déplacer. **Lâche-la** doucement et elle reste là ;
@@ -127,8 +127,11 @@ de tout le processus, version optimisée, par la répétition `CAPRI_PERCH_REHEA
 Ces mesures datent d'avant ses planches (son dessin d'avant). Avec elles, flottante au repos :
 2,3 % d'un cœur (0,35 s de processeur en 15 s, version optimisée, mesuré le 11 novembre 2026 ;
 2,3 % aussi avec son dessin d'avant, mesuré de même). Posée, et pendant qu'on déplace sa fenêtre,
-pas remesuré avec ses planches : elle dessine toujours 12 dessins par seconde au repos, une seule
-case (deux quand elle parle debout), sans trait qui bout ni copie violette.
+pas remesuré avec ses planches : elle dessinait alors 12 dessins par seconde au repos, une seule
+case (deux quand elle parle debout), sans trait qui bout ni copie violette. Depuis le 30 novembre
+2026, ses boucles montrent leurs 60 dessins, 24 par seconde : flottante au repos, environ 4,9 %
+d'un cœur contre 3,6 % juste avant, mesuré écran allumé ; pas remesuré depuis que la boucle se
+cale sur chaque dessin.
 
 Posée au repos, elle ne coûte donc rien de plus que flottante. Pendant un déplacement, chaque image
 coûte : c'est le prix de 100 positions par seconde au lieu de 24, et seulement le temps du
@@ -207,7 +210,9 @@ Limites connues :
 Debout comme assise, elle a les dessins de l'artiste du projet
 [Capri](https://github.com/lachydotmcg/capri-desktop) (voir `CREDITS.md`, usage non commercial
 seulement), que `tools/fetch-assets.sh` télécharge dans `assets/capri/stand/` et
-`assets/capri/perch/`. Tous sont tenus « en deux » : 12 dessins par seconde. Rien n'est tiré au
+`assets/capri/perch/`. Ses boucles montrent leurs 60 dessins, un par image : 24 par seconde (12 jusqu'au 30 novembre 2026,
+où un dessin sur deux seulement était montré). Ses arrivées, ses départs et ses éclats restent
+tenus « en deux ». Rien n'est tiré au
 hasard : à la même image, le même dessin.
 
 - **Debout** : sa boucle (2,5 s), et le flottement que le programme lui ajoute (la boucle de
@@ -277,8 +282,9 @@ vont (un sur deux pour les boucles et le clignement) : 47 Mo de textures. Sur un
 elles comptent dans la mémoire de l'app (son « empreinte », celle du Moniteur d'activité) : mesuré
 par `footprint`, 253 Mo avec ses planches contre 200 Mo avec son dessin d'avant seulement. Ses deux
 planches de vie (elle apparaît, elle s'efface) y ajoutent 9,6 Mo de textures, et les sept planches
-de ses gestes 29,2 Mo (85,9 Mo de textures en tout, d'après son journal) : l'empreinte n'a pas
-été remesurée depuis.
+de ses gestes 29,2 Mo (85,9 Mo de textures en tout, d'après son journal). Depuis le 30 novembre
+2026, ses boucles y vont en entier : 122,2 Mo de textures au repos, et une empreinte de 303,9 Mo
+quatre secondes après le lancement, contre 280,0 juste avant (mesuré par `footprint`).
 
 **Les deux poses à la même échelle : ce qu'on en sait.** Les deux dessins n'ont pas les mêmes
 proportions, et leurs mesures ne s'accordent pas : du cou à l'entrejambe, il faudrait 1,08 ; pour
@@ -540,8 +546,12 @@ minute après qu'elle s'est relevée. Mesuré le 24 novembre 2026, en version op
 | Endormie debout | 97,0 Mo (+11,1) | +16,5 Mo |
 | Réveillée, planches rendues | 85,9 Mo | +0,1 Mo |
 
+Depuis le 30 novembre 2026, ses boucles en entier : 122,2 Mo au repos, 186,9 Mo allongée (+64,7),
+tout rendu ensuite. Pendant le chargement, la mémoire de l'app monte d'environ 96 Mo, et il en
+reste environ 22 Mo une fois ses planches rendues, comme avant.
+
 **Endormie, elle coûte moins qu'éveillée** : son dessin change 8 fois par seconde allongée et 6
-fois debout, contre 12 éveillée.
+fois debout, contre 24 éveillée.
 
 **Deux dessins, encore** : sa pose allongée est de son nouveau dessin, par son artiste ; son
 sommeil et son réveil debout sont de l'ancien. Elle s'allonge toujours vers la gauche (les
@@ -600,6 +610,30 @@ n'en est gardé dans le dépôt. Deux essais de plus le 24 novembre 2026, pour u
 s'accroche au côté d'une fenêtre : le premier lui donnait un visage humain ; le second, avec
 son vrai dessin en référence, s'en approchait beaucoup, mais la pose n'était pas naturelle.
 Écartés aussi : elle guette avec ses vrais dessins.
+
+### Tous ses dessins : 24 par seconde
+
+Le dixième lot, demandé le 29 novembre 2026 : elle manquait de fluidité. La cause était dans le
+code, pas dans ses dessins : son artiste a dessiné 60 dessins par boucle, et Capri n'en montrait
+qu'un sur deux, chacun tenu deux images.
+
+- **Ce qui change** : debout, assise, quand elle parle, sur la musique, allongée et quand elle
+  guette, elle montre chaque dessin, un par image : 24 par seconde au lieu de 12. Rien n'est
+  inventé ni interpolé ;
+- **ce qui ne change pas** : un tour de boucle dure toujours 2,5 s, donc ses clignements et son
+  rythme sont les mêmes ; son sommeil garde sa cadence lente ; ses arrivées, ses départs et ses
+  éclats restent à 12 dessins par seconde (15 dans le projet d'origine) ;
+- **régulière à l'écran** : la boucle se réveille à l'instant où son dessin change, pour que
+  chacun dure le même temps (5 rafraîchissements d'un écran à 120 Hz). Sans cela, ils duraient
+  33 puis 50 ms en alternance ;
+- **ce que ça coûte** : 36 Mo de textures de plus au repos (122,2 Mo contre 85,9), environ 24 Mo
+  de plus dans la mémoire de l'app, et un processeur un peu plus sollicité quand elle ne fait
+  rien (environ 4,9 % d'un cœur contre 3,6 %, mesuré avant le calage sur chaque dessin).
+
+Écrit et testé sans écran le 30 novembre 2026, relu à part puis corrigé (une copie inutile de
+35 Mo au lancement, 45 Mo gardés après s'être allongée, la cadence irrégulière) ; **pas encore
+regardé en mouvement**, et le processeur pas remesuré dans la vraie app : la liste est dans
+« État de validation ».
 
 ### Son rythme : ce qu'elle fait d'elle-même, et quand
 
@@ -1568,8 +1602,8 @@ crates/
                    départ, cadence de lecture), et quand la boucle se réveille (pace.rs : 60 Hz
                    au repos, la fréquence de l'écran quand elle suit quelque chose), et sa taille
                    (scale.rs : une échelle rapportée à sa hauteur debout, ses bornes, ses crans),
-                   ses planches (sheets.rs, sheets/stand.rs : cases, dessins tenus en deux, ligne
-                   d'assise, grilles serrées des seuls dessins montrés), et son dessin (look.rs :
+                   ses planches (sheets.rs, sheets/stand.rs : cases, boucles montrées en entier, ligne
+                   d'assise, grilles des dessins montrés), et son dessin (look.rs :
                    quelle case montrer, où, ce qui l'attrape, ce qu'il lui faut sur un bord),
                    et si de la musique joue (music.rs : l'état annoncé par les lecteurs), et le
                    texte de son inscription à l'ouverture de session (login.rs : l'agent de
@@ -1671,9 +1705,9 @@ Règle : tout ce qui peut être testé sans écran va dans `capri-core`, `capri-
 
 Vérifié automatiquement :
 
-- formatage, `clippy -D warnings` et 879 tests sur **macOS Apple Silicon** (le 24 novembre 2026 ;
-  878 en version optimisée, un essai de la répétition de la musique n'existant qu'en version de
-  débogage ; plus 28 qui ne
+- formatage, `clippy -D warnings` et 889 tests sur **macOS Apple Silicon** (le 24 novembre 2026 ;
+  888 en version optimisée, un essai de la répétition de la musique n'existant qu'en version de
+  débogage ; plus 31 qui ne
   tournent qu'à la main : ils écrivent des images ou dessinent sur la vraie carte graphique,
   lisent un vrai `settings.json`, touchent au vrai trousseau, créent de vraies voix et un vrai
   moteur audio, sans bruit, lisent la vraie liste des fenêtres, guettent une annonce d'essai
@@ -1778,7 +1812,7 @@ Vérifié automatiquement :
   elle reste si la place suffit, repart sinon, et se pose plus petite là où elle ne tenait pas ;
   `size.json` (la taille d'origine sans fichier, retenue, un nombre hors bornes ramené dedans, un
   fichier étrange signalé) ;
-- ses dessins, sans écran : debout, sa boucle tenue en deux et ses clignements aux tours choisis,
+- ses dessins, sans écran : debout, sa boucle montrée dessin par dessin et ses clignements aux tours choisis,
   toujours les mêmes ; son flottement au plus bas quand ses cheveux le sont ; sa bouche seulement
   quand elle parle, au même endroit qu'elle, tenue ou lancée aussi ; posée, l'arrivée puis sa
   boucle, sa ligne d'assise sur le bord à moins d'un pixel, et qui suit sa fenêtre ; le départ là
@@ -2505,6 +2539,19 @@ d'après son journal, et aucun de ces points n'a été confirmé un par un). Il 
 11. **« La faire taire » pendant l'intro** : l'intro continue, et elle ne dit pas bonjour ensuite ;
 12. **les dix phrases de bonjour** : dire si le ton lui va, et lesquelles retirer.
 
+**Tous ses dessins, 24 par seconde : à regarder à la main** (écrit et testé sans écran le 30
+novembre 2026 ; rien n'a encore été vu en mouvement) :
+
+1. **la fluidité** debout, assise, quand elle parle, sur la musique, allongée, quand elle guette ;
+2. **aucun saut** d'un pixel d'un dessin au suivant, sur son bord et à ses pieds ;
+3. **le contraste de cadence** entre ses arrivées, ses départs et ses éclats (12 par seconde) et
+   ses boucles (24) : se voit-il au moment de la coupe ?
+4. **quand elle s'endort** : le passage de 24 à 8 dessins par seconde ;
+5. **sa bouche debout** (12 par seconde) sur sa boucle (24) ;
+6. **dans le Moniteur d'activité** : sa mémoire et son processeur au repos, surtout assise ;
+7. **à mesurer écran allumé** : la durée réelle de chaque dessin et le processeur, par la
+   répétition des fenêtres (`CAPRI_PERCH_REHEARSAL=1`), qui les écrit maintenant.
+
 **Elle guette de derrière une fenêtre : à regarder à la main** (écrit et testé sans écran le 24
 novembre 2026 ; vu par l'utilisateur le même jour, « tout est bon », dans l'ensemble : aucun de
 ces points n'a été confirmé un par un ; d'après son journal du 24 au 25 novembre, elle est allée
@@ -2849,7 +2896,12 @@ Points à surveiller :
    tout près » est suivie d'une entrée tirée au sort, avec un effet de glitch calculé : écrit le
    24, vu le même jour, le glitch convient) ; ~~elle guette de derrière le côté d'une fenêtre
    quand aucun bord ne convient~~ (écrit et testé sans écran le 24 novembre 2026, vu le même
-   jour dans l'ensemble) ; se tourner des deux côtés.
+   jour dans l'ensemble) ; ~~tous les dessins de ses boucles, 24 par seconde~~ (écrit et testé
+   sans écran le 30 novembre 2026 ; reste à regarder en mouvement). Avant de publier la 0.3.0,
+   décidé le 29 et le 30 novembre 2026, dans cet ordre : guetter depuis les bords de l'écran et
+   se retirer quand la souris approche ; se téléporter dans un glitch ; venir te chercher quand
+   Claude Code attend, et encaisser ses erreurs ; se tourner des deux côtés ; bouger avec son
+   élan ; la caresser.
 
 ## Licence
 

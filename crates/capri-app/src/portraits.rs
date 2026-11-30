@@ -22,7 +22,11 @@
 //! graphique) et dit ce qu'elles pèsent, avant, pendant, après. Elle guette (`lurk_portraits`) :
 //! derrière le côté gauche et le côté droit d'une fenêtre, sa bouche ouverte, ses clignements
 //! (glitché compris), sa glissade image par image, et, en croix, ce que voit son bandeau (le haut
-//! du milieu de ce qu'elle occupe) et ce qui l'attrape.
+//! du milieu de ce qu'elle occupe) et ce qui l'attrape. Ses boucles, chacun de leurs dessins
+//! (`loop_portraits`) : assise, qui parle, en musique, debout, guettant, allongée, qui parle, un
+//! tour image par image, vérifié sans décalage d'une image à la suivante, et douze images de suite
+//! de chacune. `her_largest_grids_are_accepted_here_and_refused_she_does_without` : ses plus
+//! grandes grilles devant la carte graphique de cette machine, puis devant une limite plus petite.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -1457,27 +1461,57 @@ fn lying_over_seated(
     contact(&cropped, crop_size, 3)
 }
 
+/// L'empreinte mémoire de ce processus (`phys_footprint`, lue par `/usr/bin/footprint`, mémoire
+/// graphique comprise sur un Mac à puce Apple), en octets.
+#[cfg(target_os = "macos")]
+fn footprint() -> u64 {
+    let output = std::process::Command::new("/usr/bin/footprint")
+        .args(["-p", &std::process::id().to_string(), "-f", "bytes"])
+        .output()
+        .expect("footprint");
+    String::from_utf8_lossy(&output.stdout)
+        .split("Footprint: ")
+        .nth(1)
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0)
+}
+
+/// Ses planches lues et confiées pour de vrai, comme au lancement de l'app (`Figure::new`, la vraie
+/// carte graphique) : l'empreinte du processus avant, puis au repos une fois les planches lâchées,
+/// et la mémoire graphique comptée.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "confie ses planches à la vraie carte graphique, et lit son empreinte mémoire"]
+fn launch_weighed_for_real() {
+    let before = footprint();
+    let mut scene = Scene::new((64, 64), HEIGHT);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let confided = footprint();
+    // une image rendue, et ce que la carte graphique tenait encore, rendu
+    let _ = scene.offscreen.render(&[], None).expect("rendue");
+    scene.offscreen.settle();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let at_rest = footprint();
+    println!(
+        "au lancement : empreinte {:.1} Mo avant, {:.1} ses planches confiées, {:.1} après une image rendue ; \
+         mémoire graphique comptée {:.1} Mo",
+        before as f64 / 1e6,
+        confided as f64 / 1e6,
+        at_rest as f64 / 1e6,
+        scene.offscreen.image_bytes() as f64 / 1e6
+    );
+}
+
 /// Ses planches de repos chargées pour de vrai, comme dans l'app (le thread de `on_demand`, la vraie
 /// carte graphique), puis lâchées une fois `on_demand::KEEP` passé : la mémoire graphique comptée
-/// (`image_bytes`) et l'empreinte mémoire du processus (`phys_footprint`, lue par
-/// `/usr/bin/footprint`, mémoire graphique comprise sur un Mac à puce Apple), au repos (avant), au
-/// plus haut pendant le chargement, une fois chargées, et après les avoir lâchées.
+/// (`image_bytes`) et l'empreinte du processus ([`footprint`]), au repos (avant), au plus haut
+/// pendant le chargement, une fois chargées, et après les avoir lâchées.
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "charge ses planches de repos sur la vraie carte graphique, et lit son empreinte mémoire"]
 fn rest_weighed_for_real() {
-    let total = || -> u64 {
-        let output = std::process::Command::new("/usr/bin/footprint")
-            .args(["-p", &std::process::id().to_string(), "-f", "bytes"])
-            .output()
-            .expect("footprint");
-        String::from_utf8_lossy(&output.stdout)
-            .split("Footprint: ")
-            .nth(1)
-            .and_then(|rest| rest.split(' ').next())
-            .and_then(|n| n.parse().ok())
-            .unwrap_or(0)
-    };
+    let total = footprint;
     for (name, lying) in [("pose allongée", true), ("sommeil debout", false)] {
         // une scène neuve pour chacune : son dessin repart de zéro
         let mut scene = Scene::new((64, 64), HEIGHT);
@@ -1486,9 +1520,8 @@ fn rest_weighed_for_real() {
             sleeping: assets::rest::sleeping(),
         });
         let _ = scene.offscreen.render(&[], None).expect("rendue");
-        // l'allocateur garde en réserve le dernier grand bloc lâché : un premier, avant de mesurer
-        // (l'app en a lâché de bien plus grands au lancement, ses planches une fois confiées)
-        drop(std::hint::black_box(vec![7u8; 22320 * 250 * 4]));
+        // sans amorce de l'allocateur : les grands blocs qu'il garde en réserve après les avoir vus
+        // lâchés comptent dans ce qui reste, et c'est ce qu'on veut voir
         scene.offscreen.settle();
         std::thread::sleep(std::time::Duration::from_millis(300));
         let at_rest = scene.offscreen.image_bytes();
@@ -1557,5 +1590,397 @@ fn rest_weighed_for_real() {
             after as f64 / 1e6,
             (after as f64 - before as f64) / 1e6
         );
+        // au-delà de ses textures, au plus haut : une grande planche à la fois et ce que
+        // l'allocateur en garde (30 Mo mesurés le 30 novembre 2026, 54 quand son thread tenait la
+        // bande et la grille de sa boucle allongée à la fois) ; lâchée, il ne reste au plus qu'une
+        // bande en réserve dans l'allocateur (22,3 Mo, comme avant que ses boucles montrent tous
+        // leurs dessins ; 45 Mo quand il en gardait deux)
+        let textures = bytes - at_rest;
+        let beyond = highest.saturating_sub(before).saturating_sub(textures);
+        assert!(beyond < 40_000_000, "{name} : {:.1} Mo au-delà de ses textures", beyond as f64 / 1e6);
+        let kept = after.saturating_sub(before);
+        assert!(kept < 30_000_000, "{name} : {:.1} Mo gardés", kept as f64 / 1e6);
     }
+}
+
+/// Où elle est dessinée dans `image` : ce qui diffère nettement de `background`, la même scène
+/// rendue sans elle (un booléen par pixel).
+fn drawn(image: &[u8], background: &[u8]) -> Vec<bool> {
+    image
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(background.as_chunks::<4>().0)
+        .map(|(a, b)| (0..3).map(|i| u32::from(a[i].abs_diff(b[i]))).sum::<u32>() > 96)
+        .collect()
+}
+
+/// Le décalage d'au plus 3 pixels qui rapproche le plus `b` de `a` (deux images rendues de `width`
+/// pixels de large, passées par `drawn`) dans `zone` ; à égalité, aucun.
+fn best_shift(a: &[bool], b: &[bool], width: u32, zone: Rect) -> (i32, i32) {
+    let (w, h) = (width as i32, (a.len() / width as usize) as i32);
+    let at = |image: &[bool], x: i32, y: i32| {
+        (0..w).contains(&x) && (0..h).contains(&y) && image[(y * w + x) as usize]
+    };
+    let (x0, y0) = (zone.min.x.max(0.0) as i32, zone.min.y.max(0.0) as i32);
+    let (x1, y1) = ((zone.max().x as i32).min(w), (zone.max().y as i32).min(h));
+    let apart = |(dx, dy): (i32, i32)| {
+        (y0..y1)
+            .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+            .filter(|&(x, y)| at(a, x, y) != at(b, x + dx, y + dy))
+            .count()
+    };
+    let shifts = (-3..=3).flat_map(|dx| (-3..=3).map(move |dy| (dx, dy)));
+    shifts.min_by_key(|&shift| (apart(shift), shift != (0, 0))).unwrap_or((0, 0))
+}
+
+/// Ce qu'un tour rendu image par image a montré ([`one_tour`]).
+struct Tour {
+    /// Les images dont la suivante est décalée dans la zone regardée, et de combien.
+    shifted: Vec<(usize, (i32, i32))>,
+    /// Les images rendues pareilles à la suivante alors que leurs dessins diffèrent, ou l'inverse.
+    mismatched: Vec<usize>,
+    /// Combien d'images ont un dessin différent de la suivante.
+    changes: usize,
+}
+
+/// Un tour de ses images (`pictures`, une par image d'animation), rendu sur `window`, et les pixels
+/// de la case que montre chacune (`source`, lus dans ses planches) : les images dont l'image
+/// suivante (la première, pour la dernière) est décalée dans `zone` ; celles qui sont rendues
+/// pareilles à la suivante alors que leurs cases diffèrent (un dessin rendu à la place d'un autre),
+/// ou l'inverse ; et les douze premières, recadrées autour de `zone`, sous `boucle-<name>.png`.
+fn one_tour(
+    scene: &mut Scene,
+    dir: &Path,
+    name: &str,
+    window: Option<Rect>,
+    pictures: &[Picture],
+    zone: Rect,
+    source: &dyn Fn(Drawing) -> Vec<u8>,
+) -> Tour {
+    let background = scene.render(window, &[]);
+    let rendered: Vec<Vec<u8>> = pictures.iter().map(|picture| scene.render(window, &[*picture])).collect();
+    let masks: Vec<Vec<bool>> = rendered.iter().map(|image| drawn(image, &background)).collect();
+    let cells: Vec<Vec<u8>> = pictures.iter().map(|picture| source(picture.drawing)).collect();
+    let next = |index: usize| (index + 1) % pictures.len();
+    // ses clignements à glitch décalent de côté, exprès, des bandes de ses yeux : leurs images ne
+    // comptent pas pour le décalage
+    let glitchy = |picture: &Picture| match picture.drawing {
+        Drawing::Stand(cell) => cell.strip == stand::Strip::StandBlinkGlitch,
+        Drawing::Perch(cell) => cell.strip == sheets::Strip::PerchBlinkGlitch,
+        _ => false,
+    };
+    let shifted: Vec<(usize, (i32, i32))> = (0..masks.len())
+        .filter(|&index| !glitchy(&pictures[index]) && !glitchy(&pictures[next(index)]))
+        .map(|index| (index, best_shift(&masks[index], &masks[next(index)], scene.size.0, zone)))
+        .filter(|&(_, shift)| shift != (0, 0))
+        .collect();
+    let mismatched: Vec<usize> = (0..pictures.len())
+        .filter(|&index| (cells[index] != cells[next(index)]) != (rendered[index] != rendered[next(index)]))
+        .collect();
+    let changes = (0..pictures.len()).filter(|&index| cells[index] != cells[next(index)]).count();
+    let margin = 30.0;
+    let at = ((zone.min.x - margin).max(0.0) as u32, (zone.min.y - margin).max(0.0) as u32);
+    let crop_size = (
+        ((zone.size.x + 2.0 * margin) as u32).min(scene.size.0 - at.0),
+        ((zone.size.y + 2.0 * margin) as u32).min(scene.size.1 - at.1),
+    );
+    let crops: Vec<Vec<u8>> =
+        rendered.iter().take(12).map(|image| crop(image, scene.size.0, at, crop_size)).collect();
+    let (sheet, sheet_size) = contact(&crops, crop_size, 6);
+    save(dir, &format!("boucle-{name}.png"), &sheet, sheet_size);
+    println!(
+        "boucle {name} : {} images, {changes} dessins différents du suivant, {} décalées de la suivante \
+         {shifted:?}, {} rendues autrement que leurs dessins {mismatched:?}",
+        pictures.len(),
+        shifted.len(),
+        mismatched.len()
+    );
+    Tour { shifted, mismatched, changes }
+}
+
+/// Ses boucles montrent chacun de leurs dessins, un par image (le lot 10). Pour chacune (assise :
+/// un tour où elle cligne, un sans, un à glitch, sa parole, la musique ; debout : de même ;
+/// guettant à gauche et à droite ; allongée : un tour où elle cligne, un sans, sa parole), un tour
+/// entier rendu image par image par le code de l'app :
+/// - deux images voisines diffèrent exactement quand leurs cases, lues dans ses planches, diffèrent
+///   (un dessin rendu à la place d'un autre, « un sur deux » revenu, se voit ici) ;
+/// - là où elle ne doit pas bouger (ses hanches sur le bord ; debout, son visage et ses pieds ;
+///   allongée, son torse sur le bord ; guettant, ses yeux penchés), le décalage qui rapproche le
+///   plus chaque image de la suivante est nul, sinon elle sauterait d'un pixel une image sur deux.
+///
+/// Et, pour les regarder, douze images de suite de chacune, recadrées (`boucle-<pose>.png`).
+#[test]
+#[ignore = "écrit des images PNG dans CAPRI_PORTRAITS_DIR, avec les vraies planches et la vraie carte graphique"]
+fn loop_portraits() {
+    use capri_core::look::{BLINKS, GLITCHY_BLINK, Gesture, TOUR};
+    use capri_core::perch::{self, Seen, Side};
+    use capri_core::sheets::lie;
+
+    // ses planches, telles qu'elles sont sur le disque : les cases que ses images doivent montrer
+    let perch_sheets = assets::perch::load().expect("ses planches assises");
+    let stand_sheets = assets::stand::load().expect("ses planches debout");
+    let lie_dir = assets::rest::lying().expect("ses planches allongées");
+    let lie_strips: Vec<(lie::Strip, image::RgbaImage)> =
+        [lie::Strip::Lie, lie::Strip::LieTalk, lie::Strip::LieBlink]
+            .into_iter()
+            .map(|strip| {
+                (strip, image::open(lie_dir.join(lie::DIR).join(strip.file())).expect("lue").into_rgba8())
+            })
+            .collect();
+    let source = |drawing: Drawing| -> Vec<u8> {
+        match drawing {
+            Drawing::Perch(cell) => {
+                let grid = perch_sheets.extra(cell.strip).unwrap_or_else(|| perch_sheets.get(cell.strip));
+                sheets::cell_pixels(cell.strip, &grid.rgba, cell.index).expect("sa case")
+            }
+            Drawing::Stand(cell) => {
+                let grid = stand_sheets.extra(cell.strip).unwrap_or_else(|| stand_sheets.get(cell.strip));
+                stand::cell_pixels(cell.strip, &grid.rgba, cell.index).expect("sa case")
+            }
+            Drawing::Lie(cell) => {
+                let (_, strip) =
+                    lie_strips.iter().find(|(strip, _)| *strip == cell.strip).expect("sa planche");
+                let (w, h) = cell.strip.cell();
+                image::imageops::crop_imm(strip, cell.index * w, 0, w, h).to_image().into_raw()
+            }
+            other => panic!("pas une boucle : {other:?}"),
+        }
+    };
+    let blink_tour = BLINKS.iter().position(|&blinks| blinks).expect("un tour où elle cligne") as u64;
+    let plain_tour = BLINKS.iter().position(|&blinks| !blinks).expect("un tour sans") as u64;
+
+    let dir = directory();
+    let size = (900, 900);
+    let window = Rect::new(Vec2::new(60.0, 480.0), Vec2::new(800.0, 420.0));
+    let seat = Vec2::new(640.0, window.min.y);
+    let mut tours = Vec::new();
+
+    // assise : un tour où elle cligne, un sans, un à glitch, sa parole, la musique (prise au début
+    // d'un tour)
+    let mut scene = Scene::new(size, HEIGHT);
+    assert!(scene.figure.look.has_perch(), "il faut ses planches assises");
+    let mut c = perched(&mut scene, window, seat, 0);
+    let since = sheets::arriving().len();
+    let k = stand::perch_scale(HEIGHT);
+    for (name, tour, talking, music) in [
+        ("assise", blink_tour, false, false),
+        ("assise-sans-clignement", plain_tour, false, false),
+        ("assise-glitch", GLITCHY_BLINK, false, false),
+        ("assise-parlant", 8, true, false),
+        ("assise-musique", 9, false, true),
+    ] {
+        let from = since + tour * TOUR;
+        let pictures: Vec<Picture> = (from..from + TOUR)
+            .map(|frame| {
+                c.step(0.0, frame);
+                scene.figure.look.update(&mut c, frame, talking, music);
+                scene.figure.look.picture(&c)
+            })
+            .collect();
+        assert!(pictures.iter().all(|picture| matches!(picture.drawing, Drawing::Perch(_))), "{name}");
+        let rect = pictures[0].rect;
+        let zone = Rect::new(Vec2::new(rect.min.x, seat.y - 30.0 * k), Vec2::new(rect.size.x, 36.0 * k));
+        tours.push((name, one_tour(&mut scene, &dir, name, Some(window), &pictures, zone, &source)));
+    }
+
+    // debout : un tour où elle cligne, un sans, un à glitch, à la même place à chaque image (son
+    // flottement, qui la déplace toutes les six images, n'est pas ce qu'on regarde ici)
+    let mut scene = Scene::new(size, HEIGHT);
+    assert!(scene.figure.look.has_stand(), "il faut ses planches debout");
+    let mut c = capri(&scene.figure, size, Vec2::new(450.0, 820.0));
+    for (name, tour) in
+        [("debout", blink_tour), ("debout-sans-clignement", plain_tour), ("debout-glitch", GLITCHY_BLINK)]
+    {
+        let pictures: Vec<Picture> =
+            (tour * TOUR..(tour + 1) * TOUR).map(|frame| step(&mut scene, &mut c, frame)).collect();
+        assert!(pictures.iter().all(|picture| matches!(picture.drawing, Drawing::Stand(_))));
+        let rect = pictures[0].rect;
+        let pictures: Vec<Picture> =
+            pictures.into_iter().map(|picture| Picture { rect, ..picture }).collect();
+        let s = rect.size.y / sheets::CELL_HEIGHT as f32;
+        for (part, rows) in [("visage", (100.0, 140.0)), ("pieds", (300.0, stand::BOTTOM as f32))] {
+            let zone = Rect::new(
+                Vec2::new(rect.min.x, rect.min.y + rows.0 * s),
+                Vec2::new(rect.size.x, (rows.1 - rows.0) * s),
+            );
+            let name = format!("{name}-{part}");
+            let tour = one_tour(&mut scene, &dir, &name, None, &pictures, zone, &source);
+            tours.push((if part == "visage" { "debout, son visage" } else { "debout, ses pieds" }, tour));
+        }
+    }
+
+    // guettant, à gauche et à droite : sa boucle penchée, ses yeux, huit tours (ses clignements,
+    // ordinaires et à glitch, et les tours sans)
+    let screen = Rect::new(Vec2::ZERO, Vec2::new(size.0 as f32, size.1 as f32));
+    let (Some(lurking), Some(fit)) = (scene.figure.look.lurk_stature(), scene.figure.look.lurk_fit()) else {
+        panic!("il faut ses planches debout")
+    };
+    for side in Side::ALL {
+        let window = match side {
+            Side::Left => Rect::new(Vec2::new(450.0, 24.0), Vec2::new(430.0, 860.0)),
+            Side::Right => Rect::new(Vec2::new(20.0, 24.0), Vec2::new(430.0, 860.0)),
+        };
+        let seen = [Seen { id: 1, rect: window }];
+        let flank = perch::flanks(&seen, screen, lurking)
+            .into_iter()
+            .find(|flank| flank.side == side)
+            .expect("un côté où elle tient");
+        let mut c = capri(&scene.figure, size, Vec2::new(450.0, 820.0));
+        c.lurk_on(flank.at((flank.lo + flank.hi) / 2.0), fit);
+        c.emerge();
+        let mut frame = 0;
+        while c.is_gliding() {
+            step(&mut scene, &mut c, frame / 2);
+            c.step(1.0 / 60.0, frame / 2);
+            frame += 1;
+        }
+        let pictures: Vec<Picture> =
+            (960..960 + 8 * TOUR).map(|frame| step(&mut scene, &mut c, frame)).collect();
+        let (picture, lean) = (pictures[0], pictures[0].lean.expect("penchée"));
+        let k = picture.rect.size.x / stand::CELL_WIDTH as f32;
+        let ((x0, y0), (x1, y1)) = stand::EYES;
+        let eyes = Vec2::new((x0 + x1 + 1) as f32 / 2.0, (y0 + y1 + 1) as f32 / 2.0);
+        let center = lean.turned(picture.rect.min + eyes * k);
+        let zone = Rect::new(center - Vec2::new(20.0 * k, 12.0 * k), Vec2::new(40.0 * k, 24.0 * k));
+        let name = match side {
+            Side::Left => "guette-gauche",
+            Side::Right => "guette-droite",
+        };
+        tours.push((name, one_tour(&mut scene, &dir, name, Some(window), &pictures, zone, &source)));
+    }
+
+    // allongée : un tour où elle cligne, un sans, sa parole
+    let mut scene = Scene::new(size, HEIGHT);
+    scene.figure.offer_rests(crate::figure::Rests { lying: assets::rest::lying(), sleeping: None });
+    assert!(scene.figure.look.offered().lying, "il faut ses planches de repos");
+    scene.figure.look.set_room_to_lie(true);
+    let mut c = perched(&mut scene, window, seat, 0);
+    let since = sheets::arriving().len() + 30;
+    step(&mut scene, &mut c, since);
+    assert!(!scene.figure.look.lie_down(&mut c, since), "pas encore chargées");
+    load_rests(&mut scene);
+    assert!(scene.figure.look.lie_down(&mut c, since));
+    let lain = since + Gesture::LieGlitch.frames();
+    let k = lie::scale(HEIGHT);
+    for (name, tour, talking) in [
+        ("allongee", blink_tour, false),
+        ("allongee-sans-clignement", plain_tour, false),
+        ("allongee-parlant", 8, true),
+    ] {
+        let from = lain + tour * TOUR;
+        let pictures: Vec<Picture> = (from..from + TOUR)
+            .map(|frame| {
+                c.step(0.0, frame);
+                scene.figure.look.update(&mut c, frame, talking, false);
+                scene.figure.look.picture(&c)
+            })
+            .collect();
+        assert!(pictures.iter().all(|picture| matches!(picture.drawing, Drawing::Lie(_))), "{name}");
+        let rect = pictures[0].rect;
+        let zone = Rect::new(Vec2::new(rect.min.x, seat.y - 22.0 * k), Vec2::new(rect.size.x, 26.0 * k));
+        tours.push((name, one_tour(&mut scene, &dir, name, Some(window), &pictures, zone, &source)));
+    }
+
+    for (name, tour) in &tours {
+        assert!(tour.shifted.is_empty(), "{name} : des images décalées de la suivante {:?}", tour.shifted);
+        assert!(
+            tour.mismatched.is_empty(),
+            "{name} : rendues autrement que leurs dessins {:?}",
+            tour.mismatched
+        );
+        // la plupart de ses dessins diffèrent du suivant : la boucle a bien avancé
+        assert!(tour.changes >= 40, "{name} : {} dessins différents du suivant", tour.changes);
+    }
+}
+
+/// Une carte graphique qui refuserait toute image dont un côté dépasse `max` pixels, devant la
+/// vraie (`Offscreen`) : de quoi voir ce que font ses grilles devant une plus petite limite.
+struct Limited<'a> {
+    offscreen: &'a mut Offscreen,
+    max: u32,
+}
+
+impl crate::intro_view::Canvas for Limited<'_> {
+    type Id = ImageId;
+
+    fn create(&mut self, (width, height): (u32, u32)) -> Result<ImageId, capri_render::RenderError> {
+        if width > self.max || height > self.max {
+            return Err(capri_render::RenderError::TooLarge { width, height, max: self.max });
+        }
+        self.offscreen.add_canvas(width, height)
+    }
+
+    fn paint(&mut self, id: ImageId, premultiplied: &[u8]) -> Result<(), capri_render::RenderError> {
+        self.offscreen.paint_canvas(id, premultiplied)
+    }
+
+    fn remove(&mut self, id: ImageId) {
+        self.offscreen.remove_image(id);
+    }
+
+    fn settle(&mut self) {
+        self.offscreen.settle();
+    }
+}
+
+/// Ses grilles devant la vraie carte graphique de cette machine, puis devant une limite plus
+/// petite : la plus grande, celle de ses boucles allongées (2 232 × 2 500 px depuis qu'elles montrent
+/// leurs 60 dessins), est acceptée ici ; refusée (une carte qui s'arrêterait à 2 304 px, la borne que
+/// ses grilles tenaient jusque-là), elle ne s'allonge jamais, tout ce qui a été confié est rendu, et
+/// le reste ne change pas ; à 2 048 px (`wgpu::Limits::downlevel_defaults`), sa boucle assise
+/// (1 960 × 2 304 px) est refusée aussi : elle reste debout sur les fenêtres, ses planches debout et
+/// de vie gardées.
+#[test]
+#[ignore = "confie ses planches à la vraie carte graphique de cette machine"]
+fn her_largest_grids_are_accepted_here_and_refused_she_does_without() {
+    use capri_core::look::Wants;
+    use capri_core::sheets::lie;
+
+    // la limite de cette carte graphique, sans rien lui confier
+    let mut offscreen = Offscreen::new(64, 64).expect("une carte graphique");
+    let Err(capri_render::RenderError::TooLarge { max, .. }) = offscreen.add_canvas(u32::MAX, 1) else {
+        panic!("une image démesurée acceptée")
+    };
+    println!("cette carte graphique accepte des images jusqu'à {max} px de côté");
+    let (gw, gh) = lie::shown(lie::Strip::Lie).grid_size();
+    assert!(gw.max(gh) == 2500 && 2500 <= max, "{gw} × {gh}, {max}");
+
+    // refusée au-delà de 2 304 px : elle ne s'allonge jamais, tout est rendu
+    let mut scene = Scene::new((64, 64), HEIGHT);
+    assert!(scene.figure.look.has_stand() && scene.figure.look.has_perch() && scene.figure.look.has_life());
+    scene.figure.offer_rests(crate::figure::Rests { lying: assets::rest::lying(), sleeping: None });
+    let at_rest = scene.offscreen.image_bytes();
+    let window = Rect::new(Vec2::new(0.0, 40.0), Vec2::new(64.0, 24.0));
+    let mut c = perched(&mut scene, window, Vec2::new(40.0, 40.0), 0);
+    scene.figure.look.set_room_to_lie(true);
+    step(&mut scene, &mut c, 100);
+    assert!(!scene.figure.look.lie_down(&mut c, 100), "pas encore chargées");
+    assert!(scene.figure.look.wants().lying);
+    let started = Instant::now();
+    while scene.figure.look.offered().lying {
+        let mut limited = Limited { offscreen: &mut scene.offscreen, max: 2304 };
+        scene.figure.sync_rests(&mut limited, Instant::now());
+        assert!(started.elapsed().as_secs() < 60, "le chargement ne finit pas");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(scene.figure.look.offered(), Wants::default(), "elle s'en passe");
+    assert_eq!(scene.offscreen.image_bytes(), at_rest, "tout ce qui a été confié est rendu");
+    assert!(!scene.figure.look.lie_down(&mut c, 101), "elle ne s'allonge jamais");
+    let picture = step(&mut scene, &mut c, 102);
+    assert!(matches!(picture.drawing, Drawing::Perch(_)), "assise, comme avant : {picture:?}");
+
+    // refusées au-delà de 2 048 px : sa boucle assise aussi
+    let sprite = assets::load_sprite().expect("son dessin d'avant");
+    let (stand, perch, life) = (assets::stand::load(), assets::perch::load(), assets::life::load());
+    let mut offscreen = Offscreen::new(64, 64).expect("une carte graphique");
+    let figure = Figure::new(sprite, stand, perch, life, HEIGHT, |image| {
+        if image.width.max(image.height) > 2048 {
+            Err(capri_render::RenderError::TooLarge { width: image.width, height: image.height, max: 2048 })
+        } else {
+            offscreen.add_image(image)
+        }
+    })
+    .expect("son dessin d'avant suffit");
+    assert!(figure.look.has_stand() && figure.look.has_life() && !figure.look.has_perch());
 }

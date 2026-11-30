@@ -10,15 +10,54 @@
 //!
 //! D'où deux allures :
 //! - **au repos** (elle flotte, ou posée sur une fenêtre immobile) : un pas tous les [`REST`],
-//!   60 fois par seconde, comme avant ; on ne redessine que quand sa pose change ;
+//!   60 fois par seconde, comme avant, et un pas **exactement au début de chaque image d'animation
+//!   où son dessin peut changer** ([`rest_wake`], [`Changes`]) ; on ne redessine que quand sa pose
+//!   change. Sans ce second réveil, un pas tous les [`REST`] voit le début d'une image avec 0 à 16,7
+//!   ms de retard selon où il tombe : à 24 dessins par seconde (ses boucles, depuis le 29 novembre
+//!   2026), chaque dessin restait 2 ou 3 pas à l'écran, 33 ou 50 ms au lieu de 41,7. Avec lui,
+//!   chacun dure le même temps (cinq rafraîchissements d'un écran à 120 Hz) ; endormie, seuls les
+//!   débuts de ses dessins réveillent la boucle (un sur trois ou quatre images), pas les autres ;
 //! - **pressée** (on la tient, elle vole, ou sa fenêtre bouge) : un pas à chaque rafraîchissement
 //!   de l'écran. Sur macOS, c'est l'écran qui réveille la boucle (un `CADisplayLink`) ; ailleurs,
 //!   un minuteur réglé sur sa fréquence ([`Clock`]).
 
 use std::time::{Duration, Instant};
 
+use crate::anim::{frame_at, frame_start};
+
 /// Un pas au repos : 60 par seconde (la lecture du curseur, comme avant ce réglage).
 pub const REST: Duration = Duration::from_micros(16_667);
+
+/// Les images d'animation où son dessin peut changer : toutes ([`Changes::EVERY_FRAME`] : ses
+/// boucles montrent un dessin par image), ou une sur `every` à partir de l'image `since` (endormie :
+/// chaque dessin de son sommeil tenu `every` images depuis qu'elle s'est endormie).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Changes {
+    pub since: u64,
+    pub every: u64,
+}
+
+impl Changes {
+    pub const EVERY_FRAME: Changes = Changes { since: 0, every: 1 };
+
+    /// La première image après l'image `frame` où son dessin peut changer.
+    pub fn after(self, frame: u64) -> u64 {
+        let every = self.every.max(1);
+        match frame.checked_sub(self.since) {
+            None => self.since,
+            Some(gone) => self.since + (gone / every + 1) * every,
+        }
+    }
+}
+
+/// Au repos, `elapsed` après le début de son animation : quand se réveiller ensuite, en temps
+/// depuis ce même début. Au plus tard un [`REST`] plus loin ; et exactement au début de la prochaine
+/// image où son dessin peut changer (`changes`), si elle vient avant : le pas qui la voit tombe alors
+/// à l'instant même où elle commence, et chaque dessin dure à l'écran le temps qu'il est tenu.
+pub fn rest_wake(elapsed: Duration, changes: Changes) -> Duration {
+    let next = frame_start(changes.after(frame_at(elapsed)));
+    (elapsed + REST).min(next)
+}
 /// La fréquence supposée quand le système ne dit pas celle de l'écran.
 pub const DEFAULT_HZ: f64 = 60.0;
 /// Les fréquences d'écran crues : en dehors, le système se trompe, et on suppose [`DEFAULT_HZ`].
@@ -67,6 +106,30 @@ impl Clock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn at_rest_she_wakes_within_a_rest_and_exactly_when_her_drawing_may_change() {
+        let ms = |ms: f64| Duration::from_secs_f64(ms / 1000.0);
+        // chaque image : réveillée 3 ms après le début de l'image 10 (416,7 ms), le pas suivant à
+        // 16,7 ms, puis encore un, puis exactement au début de l'image 11 (458,3 ms)
+        let t = frame_start(10) + ms(3.0);
+        assert_eq!(rest_wake(t, Changes::EVERY_FRAME), t + REST);
+        let t = t + REST * 2;
+        assert_eq!(rest_wake(t, Changes::EVERY_FRAME), frame_start(11));
+        // réveillée pile au début d'une image : la suivante, ou un pas de repos avant
+        assert_eq!(rest_wake(frame_start(11), Changes::EVERY_FRAME), frame_start(11) + REST);
+        // endormie depuis l'image 100, un dessin toutes les 3 : ni l'image 101 ni la 102 ne la
+        // réveillent, la 103 si
+        let asleep = Changes { since: 100, every: 3 };
+        assert_eq!((asleep.after(100), asleep.after(101), asleep.after(102)), (103, 103, 103));
+        assert_eq!((asleep.after(103), asleep.after(99), asleep.after(0)), (106, 100, 100));
+        let t = frame_start(102) + ms(30.0);
+        assert_eq!(rest_wake(t, asleep), frame_start(103));
+        let t = frame_start(101) + ms(5.0);
+        assert_eq!(rest_wake(t, asleep), t + REST, "l'image 102 ne réveille pas");
+        // une cadence nulle compte pour une image sur une
+        assert_eq!(Changes { since: 5, every: 0 }.after(7), 8);
+    }
 
     #[test]
     fn the_refresh_rate_comes_from_the_system_within_sane_bounds() {

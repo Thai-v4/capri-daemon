@@ -5,8 +5,10 @@
 //! est tracé à part, sur le processeur (voir [`banner`]).
 //!
 //! **Ses images** sont confiées une fois pour toutes à la carte graphique ([`Renderer::add_image`]) :
-//! son dessin d'avant (une image entière) et ses planches, remises en grilles d'au plus 2 304 px de
-//! côté. Chaque image dessinée en est une part rectangulaire ([`Crop`]) : une case de planche, ou
+//! son dessin d'avant (une image entière) et ses planches, remises en grilles d'au plus 2 500 px de
+//! côté (2 304 au plus, sauf ses boucles allongées, 2 232 × 2 500). Une image plus grande que ce
+//! qu'accepte la carte graphique est refusée ([`RenderError::TooLarge`]) : ce qui la porte ne se
+//! joue pas. Chaque image dessinée en est une part rectangulaire ([`Crop`]) : une case de planche, ou
 //! l'image entière. Une fois confiée, l'image n'a plus besoin d'être gardée en mémoire. Un dessin
 //! peut porter une teinte ([`Tint`] : sa silhouette d'un aplat de couleur, pour les doubles du
 //! glitch de l'intro) ; sans elle, il est exactement le même qu'avant elle. Il peut aussi être

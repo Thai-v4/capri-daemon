@@ -14,8 +14,10 @@
 //! **D'où viennent les nombres.** Tous ont été mesurés sur les images elles-mêmes (canal alpha,
 //! colonne par colonne et ligne par ligne), sauf la cadence d'origine, qu'une image ne dit pas :
 //! 30 images par seconde pour les boucles, 15 pour l'arrivée, le départ et l'éclat, d'après le code du
-//! dépôt d'origine, lu sans rien en reprendre. Ici, on ne garde pas leur cadence : comme partout
-//! chez Capri, les dessins sont tenus « en deux » à 24 i/s (voir [`crate::anim`]).
+//! dépôt d'origine, lu sans rien en reprendre. Ici, chaque dessin est tenu un nombre entier d'images
+//! à 24 i/s (voir [`crate::anim`]) : ses boucles montrent chacun de leurs 60 dessins, une image
+//! chacun ([`LOOP_HOLD`] : 24 dessins par seconde, 2,5 s par tour), l'arrivée, le départ et l'éclat
+//! sont tenus « en deux » ([`HOLD`] : 12 dessins par seconde).
 //!
 //! **Les planches** sont des bandes horizontales de 384 px de haut, une image à côté de l'autre.
 //! Les boucles (assise, clignement, parole, musique) ont des cases de 196 px de large ;
@@ -73,14 +75,22 @@ pub const HEADROOM: u32 = SEAT_Y - 29;
 /// mesuré sur l'union des quatre boucles (assise, clignement, parole, musique), alpha non nul.
 /// L'arrivée et le départ, plus larges, débordent un instant de leurs éclats.
 pub const SPAN: (u32, u32) = (7, 193);
-/// Les dessins sont tenus en deux : 12 dessins par seconde à 24 i/s.
+/// Ce qui n'est pas une de ses boucles de 60 dessins est tenu « en deux » : 12 dessins par seconde
+/// à 24 i/s. Ici, son arrivée, son départ et son éclat assise ; ailleurs, les mêmes suites
+/// allongée ([`lie`]), ses planches de vie ([`life`]) et sa bouche debout ([`stand::talking`]).
 pub const HOLD: u32 = 2;
-/// Dans une boucle de 60 dessins, on en montre un sur deux (30 dessins, 60 images : 2,5 s par
-/// tour, au lieu de 2 s à la cadence d'origine).
-pub const STEP: u32 = 2;
+/// Ses boucles de 60 dessins (assise, debout, allongée, et leurs clignements, qui en remplacent une
+/// plage) montrent **chacun** de leurs dessins, dans l'ordre de la planche, tenu une seule image :
+/// 24 dessins par seconde à 24 i/s, un tour de 60 images, 2,5 s (debout, exactement sa cadence
+/// d'origine ; assise et allongée, 2 s à la leur, 30 par seconde, qu'on ne tiendrait à 24 i/s qu'en
+/// sautant des dessins). Décidé par l'utilisateur le 29
+/// novembre 2026, après avoir comparé à l'écran avec ce qu'elles montraient avant : un dessin sur
+/// deux, tenu deux images (12 par seconde), qu'il trouvait manquer de fluidité.
+pub const LOOP_HOLD: u32 = 1;
 /// Le clignement remplace, dans la boucle de l'assise, les dessins 28 à 35 (comptés depuis 0).
 /// Mesuré : chaque case du clignement est la plus proche de ces dessins-là, dans l'ordre ; de même
-/// chaque case de sa variante glitchée ([`Strip::PerchBlinkGlitch`]).
+/// chaque case de sa variante glitchée ([`Strip::PerchBlinkGlitch`]). Ses cases 1 à 6 ont les yeux
+/// fermés, 0 et 7 ouverts (regardé), dans les deux.
 pub const BLINK_FROM: u32 = 28;
 
 /// Une planche.
@@ -235,29 +245,18 @@ pub fn cell_pixels(strip: Strip, grid: &[u8], index: u32) -> Option<Vec<u8>> {
     Layout::of(strip).cell_pixels(grid, index)
 }
 
-/// Les seuls dessins montrés d'une planche ([`Strip::step`]), serrés dans une grille plus petite :
-/// c'est ce qui est confié à la carte graphique. Les boucles et le clignement ne montrent qu'un
-/// dessin sur deux (tenus « en deux ») : leur grille fait moitié moins.
+/// Les dessins montrés d'une planche ([`Strip::step`]), dans la grille confiée à la carte
+/// graphique : tous, depuis que ses boucles montrent chacun de leurs dessins ([`LOOP_HOLD`]) ; la
+/// grille même de [`repack`] (sa boucle : 1 960 × 2 304 px).
 pub fn shown(strip: Strip) -> Shown {
-    let columns = match strip {
-        Strip::Perch | Strip::PerchTalk | Strip::PerchMusic => 10,
-        Strip::PerchBlink | Strip::PerchBlinkGlitch => 4,
-        Strip::PerchArrive => 7,
-        Strip::PerchLeave => 6,
-        Strip::PerchGlitch => 5,
-    };
-    Shown { full: Layout::of(strip), step: strip.step(), columns }
+    Shown { full: Layout::of(strip), step: strip.step(), columns: strip.columns() }
 }
 
 impl Strip {
-    /// Un dessin sur combien est montré : un sur [`STEP`] pour les boucles et les clignements (qui
-    /// remplacent les dessins 28 à 35 de la boucle, un sur deux aussi), tous pour l'arrivée, le
-    /// départ et l'éclat.
+    /// Un dessin sur combien est montré : tous, ses boucles et ses clignements ([`LOOP_HOLD`])
+    /// comme l'arrivée, le départ et l'éclat.
     pub fn step(self) -> u32 {
-        match self {
-            Strip::PerchArrive | Strip::PerchLeave | Strip::PerchGlitch => 1,
-            _ => STEP,
-        }
+        1
     }
 }
 
@@ -277,6 +276,13 @@ impl Shown {
     /// Combien de dessins elle garde.
     pub fn count(self) -> u32 {
         self.full.count.div_ceil(self.step)
+    }
+
+    /// Garde-t-elle tous les dessins, chacun à sa place dans la grille de [`repack`] ? Alors cette
+    /// grille-là se confie telle quelle, sans être recopiée ([`Shown::pack`] la recopierait à
+    /// l'identique).
+    pub fn is_whole(self) -> bool {
+        self.step == 1 && self.columns == self.full.columns
     }
 
     /// Sa taille, en pixels.
@@ -331,6 +337,57 @@ impl Shown {
             }
         }
         Ok(packed)
+    }
+
+    /// [`Shown::pack_strip`], la bande donnée et non prêtée : quand la grille garde tous ses
+    /// dessins sans case vide (elle pèse alors exactement ce que pèse la bande), les cases sont
+    /// rangées **dans la bande même**, sans une seconde allocation de sa taille, et c'est elle qui
+    /// revient ; sinon (des dessins non montrés, ou une dernière ligne incomplète), la grille est
+    /// faite à part, plus petite, et la bande lâchée. Pour ses planches chargées à la demande : une
+    /// seule grande allocation à la fois.
+    pub fn pack_strip_owned(self, width: u32, height: u32, mut rgba: Vec<u8>) -> Result<Vec<u8>, WrongSize> {
+        let (gw, gh) = self.grid_size();
+        let whole = self.step == 1 && u64::from(gw) * u64::from(gh) == u64::from(width) * u64::from(height);
+        if !whole {
+            return self.pack_strip(width, height, &rgba);
+        }
+        let expected = self.full.strip_size();
+        if (width, height) != expected || rgba.len() != (width as usize) * (height as usize) * 4 {
+            return Err(WrongSize { expected, found: (width, height) });
+        }
+        // la bande et la grille sont faites des mêmes morceaux : une ligne d'une case (`cw` pixels),
+        // numérotés dans la bande ligne par ligne (`y * count + index`) ; chacun va à sa place dans la
+        // grille, en suivant les cycles de cette permutation, un morceau de côté à la fois
+        let (cw, ch) = self.full.cell;
+        let count = self.full.count;
+        let piece = (cw * 4) as usize;
+        let to = |from: u32| {
+            let (y, index) = (from / count, from % count);
+            let (gx, gy) = (index % self.columns, index / self.columns);
+            (gy * ch + y) * self.columns + gx
+        };
+        let pieces = ch * count;
+        let mut placed = vec![false; pieces as usize];
+        let mut carried = vec![0u8; piece];
+        for start in 0..pieces {
+            if placed[start as usize] {
+                continue;
+            }
+            let at = start as usize * piece;
+            carried.copy_from_slice(&rgba[at..at + piece]);
+            let mut from = start;
+            loop {
+                let next = to(from);
+                let at = next as usize * piece;
+                rgba[at..at + piece].swap_with_slice(&mut carried);
+                placed[next as usize] = true;
+                if next == start {
+                    break;
+                }
+                from = next;
+            }
+        }
+        Ok(rgba)
     }
 
     /// Cette grille, faite à partir de la grille complète de la planche ([`repack`]) ; `None` si
@@ -422,9 +479,9 @@ impl Layout {
     }
 }
 
-/// Une boucle de 60 dessins, un sur deux, chacun tenu [`HOLD`] images.
+/// Une boucle de 60 dessins : chacun, dans l'ordre, tenu [`LOOP_HOLD`] image.
 fn looped(strip: Strip, cell: impl Fn(u32) -> Cell) -> Sheet<Cell> {
-    let keys: Vec<(Cell, u32)> = (0..strip.count()).step_by(STEP as usize).map(|i| (cell(i), HOLD)).collect();
+    let keys: Vec<(Cell, u32)> = (0..strip.count()).map(|i| (cell(i), LOOP_HOLD)).collect();
     Sheet::new(&keys)
 }
 
@@ -594,14 +651,31 @@ mod tests {
     }
 
     #[test]
-    fn a_loop_lasts_two_and_a_half_seconds_in_twos() {
-        for sheet in [sitting(false), sitting(true), talking(), music()] {
+    fn each_loop_shows_its_sixty_drawings_in_order_one_per_frame_in_two_and_a_half_seconds() {
+        for (sheet, strip) in [
+            (sitting(false), Strip::Perch),
+            (sitting(true), Strip::Perch),
+            (sitting_glitchy(), Strip::Perch),
+            (talking(), Strip::PerchTalk),
+            (music(), Strip::PerchMusic),
+        ] {
+            // un tour : 60 images, 2,5 s, comme avant
             assert_eq!(sheet.len(), 60);
             assert_eq!(sheet.len() as f64 / FRAME_RATE, 2.5);
-            // chaque dessin est tenu deux images
-            for frame in (0..60).step_by(2) {
-                assert_eq!(sheet.at(frame), sheet.at(frame + 1));
-                assert_ne!(sheet.at(frame), sheet.at(frame + 2));
+            for frame in 0..60 {
+                // à l'image `frame`, son dessin n° `frame` (ou la case du clignement qui le remplace)
+                let cell = sheet.at(frame);
+                let drawing = frame as u32;
+                if cell.strip == strip {
+                    assert_eq!(cell.index, drawing, "{strip:?}, image {frame}");
+                } else {
+                    assert!((BLINK_FROM..BLINK_FROM + 8).contains(&drawing), "{cell:?} à l'image {frame}");
+                    assert_eq!(cell.index, drawing - BLINK_FROM, "{cell:?} à l'image {frame}");
+                }
+                // tenu une seule image : l'image suivante montre le dessin suivant
+                assert_ne!(cell, sheet.at(frame + 1), "{strip:?}, image {frame}");
+                // et le tour suivant, le même
+                assert_eq!(cell, sheet.at(frame + 60), "{strip:?}, image {frame}");
             }
         }
     }
@@ -610,17 +684,21 @@ mod tests {
     fn she_blinks_only_where_her_artist_drew_it() {
         let open = sitting(false);
         let blink = sitting(true);
+        let mut shut = 0;
         for frame in 0..60 {
             let (o, b) = (open.at(frame), blink.at(frame));
-            // en deux : à l'image `frame`, le dessin pair qui la précède
-            let drawing = frame as u32 / 2 * 2;
+            let drawing = frame as u32;
             assert_eq!(o, Cell { strip: Strip::Perch, index: drawing });
             if (28..36).contains(&drawing) {
                 assert_eq!(b, Cell { strip: Strip::PerchBlink, index: drawing - 28 });
+                // cases 1 à 6 : yeux fermés
+                shut += u32::from((1..7).contains(&b.index));
             } else {
                 assert_eq!(b, o);
             }
         }
+        // ses yeux fermés 6 images, 0,25 s, comme quand ses cases 2, 4 et 6 étaient tenues deux images
+        assert_eq!(shut, 6);
     }
 
     #[test]
@@ -656,8 +734,8 @@ mod tests {
     }
 
     #[test]
-    fn only_the_drawings_shown_are_packed_and_every_one_shown_is_there() {
-        // chaque dessin que ses feuilles d'exposition montrent est dans la grille serrée
+    fn every_drawing_is_given_to_the_graphics_card_and_every_one_shown_is_there() {
+        // chaque dessin que ses feuilles d'exposition montrent est dans la grille confiée
         for sheet in [
             sitting(true),
             sitting(false),
@@ -673,8 +751,6 @@ mod tests {
                 assert!(shown(cell.strip).origin(cell.index).is_some(), "{cell:?}");
             }
         }
-        let mut full = 0;
-        let mut packed = 0;
         for strip in Strip::ALL {
             let grid = shown(strip);
             let (gw, gh) = grid.grid_size();
@@ -684,18 +760,28 @@ mod tests {
             for index in (0..strip.count()).filter_map(|index| grid.origin(index)) {
                 assert!(index.0 + cw <= gw && index.1 + ch <= gh && seen.insert(index), "{strip:?}");
             }
-            assert_eq!(seen.len() as u32, grid.count());
-            assert_eq!(grid.origin(1).is_some(), strip.step() == 1, "{strip:?}");
-            if Strip::SET.contains(&strip) {
-                full += u64::from(strip.grid_size().0 * strip.grid_size().1);
-                packed += u64::from(gw * gh);
+            // tous ses dessins, à leur place dans la grille de `repack` : la grille entière
+            assert_eq!((seen.len() as u32, grid.count()), (strip.count(), strip.count()), "{strip:?}");
+            assert_eq!(grid.grid_size(), strip.grid_size(), "{strip:?}");
+            for index in 0..strip.count() {
+                assert_eq!(grid.origin(index), Some(strip.cell_origin(index)), "{strip:?} {index}");
             }
+            assert_eq!(grid.origin(strip.count()), None, "{strip:?} : une case de trop");
+            assert!(grid.is_whole(), "{strip:?} : confiée telle quelle");
         }
-        // sa pose assise : un peu plus de la moitié de la place, l'arrivée et le départ gardent tout
-        assert!(packed * 100 / full < 60, "{packed} sur {full}");
-        assert_eq!(shown(Strip::Perch).grid_size(), (1960, 1152));
+        assert_eq!(shown(Strip::Perch).grid_size(), (1960, 2304));
+        assert_eq!(shown(Strip::PerchBlink).grid_size(), (1568, 384));
+        // ce que sa pose assise pèse sur la carte graphique (RGBA 8 bits), toutes ses planches :
+        // 74,9 Mo (45,4 quand ses boucles et ses clignements ne montraient qu'un dessin sur deux) ;
+        // une hausse se voit ici
+        let bytes: u64 = Strip::ALL
+            .iter()
+            .map(|&strip| shown(strip).grid_size())
+            .map(|(w, h)| u64::from(w) * u64::from(h) * 4)
+            .sum();
+        assert_eq!(bytes, 74_932_224);
 
-        // chaque dessin gardé est à sa place, ses pixels intacts
+        // chaque dessin est à sa place, ses pixels intacts
         let strip = Strip::PerchBlink;
         let (w, h) = strip.strip_size();
         let (cw, _) = strip.cell();
@@ -704,7 +790,7 @@ mod tests {
         let shown = shown(strip);
         let packed = shown.pack(&grid).expect("la bonne taille");
         let (gw, _) = shown.grid_size();
-        for index in [0, 2, 4, 6] {
+        for index in 0..strip.count() {
             let (x, y) = shown.origin(index).unwrap();
             let at = (((y + 100) * gw + x + 5) * 4) as usize;
             assert_eq!(packed[at..at + 4], [index as u8, 7, 0, 255], "dessin {index}");
@@ -735,6 +821,72 @@ mod tests {
             Err(WrongSize { expected: (11760, 384), found: (220, 420) })
         );
         assert!(shown.pack_strip(11760, 384, &[0; 16]).is_err(), "trop peu d'octets");
+    }
+
+    /// Rangée dans la bande même : la même grille que `pack_strip`, sans seconde allocation quand
+    /// elle garde tous les dessins sans case vide ; faite à part sinon.
+    #[test]
+    fn packing_inside_the_strip_gives_the_same_grid_without_a_second_allocation() {
+        // (cases, dessins, colonnes, un sur combien) : comme sa boucle allongée (60 en 6 colonnes),
+        // son clignement (8 en 4), une dernière ligne incomplète (13 en 7), son sommeil (un sur 3)
+        for (count, columns, step, in_place) in
+            [(60, 6, 1, true), (8, 4, 1, true), (10, 5, 1, true), (13, 7, 1, false), (60, 5, 3, false)]
+        {
+            let full = Layout { cell: (5, 3), count, columns: count };
+            let shown = Shown::new(full, step, columns);
+            let (w, h) = full.strip_size();
+            let rgba: Vec<u8> = (0..w * h)
+                .flat_map(|i| [((i % w) / 5) as u8, (i % w % 5) as u8, (i / w) as u8, 255])
+                .collect();
+            let expected = shown.pack_strip(w, h, &rgba).unwrap();
+            let address = rgba.as_ptr();
+            let packed = shown.pack_strip_owned(w, h, rgba).unwrap();
+            assert_eq!(packed, expected, "{count} en {columns}, un sur {step}");
+            assert_eq!(packed.as_ptr() == address, in_place, "{count} en {columns}, un sur {step}");
+        }
+        // les vraies tailles de sa boucle allongée
+        let full = Layout { cell: (372, 250), count: 60, columns: 60 };
+        let shown = Shown::new(full, 1, 6);
+        let (w, h) = full.strip_size();
+        let rgba: Vec<u8> =
+            (0..w * h).flat_map(|i| [((i % w) / 372) as u8, (i % w % 372) as u8, 0, 255]).collect();
+        let expected = shown.pack_strip(w, h, &rgba).unwrap();
+        assert_eq!(shown.pack_strip_owned(w, h, rgba), Ok(expected));
+        // une bande de la mauvaise taille : refusée
+        assert_eq!(
+            shown.pack_strip_owned(220, 420, vec![0; 220 * 420 * 4]),
+            Err(WrongSize { expected: (22320, 250), found: (220, 420) })
+        );
+        assert!(shown.pack_strip_owned(22320, 250, vec![0; 16]).is_err(), "trop peu d'octets");
+    }
+
+    /// Ses planches ne montrent plus toutes leurs dessins : son sommeil allongée, un sur trois
+    /// (`lie::SLEEP_STEP`). Une petite planche d'essai, de même : seuls les dessins montrés sont
+    /// gardés, chacun à sa place, ses pixels intacts, depuis la bande comme depuis la grille.
+    #[test]
+    fn a_grid_of_one_drawing_in_three_keeps_each_drawing_shown_whole() {
+        let full = Layout { cell: (4, 3), count: 10, columns: 5 };
+        let shown = Shown::new(full, 3, 2);
+        // les dessins 0, 3, 6 et 9 : deux lignes de deux
+        assert_eq!((shown.count(), shown.grid_size()), (4, (8, 6)));
+        assert!(!shown.is_whole() && Shown::new(full, 1, full.columns).is_whole());
+        assert!(!Shown::new(full, 1, 2).is_whole(), "tous, mais pas à leur place");
+        let (w, h) = full.strip_size();
+        let rgba: Vec<u8> = (0..w * h).flat_map(|i| [((i % w) / 4) as u8, (i / w) as u8, 9, 255]).collect();
+        let grid = full.repack(w, h, &rgba).unwrap();
+        let packed = shown.pack_strip(w, h, &rgba).expect("la bonne taille");
+        assert_eq!(shown.pack(&grid), Some(packed.clone()));
+        for index in 0..10 {
+            let Some((x, y)) = shown.origin(index) else {
+                assert!(!index.is_multiple_of(3), "le dessin {index} est montré");
+                continue;
+            };
+            assert!(index.is_multiple_of(3), "le dessin {index} n'est pas montré");
+            for (dx, dy) in [(0, 0), (3, 2), (1, 1)] {
+                let at = (((y + dy) * 8 + x + dx) * 4) as usize;
+                assert_eq!(packed[at..at + 4], [index as u8, dy as u8, 9, 255], "dessin {index}");
+            }
+        }
     }
 
     #[test]

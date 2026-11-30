@@ -471,7 +471,7 @@ impl BannerView {
         // après la ligne de Claude Code : sa parole passe avant un message de l'app
         self.deliver_announcement(here);
         self.ticks = self.ticks.wrapping_add(1);
-        // sa parole avance « en deux », comme le reste de l'animation
+        // sa parole avance « en deux », comme son bandeau et ses suites jouées une fois
         let speaking = self.chat.is_speaking() && frame / 2 != self.spoken_drawing;
         if fresh || speaking || self.refresh || self.ticks.is_multiple_of(REFRESH_EVERY) {
             self.refresh = false;

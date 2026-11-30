@@ -121,6 +121,8 @@ pub struct Follow {
     timeline: Vec<(u64, f64)>,
     staleness: Option<String>,
     frame: Option<DeskFrame>,
+    /// Flottante : les instants (en secondes) où une image nouvelle a été dessinée.
+    floating_draws: Vec<f64>,
 }
 
 impl Follow {
@@ -147,6 +149,7 @@ impl Follow {
             timeline: Vec::new(),
             staleness: None,
             frame: None,
+            floating_draws: Vec::new(),
         })
     }
 
@@ -154,6 +157,9 @@ impl Follow {
     pub fn step(&mut self, r: &mut crate::Running) -> bool {
         let t = self.start.elapsed().as_secs_f64();
         self.wakes += 1;
+        if matches!(self.stage, Stage::Floating { .. }) && r.perch.drawn > self.counted.1 {
+            self.floating_draws.push(t);
+        }
         self.counted = (r.perch.reads, r.perch.drawn);
         if t > GIVE_UP {
             log::error!("répétition du suivi : trop longue, abandonnée");
@@ -312,6 +318,22 @@ impl Follow {
 
     fn report(&self, hz: Option<f64>) {
         log::info!("répétition du suivi : écran à {hz:?} Hz");
+        // flottante : combien de temps chaque image est restée avant la suivante, au dixième de ms
+        // près ; à 24 dessins par seconde, 41,7 ms chacune
+        let mut held: Vec<u64> =
+            self.floating_draws.windows(2).map(|pair| ((pair[1] - pair[0]) * 1e4).round() as u64).collect();
+        held.sort_unstable();
+        if let (Some(&least), Some(&most)) = (held.first(), held.last()) {
+            let near = held.iter().filter(|&&d| d.abs_diff(417) <= 20).count();
+            log::info!(
+                "répétition du suivi : flottante, durée de chaque image (ms) : {} images, médiane {:.1}, \
+                 de {:.1} à {:.1}, {near} à 41,7 ± 2 ms",
+                held.len(),
+                held[held.len() / 2] as f64 / 10.0,
+                least as f64 / 10.0,
+                most as f64 / 10.0
+            );
+        }
         for pair in self.marks.windows(2) {
             let ((stage, t0, cpu0, wakes0, reads0, drawn0), (_, t1, cpu1, wakes1, reads1, drawn1)) =
                 (pair[0], pair[1]);

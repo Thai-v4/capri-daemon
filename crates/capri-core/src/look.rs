@@ -5,8 +5,9 @@
 //! d'avant ([`Drawing::Cutout`]) les remplace, comme avant : sans planches debout, c'est lui
 //! qu'on voit debout ; sans planches assises, elle se tient debout sur les fenêtres.
 //!
-//! **Debout** : la boucle, tenue en deux, avec le flottement que calcule `body.rs` (la boucle de
-//! l'artiste ne flotte pas, voir [`stand`]) ; elle cligne des yeux à certains tours seulement
+//! **Debout** : la boucle, chacun de ses dessins une image, avec le flottement que calcule
+//! `body.rs` (la boucle de l'artiste ne flotte pas, voir [`stand`]) ; elle cligne des yeux à
+//! certains tours seulement
 //! ([`BLINKS`]). Tenue ou lancée : la même boucle, écrasée et étirée par `body.rs`. Quand elle
 //! parle : sa bouche posée par-dessus ([`stand::talking`]), au même endroit.
 //!
@@ -146,10 +147,12 @@
 //! elle se rassoit ou se réveille d'un coup. Celles qui manquent dès le lancement
 //! ([`Look::offer`]) : elle ne le fait jamais.
 //!
-//! **Le temps** : l'image d'animation à 24 i/s ; ses dessins sont tenus deux images (12 par
-//! seconde), son sourire trois (8 par seconde, sa cadence d'origine), son sommeil allongée trois (8
-//! par seconde), son sommeil debout quatre (6 par seconde, sa cadence d'origine). Rien n'est tiré
-//! au hasard : la même image donne toujours le même dessin.
+//! **Le temps** : l'image d'animation à 24 i/s ; ses boucles de 60 dessins (debout, assise,
+//! allongée, et leurs clignements) montrent chacun de leurs dessins, une image chacun (24 par
+//! seconde, [`sheets::LOOP_HOLD`]) ; ses autres dessins sont tenus deux images (12 par seconde),
+//! son sourire trois (8 par seconde, sa cadence d'origine), son sommeil allongée trois (8 par
+//! seconde), son sommeil debout quatre (6 par seconde, sa cadence d'origine). Rien n'est tiré au
+//! hasard : la même image donne toujours le même dessin.
 
 use crate::anim::Sheet;
 use crate::body::{Capri, LurkFit, Stance};
@@ -157,6 +160,7 @@ use crate::geom::{Rect, Vec2};
 use crate::input::Grab;
 use crate::intro::{self, Act, End, act};
 use crate::mask::AlphaMask;
+use crate::pace::Changes;
 use crate::perch::{FOOT, LurkStature, Reach, Side, Stature};
 use crate::roam::Hold;
 use crate::sheets::{self, lie, life, stand};
@@ -1989,6 +1993,23 @@ impl Look {
         }
     }
 
+    /// Les images d'animation où son dessin peut changer, pour que la boucle se réveille au repos
+    /// exactement à leur début (`crate::pace::rest_wake`) : endormie (allongée ou debout, ses
+    /// planches là, rien d'autre en cours), seulement au début de chaque dessin de son sommeil ;
+    /// sinon, à chaque image (ses boucles montrent un dessin par image).
+    pub fn changes(&self) -> Changes {
+        let busy = self.act.is_some() || self.walking.is_some() || !matches!(self.presence, Presence::Here);
+        match self.repose {
+            Repose::Sleeping { since } if self.lie.is_some() && !busy => {
+                Changes { since, every: u64::from(lie::SLEEP_HOLD) }
+            }
+            Repose::Dozing { since } if self.nap.is_some() && !busy => {
+                Changes { since, every: u64::from(life::SLEEP_HOLD) }
+            }
+            _ => Changes::EVERY_FRAME,
+        }
+    }
+
     /// Ce qu'on dessine maintenant.
     pub fn picture(&self, capri: &Capri) -> Picture {
         let frame = self.frame;
@@ -2561,13 +2582,14 @@ mod tests {
     }
 
     #[test]
-    fn standing_she_plays_her_loop_in_twos_and_blinks_only_on_chosen_tours() {
+    fn standing_she_plays_every_drawing_of_her_loop_and_blinks_only_on_chosen_tours() {
         let (mut look, mut c) = (dressed(true, true), capri(&dressed(true, true)));
         let mut blinked_tours = Vec::new();
         for frame in 0..TOUR * 8 {
             let picture = at(&mut look, &mut c, frame, false, false);
             let Drawing::Stand(cell) = picture.drawing else { panic!("debout : {picture:?}") };
-            let drawing = (frame % TOUR) as u32 / 2 * 2;
+            // chacun de ses dessins, un par image
+            let drawing = (frame % TOUR) as u32;
             if cell.strip == StandStrip::StandBlink {
                 assert_eq!(cell.index, drawing - stand::BLINK_FROM, "image {frame}");
                 if blinked_tours.last() != Some(&(frame / TOUR)) {
@@ -2583,6 +2605,168 @@ mod tests {
         let again = look.picture(&c);
         look.update(&mut c, look.frame, false, false);
         assert_eq!(look.picture(&c), again);
+    }
+
+    /// Où en est sa boucle : sa planche (boucle, parole, musique, clignement…) et le numéro de son
+    /// dessin dans la boucle (la case d'un clignement compte pour le dessin qu'elle remplace).
+    fn in_loop(drawing: Drawing) -> Option<(&'static str, u32)> {
+        Some(match drawing {
+            Drawing::Stand(cell) => match cell.strip {
+                StandStrip::Stand => ("debout", cell.index),
+                StandStrip::StandBlink => ("debout, clignement", stand::BLINK_FROM + cell.index),
+                StandStrip::StandBlinkGlitch => {
+                    ("debout, clignement à glitch", stand::BLINK_FROM + cell.index)
+                }
+                StandStrip::StandMouth => return None,
+            },
+            Drawing::Perch(cell) => match cell.strip {
+                Strip::Perch => ("assise", cell.index),
+                Strip::PerchTalk => ("assise, parole", cell.index),
+                Strip::PerchMusic => ("assise, musique", cell.index),
+                Strip::PerchBlink => ("assise, clignement", sheets::BLINK_FROM + cell.index),
+                Strip::PerchBlinkGlitch => ("assise, clignement à glitch", sheets::BLINK_FROM + cell.index),
+                Strip::PerchArrive | Strip::PerchLeave | Strip::PerchGlitch => return None,
+            },
+            Drawing::Lie(cell) => match cell.strip {
+                lie::Strip::Lie => ("allongée", cell.index),
+                lie::Strip::LieTalk => ("allongée, parole", cell.index),
+                lie::Strip::LieBlink => ("allongée, clignement", lie::BLINK_FROM + cell.index),
+                lie::Strip::LieSleep | lie::Strip::LieGlitch | lie::Strip::LieLeave => return None,
+            },
+            Drawing::Cutout | Drawing::Life(_) | Drawing::Gather(_) => return None,
+        })
+    }
+
+    /// Un tour entier de sa boucle, image par image à partir de `from` (le début d'un tour) : chaque
+    /// image montre le dessin suivant, du dessin 0 au dessin 59, dans la planche attendue
+    /// (`expected`, d'après le numéro du dessin) ; `step` fait avancer d'une image.
+    fn a_whole_tour(
+        what: &str,
+        from: u64,
+        mut step: impl FnMut(u64) -> Picture,
+        expected: impl Fn(u32) -> &'static str,
+    ) {
+        for frame in from..from + TOUR {
+            let picture = step(frame);
+            let Some((strip, drawing)) = in_loop(picture.drawing) else {
+                panic!("{what}, image {frame} : {picture:?}")
+            };
+            assert_eq!(drawing as u64, frame - from, "{what} : le dessin {drawing} à l'image {frame}");
+            assert_eq!(strip, expected(drawing), "{what} : le dessin {drawing}");
+        }
+    }
+
+    /// La planche attendue d'un tour : `plain`, sauf `blink` pour les dessins `range`.
+    fn blinking(
+        plain: &'static str,
+        blink: &'static str,
+        range: std::ops::Range<u32>,
+    ) -> impl Fn(u32) -> &'static str {
+        move |drawing| if range.contains(&drawing) { blink } else { plain }
+    }
+
+    #[test]
+    fn every_loop_advances_one_drawing_per_frame_on_every_tour_and_variant() {
+        let (from, to) = (stand::BLINK_FROM, stand::BLINK_FROM + 8);
+        // debout : un tour où elle cligne (0), un sans (1), un à glitch (5), un où elle parle
+        let mut look = moving();
+        let mut c = capri(&look);
+        for (tour, talking, expected) in [
+            (0, false, "debout, clignement"),
+            (1, false, "debout"),
+            (5, false, "debout, clignement à glitch"),
+            (6, true, "debout"),
+        ] {
+            let what = format!("debout, tour {tour}");
+            a_whole_tour(
+                &what,
+                tour * TOUR,
+                |frame| at(&mut look, &mut c, frame, talking, false),
+                blinking("debout", expected, from..to),
+            );
+        }
+
+        // assise : un tour où elle cligne, un sans, un à glitch, un où elle parle, un en musique
+        let mut look = moving();
+        let mut c = capri(&look);
+        land(&mut look, &mut c, 0);
+        let since = sheets::arriving().len();
+        let (from, to) = (sheets::BLINK_FROM, sheets::BLINK_FROM + 8);
+        for (tour, talking, music, plain, blink) in [
+            (0, false, false, "assise", "assise, clignement"),
+            (1, false, false, "assise", "assise"),
+            (5, false, false, "assise", "assise, clignement à glitch"),
+            (6, true, false, "assise, parole", "assise, parole"),
+            (7, false, true, "assise, musique", "assise, musique"),
+            (8, true, true, "assise, parole", "assise, parole"),
+            (9, false, true, "assise, musique", "assise, musique"),
+        ] {
+            let what = format!("assise, tour {tour}");
+            a_whole_tour(
+                &what,
+                since + tour * TOUR,
+                |frame| at(&mut look, &mut c, frame, talking, music),
+                blinking(plain, blink, from..to),
+            );
+        }
+
+        // allongée : un tour où elle cligne, un sans, un où elle parle
+        let (mut look, mut c, since) = lying();
+        let (from, to) = (lie::BLINK_FROM, lie::BLINK_FROM + 8);
+        for (tour, talking, plain, blink) in [
+            (0, false, "allongée", "allongée, clignement"),
+            (1, false, "allongée", "allongée"),
+            (2, false, "allongée", "allongée, clignement"),
+            (6, true, "allongée, parole", "allongée, parole"),
+        ] {
+            let what = format!("allongée, tour {tour}");
+            a_whole_tour(
+                &what,
+                since + tour * TOUR,
+                |frame| at(&mut look, &mut c, frame, talking, false),
+                blinking(plain, blink, from..to),
+            );
+        }
+
+        // elle guette : sa boucle debout, penchée, sur des tours où elle cligne, à glitch ou non
+        let (from, to) = (stand::BLINK_FROM, stand::BLINK_FROM + 8);
+        for side in Side::ALL {
+            let mut look = moving();
+            let mut c = capri(&look);
+            let mut frame = to_a_side(&mut look, &mut c, side);
+            while !look.is_here() || c.is_gliding() {
+                frame += 1;
+                glide(&mut look, &mut c, frame);
+                assert!(frame < 400, "{side:?}");
+            }
+            // jusqu'au début d'un tour de sa boucle
+            while !c.tour().is_multiple_of(TOUR) {
+                frame += 1;
+                glide(&mut look, &mut c, frame);
+            }
+            let first = c.tour() / TOUR;
+            for tour in first..first + 8 {
+                let blink = if blinks_glitchy(tour) {
+                    "debout, clignement à glitch"
+                } else if blinks(tour) {
+                    "debout, clignement"
+                } else {
+                    "debout"
+                };
+                let what = format!("guettant {side:?}, tour {tour}");
+                a_whole_tour(
+                    &what,
+                    frame,
+                    |frame| {
+                        let picture = glide(&mut look, &mut c, frame);
+                        assert!(picture.lean.is_some(), "{what} : penchée");
+                        picture
+                    },
+                    blinking("debout", blink, from..to),
+                );
+                frame += TOUR;
+            }
+        }
     }
 
     #[test]
@@ -2701,12 +2885,15 @@ mod tests {
                 Drawing::Perch(cell) => (cell.strip, cell.index),
                 other => panic!("{other:?}"),
             };
-        // assise, elle parle : la même boucle, la bouche en plus, image pour image
+        // assise, elle parle : la même boucle, la bouche en plus, image pour image (chacun de ses
+        // dessins, un par image)
         assert_eq!(strip(&mut look, &mut c, since + 10, true, false), (Strip::PerchTalk, 10));
-        assert_eq!(strip(&mut look, &mut c, since + 11, false, false), (Strip::Perch, 10));
+        assert_eq!(strip(&mut look, &mut c, since + 11, false, false), (Strip::Perch, 11));
+        assert_eq!(strip(&mut look, &mut c, since + 12, true, false), (Strip::PerchTalk, 12));
         // la musique commence au milieu d'un tour : elle attend le début du suivant
         assert_eq!(strip(&mut look, &mut c, since + 20, false, true).0, Strip::Perch);
-        assert_eq!(strip(&mut look, &mut c, since + TOUR - 1, false, true).0, Strip::Perch);
+        // son dernier dessin (59), puis le premier de la musique : les deux boucles se raccordent là
+        assert_eq!(strip(&mut look, &mut c, since + TOUR - 1, false, true), (Strip::Perch, 59));
         assert_eq!(strip(&mut look, &mut c, since + TOUR, false, true), (Strip::PerchMusic, 0));
         assert!(look.is_grooving());
         // elle se met à parler : tout de suite
@@ -2716,7 +2903,8 @@ mod tests {
         assert_eq!(strip(&mut look, &mut c, since + 2 * TOUR, false, true), (Strip::PerchMusic, 0));
         // la musique s'arrête : elle finit son tour, puis revient à sa boucle
         assert_eq!(strip(&mut look, &mut c, since + 2 * TOUR + 30, false, false).0, Strip::PerchMusic);
-        assert_eq!(strip(&mut look, &mut c, since + 3 * TOUR, false, false).0, Strip::Perch);
+        assert_eq!(strip(&mut look, &mut c, since + 3 * TOUR - 1, false, false), (Strip::PerchMusic, 59));
+        assert_eq!(strip(&mut look, &mut c, since + 3 * TOUR, false, false), (Strip::Perch, 0));
         assert!(!look.is_grooving());
         // une image sautée (elle était cachée) ne la perd pas
         assert_eq!(strip(&mut look, &mut c, since + 7 * TOUR + 3, false, true).0, Strip::PerchMusic);
@@ -3721,9 +3909,13 @@ mod tests {
         let there = Vec2::new(2000.0, 900.0);
         c.set_on(Perch { spot: SPOT, feet: there });
         look.arrive(&mut c, 130);
-        let seated = at(&mut look, &mut c, 131, false, false);
+        // sa boucle de son début : le dessin 0 à l'image où elle arrive, puis le suivant
+        let seated = at(&mut look, &mut c, 130, false, false);
         assert_eq!(seated.drawing, Drawing::Perch(sheets::Cell { strip: Strip::Perch, index: 0 }));
         assert!((seat_line(&seated) - there).length() <= 1.0);
+        let next = at(&mut look, &mut c, 131, false, false);
+        assert_eq!(next.drawing, Drawing::Perch(sheets::Cell { strip: Strip::Perch, index: 1 }));
+        assert_eq!(next.rect, seated.rect, "au même endroit");
     }
 
     #[test]
@@ -5278,15 +5470,118 @@ mod tests {
         changes
     }
 
+    /// La boucle au repos, simulée pendant `seconds` à partir de l'image `from` : à chaque réveil
+    /// (un [`crate::pace::REST`] après le précédent, et, avec `aligned`, au début de chaque image où son
+    /// dessin peut changer : [`crate::pace::rest_wake`]), en retard de 0 à 1,5 ms comme un vrai
+    /// minuteur, elle avance et son dessin est relevé ; un dessin nouveau paraît au rafraîchissement
+    /// suivant d'un écran à 120 Hz (décalé de 3 ms). Rend combien de rafraîchissements chaque dessin
+    /// est resté à l'écran, et le nombre de réveils.
+    fn on_screen(look: &mut Look, c: &mut Capri, from: u64, seconds: f64, aligned: bool) -> (Vec<u64>, u64) {
+        use std::time::Duration;
+
+        let refresh = 1_000_000_000u128 / 120;
+        let phase = 3_000_000u128;
+        let start = crate::anim::frame_start(from);
+        let end = start + Duration::from_secs_f64(seconds);
+        let (mut t, mut wakes, mut last, mut shown) = (start, 0u64, None, Vec::new());
+        while t < end {
+            wakes += 1;
+            let frame = crate::anim::frame_at(t);
+            c.step(0.0, frame);
+            look.update(c, frame, false, false);
+            let picture = look.picture(c);
+            if last.is_some_and(|last| last != picture) {
+                // le premier rafraîchissement à partir de cet instant
+                shown.push((t.as_nanos() - phase).div_ceil(refresh) as u64);
+            }
+            last = Some(picture);
+            let next =
+                if aligned { crate::pace::rest_wake(t, look.changes()) } else { t + crate::pace::REST };
+            t = next + Duration::from_micros(wakes * 7919 % 1500);
+        }
+        (shown.windows(2).map(|pair| pair[1] - pair[0]).collect(), wakes)
+    }
+
+    #[test]
+    fn at_rest_each_drawing_stays_on_screen_the_same_time_and_asleep_she_wakes_no_more_than_needed() {
+        let all = |held: &[u64], refreshes: u64| !held.is_empty() && held.iter().all(|&n| n == refreshes);
+        // debout, éveillée : chaque dessin cinq rafraîchissements (41,7 ms), avec un dessin par image
+        let (mut look, mut c) = (dressed(true, true), capri(&dressed(true, true)));
+        at(&mut look, &mut c, 0, false, false);
+        let (held, wakes) = on_screen(&mut look, &mut c, 0, 4.0, true);
+        assert!(all(&held, 5), "{held:?}");
+        // les images 1 à 95 : 95 dessins nouveaux, 94 durées
+        assert_eq!(held.len(), 4 * 24 - 2);
+        // trois réveils par image : deux de repos, un au début de l'image (72 par seconde)
+        assert!((285..=290).contains(&wakes), "{wakes}");
+        // sans ce réveil, un pas de repos voit chaque début d'image en retard de 0 à 16,7 ms :
+        // ses dessins restaient 4 ou 6 rafraîchissements, 33 ou 50 ms
+        let (mut look, mut c) = (dressed(true, true), capri(&dressed(true, true)));
+        at(&mut look, &mut c, 0, false, false);
+        let (held, _) = on_screen(&mut look, &mut c, 0, 4.0, false);
+        assert!(held.contains(&4) && held.contains(&6), "{held:?}");
+
+        // assise, éveillée
+        let (mut look, mut c) = (dressed(true, true), capri(&dressed(true, true)));
+        land(&mut look, &mut c, 0);
+        let since = sheets::arriving().len() + 2;
+        at(&mut look, &mut c, since, false, false);
+        let (held, _) = on_screen(&mut look, &mut c, since, 4.0, true);
+        assert!(all(&held, 5), "assise : {held:?}");
+
+        // elle guette : sa boucle penchée, de même
+        for side in Side::ALL {
+            let mut look = dressed(true, true);
+            let mut c = capri(&look);
+            let mut frame = to_a_side(&mut look, &mut c, side);
+            while !look.is_here() || c.is_gliding() {
+                frame += 1;
+                glide(&mut look, &mut c, frame);
+                assert!(frame < 400, "{side:?}");
+            }
+            assert!(look.picture(&c).lean.is_some(), "{side:?}");
+            let (held, _) = on_screen(&mut look, &mut c, frame + 1, 4.0, true);
+            assert!(all(&held, 5), "guettant {side:?} : {held:?}");
+        }
+
+        // allongée, endormie : chaque dessin de son sommeil quinze rafraîchissements (125 ms), et
+        // la boucle ne se réveille au début d'une image que pour eux : 60 pas de repos et 8 dessins
+        // par seconde, au plus
+        let (mut look, mut c, frame) = lying();
+        assert!(look.doze(&mut c, frame));
+        at(&mut look, &mut c, frame + 1, false, false);
+        assert_eq!(look.changes(), Changes { since: frame, every: 3 });
+        let (held, wakes) = on_screen(&mut look, &mut c, frame + 1, 4.0, true);
+        assert!(all(&held, 15), "endormie allongée : {held:?}");
+        assert!(wakes <= 4 * (60 + 8), "endormie allongée : {wakes} réveils");
+        // debout, endormie : vingt rafraîchissements (166,7 ms), 6 dessins par seconde
+        let mut look = dressed(true, true);
+        look.offer(Wants { lying: false, sleeping: true });
+        look.dress_sleeping(Some(nap_masks()));
+        let mut c = capri(&look);
+        at(&mut look, &mut c, 10, false, false);
+        assert!(look.doze(&mut c, 10));
+        at(&mut look, &mut c, 11, false, false);
+        assert_eq!(look.changes(), Changes { since: 10, every: 4 });
+        let (held, wakes) = on_screen(&mut look, &mut c, 11, 4.0, true);
+        assert!(all(&held, 20), "endormie debout : {held:?}");
+        assert!(wakes <= 4 * (60 + 6), "endormie debout : {wakes} réveils");
+        // réveillée, de nouveau à chaque image
+        assert!(look.rouse(&mut c, 200));
+        assert_eq!(look.changes(), Changes::EVERY_FRAME);
+    }
+
     #[test]
     fn asleep_she_is_redrawn_less_often_than_awake() {
-        // allongée : éveillée, 12 dessins par seconde ; endormie, 8
+        // allongée : éveillée, 24 dessins par seconde, chacun de sa boucle (12 quand elle n'en montrait
+        // qu'un sur deux) ; endormie, 8, comme avant
         let (mut look, mut c, frame) = lying();
         let awake = changes(&mut look, &mut c, frame, 240, false);
         assert!(look.doze(&mut c, frame + 240));
         let asleep = changes(&mut look, &mut c, frame + 240, 240, false);
-        assert_eq!((awake, asleep), (119, 79));
-        // debout : éveillée, sa boucle et son flottement ; endormie, 6 dessins par seconde, sans flotter
+        assert_eq!((awake, asleep), (239, 79));
+        // debout : éveillée, sa boucle (24 par seconde) et son flottement ; endormie, 6 dessins par
+        // seconde, sans flotter, comme avant
         let mut look = dressed(true, true);
         look.offer(Wants { lying: false, sleeping: true });
         look.dress_sleeping(Some(nap_masks()));
@@ -5294,7 +5589,7 @@ mod tests {
         let awake = changes(&mut look, &mut c, 0, 240, false);
         assert!(look.doze(&mut c, 240));
         let asleep = changes(&mut look, &mut c, 240, 240, false);
-        assert_eq!((awake, asleep), (119, 59));
+        assert_eq!((awake, asleep), (239, 59));
     }
 
     #[test]
