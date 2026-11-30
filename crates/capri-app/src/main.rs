@@ -369,7 +369,7 @@ impl ApplicationHandler for App {
         self.handle_overlay(event_loop);
         if let Some(r) = self.running.as_mut() {
             if r.figure.look.is_gone() {
-                r.banner.listen_only();
+                r.banner.listen_only(&r.figure.look);
                 r.music.tick(Instant::now(), false); // cachée, elle ne se balance pas
                 // cachée, ses planches de repos sont lâchées comme ailleurs, une minute après
                 r.figure.sync_rests(&mut r.renderer, Instant::now());
@@ -1534,7 +1534,7 @@ impl Running {
         // en train de s'effacer, comme cachée, ou pendant une intro qu'elle joue : elle suit Claude
         // Code sans rien dire ; en train d'apparaître, ce qui attend son tour attend encore
         if self.figure.look.is_away() || self.intro.is_some() {
-            self.banner.listen_only();
+            self.banner.listen_only(&self.figure.look);
         } else {
             let look = &self.figure.look;
             let (here, still) = (look.is_here(), look.gesture().is_none());
@@ -1563,16 +1563,13 @@ impl Running {
         {
             self.entry_over(End::Played { shown: 0 });
         }
-        // Claude Code a fini son tour : debout et libre, elle sourit (une fois par minute au plus)
-        if self.banner.take_turn_end() && self.figure.look.cheer(&mut self.capri, self.frame) {
-            log::debug!("Claude Code a fini son tour : elle sourit");
-        }
-        // Claude Code attend une réponse de l'utilisateur : endormie, elle se réveille
-        if self.banner.take_awaiting() && self.figure.look.stir(&mut self.capri, self.frame) {
-            log::debug!("Claude Code attend une réponse : elle se réveille");
-        }
-        // sa vie : elle part d'elle-même ailleurs, ou y apparaît, effacée d'ici ; elle se repose
-        self.roam_step(seconds);
+        // Claude Code : une commande a échoué, elle encaisse ; il a fini son tour, elle sourit ; il
+        // attend une réponse, endormie, elle se réveille (`claude::react`), et sa vie la fait venir
+        let calls =
+            claude::react(self.banner.take_signals(), &mut self.figure.look, &mut self.capri, self.frame);
+        // sa vie : elle part d'elle-même ailleurs, ou y apparaît, effacée d'ici ; elle se repose ;
+        // Claude Code attend, elle vient près du curseur
+        self.roam_step(seconds, calls);
         // ses planches de repos : chargées si elle en veut, lâchées si elle n'en veut plus
         self.figure.sync_rests(&mut self.renderer, now);
         // « Voir une intro » : effacée, la suite se joue
@@ -1621,7 +1618,7 @@ impl Running {
     /// là : rien au-dessus de sa tête (son bandeau suit Claude Code sans rien dessiner), ni sa
     /// fenêtre suivie, ni sa vie, ni la musique.
     fn intro_tick(&mut self, now: Instant) {
-        self.banner.listen_only();
+        self.banner.listen_only(&self.figure.look);
         self.music.tick(now, false);
         let frame = self.frame;
         let Some(view) = self.intro.as_mut().and_then(|showing| showing.film.as_mut()) else { return };
@@ -1754,13 +1751,14 @@ impl Running {
     /// Un pas de sa vie, à l'instant `now`, après son dessin : changer de place si c'est le moment
     /// (ou qu'on le lui a demandé) et que rien ne la retient, ou apparaître là où elle allait. Ce
     /// qu'elle a à en dire passe par son bandeau.
-    fn roam_step(&mut self, now: f64) {
+    fn roam_step(&mut self, now: f64, calls: capri_core::summon::Calls) {
         let hovered = self.cursor.is_some_and(|c| self.is_over(c));
         // on se parle, le curseur sur elle, quelque chose à dire ou à montrer (`BannerView::busy`)
         let busy = self.banner.busy(self.frame, self.overlay.input_is_open(), hovered);
         let mut desk =
             roam_view::Desk { perch: &mut self.perch, overlay: &self.overlay, now, cursor: self.cursor };
-        let said = self.roam.step(&mut self.figure.look, &mut self.capri, &mut desk, busy, now, self.frame);
+        let said =
+            self.roam.step(&mut self.figure.look, &mut self.capri, &mut desk, busy, calls, now, self.frame);
         if let Some((text, tone)) = said {
             self.banner.notify(text, tone);
         }
@@ -1905,7 +1903,7 @@ impl Running {
             Scene::Her(picture, _) => Some(picture),
             Scene::Intro(_) => None,
         };
-        let glitched = now.is_some_and(|picture| picture.glitch.is_some());
+        let glitched = now.is_some_and(Picture::glitched);
         if figure::glitch_over(std::mem::replace(&mut self.glitched, glitched), now) {
             // elle est à l'écran : ils sont lâchés sans attendre la carte graphique (`trim`, mesuré
             // à quelques dizaines de microsecondes), jamais `settle`, qui l'attendrait

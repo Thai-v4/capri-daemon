@@ -587,7 +587,9 @@ de derrière le côté d'une fenêtre.
 - **les clics** : seul ce qui se voit d'elle les attrape ; sa partie cachée laisse passer le
   clic vers la fenêtre. La prendre la redresse sous ton curseur, sans saut ;
 - **ce qu'elle n'y fait pas** : ni geste (un clic bref n'y fait rien), ni repos. Ses gestes
-  viennent de son ancien dessin, qui ne s'aligne pas sur cette pose ;
+  viennent de son ancien dessin, qui ne s'aligne pas sur cette pose. Seul le glitch d'une
+  erreur de Claude Code s'y joue, depuis le quatorzième lot : il est calculé sur son dessin
+  du moment ;
 - **les cases** : il faut « S'asseoir sur les fenêtres » et « Vivre sa vie » cochées ; elle n'y
   va jamais parce qu'on la lâche sur un côté.
 
@@ -701,6 +703,65 @@ assise quand on la ramenait, une attente de la carte graphique à chaque fin de 
 fixes rendues et regardées ; **pas encore regardé en mouvement** : la liste est dans « État de
 validation ».
 
+### Elle vient te chercher, et elle encaisse les erreurs de Claude Code
+
+Le quatorzième lot, demandé le 30 novembre 2026 (deux idées de mochiiwuff/capri-desktop,
+réécrites). Il ne se voit qu'avec Claude Code branché sur elle (« Réglages… », onglet « Claude
+Code »).
+
+**Elle vient te chercher.** Quand Claude Code attend ta réponse (une permission, une question,
+un plan à valider, ou il t'attend depuis un moment) :
+
+- **elle vient se tenir debout à côté du curseur, jamais dessous**, par son trajet ordinaire,
+  dans un glitch : à sa droite d'abord, à sa gauche près du bord droit de l'écran, entière dans
+  la part libre de l'écran ;
+- **seulement si l'attente dure** : elle ne part que si Claude Code attend encore deux secondes
+  après t'avoir appelé. Une permission accordée tout de suite ne la dérange pas ;
+- **elle y reste tant qu'il attend**, cinq minutes au plus, sans être timide ; ensuite elle
+  reprend sa vie, après une attente ordinaire ;
+- **pas de va-et-vient** : déjà près du curseur, elle ne bouge pas ; jamais plus d'une venue par
+  minute, même si les demandes s'enchaînent ou que plusieurs sessions attendent ;
+- **si tu la poses ailleurs, la caches ou l'envoies ailleurs pendant qu'il attend**, elle
+  n'insiste pas : elle ne revient pas tant que cette attente dure, cinq minutes au plus ;
+- **elle ne vient pas** cachée, tenue ou lancée, pendant qu'on se parle (micro, sa parole,
+  champ de saisie), pendant une intro, avec « Vivre sa vie » décochée, ni quand le curseur est
+  sur un autre écran. Endormie, elle se réveille tout de suite, comme avant, et vient si
+  l'attente dure ;
+- **appelée pendant qu'elle change de place**, elle vient une fois arrivée ;
+- la musique ne la retient pas : elle quitte son bord pour venir.
+
+**Elle encaisse.** Quand une commande de Claude Code échoue dans ta session principale :
+
+- **un gros glitch passe sur son dessin du moment**, une demi-seconde : debout, assise,
+  allongée ou en train de guetter. Calculé à l'affichage, comme les autres ; rien ne s'arrête
+  dessous, et elle ne disparaît jamais ;
+- **au plus un toutes les dix secondes** ;
+- **rien** quand c'est toi qui interromps la commande, quand elle échoue dans un sous-agent,
+  quand elle est endormie (cela ne la réveille pas), cachée, tenue, en chemin, ou pendant qu'on
+  se parle.
+
+De l'événement, elle ne lit rien de plus qu'avant : ni la question posée, ni l'erreur, ni la
+commande. Son journal dit seulement ce qu'elle décide (« une commande a échoué : elle
+encaisse », « Claude Code attend : elle vient près du curseur »).
+
+Limites connues :
+
+- une permission accordée : Claude Code ne le signale pas, elle reste donc jusqu'à la fin de la
+  commande, cinq minutes au plus ;
+- une permission laissée sans réponse par Échap : elle reste cinq minutes ;
+- une commande qui sort en erreur sans que ce soit grave (une recherche sans résultat, par
+  exemple) compte comme une erreur ;
+- un second écran n'a jamais été essayé pour de vrai ;
+- des coéquipiers lancés comme des sessions à part comptent comme ta session principale ;
+- quand elle guette, une bande décalée par le glitch peut sortir un instant de la part d'elle
+  cachée derrière la fenêtre.
+
+Écrit et testé sans écran le 30 novembre 2026, relu à part puis corrigé (un appel perdu s'il
+arrivait pendant un de ses trajets ; un aller-retour en dix secondes quand l'attente finissait
+pendant qu'elle venait ; et le délai de deux secondes, ajouté alors), images fixes du glitch rendues et regardées, et les deux réactions
+passées une fois dans la vraie app avec de faux événements ; **ni regardé en mouvement, ni
+essayé dans une vraie session de Claude Code** : la liste est dans « État de validation ».
+
 ### Son rythme : ce qu'elle fait d'elle-même, et quand
 
 Tout ce qui suit, elle le fait sans qu'on le lui demande. Les durées sont tirées au sort entre
@@ -752,6 +813,8 @@ la fenêtre en 0,6 s (`body::GLIDE`).
 | son clignement à glitch | le dernier des quatre, une fois toutes les 20 s | `look::GLITCHY_BLINK` |
 | assise, un éclat de glitch | 1 à 4 minutes après le précédent | `FIDGET` |
 | elle sourit quand Claude Code finit son tour | une fois par minute au plus, jamais pendant qu'on se parle | `look::CHEER_EVERY` |
+| un gros glitch quand une commande de Claude Code échoue | une fois toutes les dix secondes au plus, jamais endormie | `look::JOLT_EVERY` |
+| elle vient à côté du curseur quand Claude Code attend ta réponse | si l'attente dure deux secondes ; une fois par minute au plus ; elle reste cinq minutes au plus | `summon::WAITS_AT_LEAST`, `COME_EVERY`, `WAIT_LONGEST` |
 | assise, elle se balance | tant qu'un lecteur connu (Spotify, Musique) annonce qu'il joue | « Se balancer sur la musique » |
 
 **Son repos** (case « Vivre sa vie » ; tranquille veut dire : ni clic, ni prise, ni conversation, et, assise, pas de musique)
@@ -765,8 +828,8 @@ la fenêtre en 0,6 s (`body::GLIDE`).
 | debout, immobile et tranquille | elle s'endort debout après 10 à 20 minutes | `STAND_DOZE_AFTER` |
 | allongée d'affilée | jamais plus d'une heure | `LIE_LONGEST` |
 
-Un clic, une prise, lui parler, ou Claude Code qui attend ta réponse la réveillent. Elle ne se
-repose pas quand elle guette.
+Un clic, une prise, lui parler, ou Claude Code qui attend ta réponse la réveillent (et, si son
+attente dure, elle vient alors près du curseur). Elle ne se repose pas quand elle guette.
 
 ## Jalon 4 : lui parler
 
@@ -1774,9 +1837,9 @@ Règle : tout ce qui peut être testé sans écran va dans `capri-core`, `capri-
 
 Vérifié automatiquement :
 
-- formatage, `clippy -D warnings` et 936 tests sur **macOS Apple Silicon** (le 24 novembre 2026 ;
-  935 en version optimisée, un essai de la répétition de la musique n'existant qu'en version de
-  débogage ; plus 34 qui ne
+- formatage, `clippy -D warnings` et 975 tests sur **macOS Apple Silicon** (le 30 novembre 2026 ;
+  974 en version optimisée, un essai de la répétition de la musique n'existant qu'en version de
+  débogage ; plus 36 qui ne
   tournent qu'à la main : ils écrivent des images ou dessinent sur la vraie carte graphique,
   lisent un vrai `settings.json`, touchent au vrai trousseau, créent de vraies voix et un vrai
   moteur audio, sans bruit, lisent la vraie liste des fenêtres, guettent une annonce d'essai
@@ -2608,6 +2671,38 @@ d'après son journal, et aucun de ces points n'a été confirmé un par un). Il 
 11. **« La faire taire » pendant l'intro** : l'intro continue, et elle ne dit pas bonjour ensuite ;
 12. **les dix phrases de bonjour** : dire si le ton lui va, et lesquelles retirer.
 
+**Claude Code l'appelle, et elle encaisse ses erreurs : à regarder dans une vraie session**
+(écrit et testé sans écran le 30 novembre 2026 ; rien n'a encore été vu en mouvement, ni essayé
+avec un vrai Claude Code). Claude Code branché sur elle par « Réglages… » :
+
+1. **une demande de permission laissée deux secondes** : elle se défait dans un glitch et
+   apparaît debout à droite du curseur (à gauche près du bord droit), entière, pas dessous ;
+   son journal dit ce qu'elle a fait ;
+2. **une permission accordée tout de suite** : elle ne bouge pas ;
+3. **elle reste tant que Claude Code attend**, puis repart 30 s à 2 minutes après ; une
+   permission accordée pour une commande longue : elle reste jusqu'à la fin de la commande,
+   cinq minutes au plus (gênant ?) ;
+4. **une question, la sortie du mode plan**, et Claude Code qui t'attend depuis une minute :
+   elle vient aussi (trop souvent ?) ;
+5. **une rafale de permissions, ou deux sessions qui attendent** : une venue par minute au
+   plus, et rien si le curseur est déjà près d'elle ;
+6. **pendant l'attente, la poser ailleurs**, « Changer de place », la cacher puis la montrer :
+   elle n'y revient pas ;
+7. **Échap à une permission** : elle part au plus tard au bout de cinq minutes ;
+8. **elle ne vient pas** pendant qu'on lui parle, champ de saisie ouvert, cachée, pendant
+   l'intro, ni « Vivre sa vie » décochée ; endormie, elle se réveille et vient ; assise sur la
+   musique, elle vient ;
+9. **une commande qui échoue** (`false`, par exemple) : le glitch debout, assise, sur la
+   musique, allongée et quand elle guette (la coupe au bord tient-elle ? des bandes sortent-elles
+   de derrière la fenêtre ?) ; endormie, rien ;
+10. **une commande interrompue par Échap, ou qui échoue dans un sous-agent** : rien ; plusieurs
+    erreurs de suite : un glitch toutes les dix secondes au plus ;
+11. **appelée pendant qu'elle change de place** : elle vient une fois arrivée ; **le curseur
+    sur un second écran** : elle ne vient pas ; **le curseur sur la barre des menus** : elle
+    vient dessous, et flotte sans toucher la barre ;
+12. **à l'œil** : la violence du glitch et sa demi-seconde, le côté où elle regarde quand elle
+    arrive près du curseur, et si deux secondes d'attente sont le bon délai.
+
 **Sa téléportation dans un glitch : à regarder à la main** (écrit et testé sans écran le 30
 novembre 2026 ; rien n'a encore été vu en mouvement) :
 
@@ -3007,9 +3102,11 @@ Points à surveiller :
    sans écran le 30 novembre 2026 ; reste à regarder en mouvement). Avant de publier la 0.3.0,
    décidé le 29 et le 30 novembre 2026, dans cet ordre : ~~guetter depuis les bords de l'écran et
    se retirer quand la souris approche~~ (écrit et testé sans écran le 30 novembre 2026 ; reste
-   à regarder en mouvement) ; ~~se téléporter dans un glitch~~ (de même, le même jour) ; venir te chercher quand
-   Claude Code attend, et encaisser ses erreurs ; se tourner des deux côtés ; bouger avec son
-   élan ; la caresser.
+   à regarder en mouvement) ; ~~se téléporter dans un glitch~~ (de même, le même jour) ; ~~venir
+   te chercher quand Claude Code attend, et encaisser ses erreurs~~ (de même, le même jour ; pas
+   encore essayé dans une vraie session de Claude Code) ; bouger avec son élan ; la caresser ;
+   se tourner des deux côtés (en attente d'une décision : les planches retournées de son artiste
+   sont faites pour être affichées en miroir, ce que ce projet s'interdit aujourd'hui).
 
 ## Licence
 

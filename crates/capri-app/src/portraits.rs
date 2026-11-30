@@ -503,6 +503,172 @@ fn teleport_portraits() {
     save(&dir, "teleport-dessin-d-avant.png", &sheet, sheet_size);
 }
 
+/// Combien de pixels de `image` diffèrent de `background` (ce qui se voit d'elle).
+fn drawn_pixels(image: &[u8], background: &[u8]) -> usize {
+    image.as_chunks::<4>().0.iter().zip(background.as_chunks::<4>().0).filter(|(a, b)| a != b).count()
+}
+
+/// Elle encaisse une erreur de Claude Code (le lot 14), par le vrai code (`look::Look::jolt`,
+/// `figure::with_glitch`) et la vraie carte graphique : debout (`erreur-debout.png`), assise sur une
+/// fenêtre (`erreur-assise.png`), allongée sur son bord (`erreur-allongee.png`), et guettant de
+/// derrière le côté gauche et le côté droit d'une fenêtre (`erreur-guette-gauche.png`,
+/// `erreur-guette-droite.png`) ; sur chaque ligne : elle juste avant, les six dessins du glitch (un
+/// toutes les deux images), puis elle juste après. Et, en grand, chacun de ses dessins debout
+/// (`erreur-debout-<n>.png`), à côté du premier dessin de sa téléportation, pour comparer
+/// (`erreur-et-teleportation.png`). Vérifie aussi, sur les images rendues : chaque dessin du glitch
+/// n'est pas son dessin sans glitch au même instant ; elle ne disparaît pas (au moins les trois quarts
+/// de ce qui se voit d'elle sans lui) ; fini, elle est exactement comme sans lui ; guettant, rien d'elle
+/// derrière la fenêtre.
+#[test]
+#[ignore = "écrit des images PNG dans CAPRI_PORTRAITS_DIR, avec les vraies planches et la vraie carte graphique"]
+fn jolt_portraits() {
+    let _shared = together();
+    use capri_core::intro::glitch::{HIT, JOLT_BANDS};
+    use capri_core::look::{Gesture, Rest, Way};
+    use capri_core::perch::{self, Seen, Side};
+
+    let dir = directory();
+    let frames = HIT.frames();
+    // une ligne : elle juste avant, les dessins du glitch, elle juste après ; `from` : l'image où il
+    // commence
+    let row = |scene: &mut Scene, c: &mut Capri, window: Option<Rect>, from: u64, what: &str| {
+        let empty = scene.render(window, &[]);
+        let before = step(scene, c, from - 1);
+        let mut row = vec![scene.render(window, &[before])];
+        assert!(scene.figure.look.jolt(c, from), "{what} : elle encaisse");
+        let mut most = 0;
+        for frame in (from..from + frames).step_by(2) {
+            let picture = step(scene, c, frame);
+            let jolt = picture.jolt.unwrap_or_else(|| panic!("{what}, image {frame} : pas de glitch"));
+            assert_eq!(jolt.drawing as u64, (frame - from) / 2);
+            let screen = Rect::new(Vec2::ZERO, Vec2::new(scene.size.0 as f32, scene.size.1 as f32));
+            most = most.max(scene.figure.layers(&picture, screen).len());
+            let image = scene.render(window, &[picture]);
+            let plain = scene.render(window, &[Picture { jolt: None, ..picture }]);
+            assert_ne!(image, plain, "{what}, image {frame} : pas son dessin tel quel");
+            let (seen, whole) = (drawn_pixels(&image, &empty), drawn_pixels(&plain, &empty));
+            assert!(seen * 4 >= whole * 3, "{what}, image {frame} : {seen} pixels d'elle sur {whole}");
+            if let Some(lean) = picture.lean {
+                // rien d'elle derrière la fenêtre : ces pixels-là sont ceux de la scène sans elle
+                let (w, h) = scene.size;
+                for y in 0..h {
+                    for x in 0..w {
+                        if !lean.shows(Vec2::new(x as f32 + 0.5, y as f32 + 0.5)) {
+                            let at = ((y * w + x) * 4) as usize;
+                            assert_eq!(
+                                image[at..at + 4],
+                                empty[at..at + 4],
+                                "{what}, image {frame} : en ({x}, {y})"
+                            );
+                        }
+                    }
+                }
+            }
+            row.push(image);
+        }
+        assert!(most <= 3 * JOLT_BANDS, "{most} dessins");
+        let after = step(scene, c, from + frames);
+        assert!(after.jolt.is_none() && scene.figure.look.gesture().is_none(), "{what} : fini");
+        row.push(scene.render(window, &[after]));
+        println!("{what} : au plus {most} dessins pour une image de son glitch");
+        row
+    };
+
+    // debout, et, pour comparer, le premier dessin de sa téléportation au même instant de sa boucle
+    let size = (520, 820);
+    let mut scene = Scene::new(size, HEIGHT);
+    assert!(scene.figure.look.has_stand(), "il faut ses planches debout");
+    scene.figure.look.set_seed(0x5eed_0014);
+    let mut c = capri(&scene.figure, size, Vec2::new(300.0, 760.0));
+    let standing = row(&mut scene, &mut c, None, 40, "debout");
+    for (index, image) in standing[1..=HIT.len() as usize].iter().enumerate() {
+        save(&dir, &format!("erreur-debout-{}.png", index + 1), image, size);
+    }
+    let (sheet, sheet_size) = contact(&standing, size, standing.len());
+    save(&dir, "erreur-debout.png", &sheet, sheet_size);
+    let mut twin = Scene::new(size, HEIGHT);
+    twin.figure.look.set_seed(0x5eed_0014);
+    let mut t = capri(&twin.figure, size, Vec2::new(300.0, 760.0));
+    step(&mut twin, &mut t, 39);
+    assert!(twin.figure.look.travel(&mut t, 40, Way::Glitch));
+    let teleport = step(&mut twin, &mut t, 40);
+    let compared = [standing[1].clone(), twin.render(None, &[teleport])];
+    let (sheet, sheet_size) = contact(&compared, size, 2);
+    save(&dir, "erreur-et-teleportation.png", &sheet, sheet_size);
+
+    // assise, sur une fenêtre
+    let window = Rect::new(Vec2::new(20.0, 520.0), Vec2::new(480.0, 300.0));
+    let mut scene = Scene::new(size, HEIGHT);
+    assert!(scene.figure.look.has_perch(), "il faut ses planches assises");
+    scene.figure.look.set_seed(0x5eed_0015);
+    let mut c = perched(&mut scene, window, Vec2::new(300.0, window.min.y), 0);
+    let since = sheets::arriving().len() + 30;
+    let seated = row(&mut scene, &mut c, Some(window), since, "assise");
+    let (sheet, sheet_size) = contact(&seated, size, seated.len());
+    save(&dir, "erreur-assise.png", &sheet, sheet_size);
+
+    // allongée, sur son bord
+    let size = (900, 900);
+    let mut scene = Scene::new(size, HEIGHT);
+    scene.figure.offer_rests(crate::figure::Rests {
+        lying: assets::rest::lying(),
+        sleeping: assets::rest::sleeping(),
+    });
+    assert!(scene.figure.look.offered().lying, "il faut sa pose allongée");
+    scene.figure.look.set_room_to_lie(true);
+    scene.figure.look.set_seed(0x5eed_0016);
+    let window = Rect::new(Vec2::new(60.0, 480.0), Vec2::new(800.0, 420.0));
+    let mut c = perched(&mut scene, window, Vec2::new(640.0, window.min.y), 0);
+    let since = sheets::arriving().len() + 30;
+    step(&mut scene, &mut c, since);
+    assert!(!scene.figure.look.lie_down(&mut c, since), "pas encore chargée");
+    load_rests(&mut scene);
+    assert!(scene.figure.look.lie_down(&mut c, since));
+    let lain = since + Gesture::LieGlitch.frames() + 20;
+    step(&mut scene, &mut c, lain - 2);
+    assert_eq!(scene.figure.look.rest(), Rest::Lying);
+    let lying = row(&mut scene, &mut c, Some(window), lain, "allongée");
+    let (sheet, sheet_size) = contact(&lying, size, lying.len());
+    save(&dir, "erreur-allongee.png", &sheet, sheet_size);
+
+    // guettant, de chaque côté : coupée au bord comme elle (une scène chacun : pas plus d'une erreur
+    // encaissée en dix secondes)
+    let screen = Rect::new(Vec2::ZERO, Vec2::new(size.0 as f32, size.1 as f32));
+    for side in Side::ALL {
+        let mut scene = Scene::new(size, HEIGHT);
+        scene.figure.look.set_seed(0x5eed_0017);
+        let look = &scene.figure.look;
+        let (Some(lurking), Some(fit)) = (look.lurk_stature(), look.lurk_fit()) else {
+            panic!("il faut ses planches debout")
+        };
+        let window = match side {
+            Side::Left => Rect::new(Vec2::new(450.0, 24.0), Vec2::new(430.0, 860.0)),
+            Side::Right => Rect::new(Vec2::new(20.0, 24.0), Vec2::new(430.0, 860.0)),
+        };
+        let seen = [Seen { id: 1, rect: window }];
+        let flank = perch::flanks(&seen, screen, lurking)
+            .into_iter()
+            .find(|flank| flank.side == side)
+            .expect("un côté où elle tient");
+        let mut c = capri(&scene.figure, size, Vec2::new(450.0, 820.0));
+        c.lurk_on(flank.at((flank.lo + flank.hi) / 2.0), fit);
+        c.emerge();
+        let mut frame = 0;
+        while c.is_gliding() {
+            c.step(1.0 / 24.0, frame);
+            scene.figure.look.update(&mut c, frame, false, false);
+            frame += 1;
+        }
+        let name = match side {
+            Side::Left => "gauche",
+            Side::Right => "droite",
+        };
+        let leaning = row(&mut scene, &mut c, Some(window), 960, &format!("guettant, {name}"));
+        let (sheet, sheet_size) = contact(&leaning, size, leaning.len());
+        save(&dir, &format!("erreur-guette-{name}.png"), &sheet, sheet_size);
+    }
+}
+
 /// Sur la vraie carte graphique : sans planches, ou si la carte graphique les refuse, c'est son
 /// dessin d'avant qui est dessiné, debout comme posée, sans planter.
 #[test]

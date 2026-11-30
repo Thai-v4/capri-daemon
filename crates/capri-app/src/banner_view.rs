@@ -151,15 +151,17 @@ impl BannerView {
         }
     }
 
-    /// Quand Capri est cachée, ou s'efface : continuer à suivre Claude Code, sans rien dessiner.
-    /// Elle ne parle pas dans le vide : ce qu'elle disait attend son retour.
-    pub fn listen_only(&mut self) {
+    /// Quand Capri est cachée, ou s'efface (`look` : où elle en est) : continuer à suivre Claude
+    /// Code, sans rien dessiner. Elle ne parle pas dans le vide : ce qu'elle disait attend son retour.
+    pub fn listen_only(&mut self, look: &capri_core::look::Look) {
         if let Some(feed) = &mut self.feed {
             feed.pump();
-            // une fin de tour pendant qu'elle n'est pas là ne la fera pas sourire à son retour, et
-            // Claude Code qui attendait ne la réveillera pas à son retour (elle n'était pas endormie)
-            feed.take_turn_end();
-            feed.take_awaiting();
+            // une fin de tour pendant qu'elle n'est pas là ne la fera pas sourire à son retour, une
+            // commande qui a échoué ne la fera pas encaisser ; Claude Code qui l'appelle pendant
+            // qu'elle change de place (`Look::is_traveling` : son propre trajet, jamais cachée ni pour
+            // une intro) la fera venir près du curseur une fois là (`capri_core::summon`) ; cachée,
+            // non : elle reste cachée, et montrée de nouveau elle ne vient pas pour un appel d'avant
+            feed.forget_signals(look.is_traveling());
         }
         self.chat.pump();
         self.pump_ear();
@@ -405,16 +407,10 @@ impl BannerView {
         self.refresh = true;
     }
 
-    /// La session principale de Claude Code a-t-elle fini son tour depuis le dernier appel (voir
-    /// `Feed::take_turn_end`) ? Rendu une seule fois.
-    pub fn take_turn_end(&mut self) -> bool {
-        self.feed.as_mut().is_some_and(Feed::take_turn_end)
-    }
-
-    /// Claude Code attend-il une réponse de l'utilisateur depuis le dernier appel (voir
-    /// `Feed::take_awaiting`) ? Rendu une seule fois.
-    pub fn take_awaiting(&mut self) -> bool {
-        self.feed.as_mut().is_some_and(Feed::take_awaiting)
+    /// Ce que Claude Code a fait depuis le dernier appel, et s'il attend encore l'utilisateur (voir
+    /// `Feed::take_signals`) ; rien sans canal.
+    pub fn take_signals(&mut self) -> crate::claude::Signals {
+        self.feed.as_mut().map(Feed::take_signals).unwrap_or_default()
     }
 
     /// Bouge-t-elle les lèvres (voir `Chat::is_talking`) ?
@@ -717,5 +713,171 @@ mod tests {
         assert!(view.busy(0, false, false).showing, "la ligne de Claude Code l'attend");
         drop(view);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Un canal neuf, au chemin court, propre à cet essai.
+    fn channel(name: &str) -> (capri_ipc::Endpoint, std::path::PathBuf) {
+        let mut base = std::env::temp_dir();
+        if cfg!(unix) && base.as_os_str().len() > 55 {
+            base = std::path::PathBuf::from("/tmp");
+        }
+        let dir = base.join(format!("capri-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let endpoint =
+            capri_ipc::Endpoint::at(dir.join(if cfg!(windows) { "hook-pipe.txt" } else { "hook.sock" }));
+        (endpoint, dir)
+    }
+
+    /// Un bureau sans fenêtres, le curseur en `cursor`.
+    struct Bare {
+        cursor: Option<Vec2>,
+    }
+
+    impl capri_core::roam::World for Bare {
+        fn screen(&self) -> Rect {
+            Rect::new(Vec2::ZERO, Vec2::new(3024.0, 1964.0))
+        }
+        fn cursor(&self) -> Option<Vec2> {
+            self.cursor
+        }
+        fn work_area(&self) -> Option<Rect> {
+            None
+        }
+        fn perch_allowed(&self) -> bool {
+            false
+        }
+        fn seen(&mut self, _stature: capri_core::perch::Stature) -> Option<Vec<capri_core::perch::Seen>> {
+            None
+        }
+        fn recheck(
+            &mut self,
+            _capri: &mut capri_core::Capri,
+            _stature: capri_core::perch::Stature,
+            _lurking: Option<capri_core::perch::LurkStature>,
+        ) {
+        }
+    }
+
+    /// Capri debout, là, en bas à droite, avec ses planches debout (masques pleins).
+    fn her() -> (capri_core::look::Look, capri_core::Capri) {
+        use capri_core::look::{Look, Moves, Wardrobe};
+        use capri_core::sheets::{self, stand};
+        let full =
+            |w: u32, h: u32| capri_core::AlphaMask::from_rgba(w, h, &vec![255; (w * h * 4) as usize], 96, 0);
+        let wardrobe = Wardrobe {
+            cutout: full(220, 420),
+            stand: Some(full(stand::CELL_WIDTH, sheets::CELL_HEIGHT)),
+            perch: None,
+            life: None,
+            moves: Moves::default(),
+        };
+        let look = Look::new(wardrobe, 600.0);
+        let screen = Rect::new(Vec2::ZERO, Vec2::new(3024.0, 1964.0));
+        let mut capri = capri_core::Capri::new(look.standing_size(), screen, Vec2::new(2400.0, 1200.0));
+        capri.set_feet(look.standing_feet());
+        capri.step(0.0, 0);
+        (look, capri)
+    }
+
+    /// Un pas de l'app (`Running::tick`, `App::about_to_wait`), à l'image `frame` ; rend ce que
+    /// Claude Code lui a fait faire.
+    fn tick(
+        view: &mut BannerView,
+        roam: &mut crate::roam_view::RoamView,
+        desk: &mut Bare,
+        look: &mut capri_core::look::Look,
+        capri: &mut capri_core::Capri,
+        frame: u64,
+    ) -> crate::claude::Signals {
+        capri.step(1.0 / 24.0, frame);
+        if look.is_gone() {
+            // cachée : la boucle ne fait pas de pas
+            view.listen_only(look);
+            return crate::claude::Signals::default();
+        }
+        if look.is_away() {
+            view.listen_only(look);
+        } else if let Some(feed) = view.feed.as_mut() {
+            feed.pump();
+        }
+        look.update(capri, frame, false, false);
+        let signals = view.take_signals();
+        let calls = crate::claude::react(signals, look, capri, frame);
+        let now = frame as f64 / 24.0;
+        roam.step(look, capri, desk, capri_core::roam::Busy::default(), calls, now, frame);
+        signals
+    }
+
+    /// Claude Code l'appelle pendant qu'elle est en chemin vers une autre place (elle ne fait que
+    /// s'effacer et réapparaître : `Look::is_away`), ou pendant qu'elle est cachée ; l'app fait ce
+    /// qu'elle fait (`Running::tick`, `App::about_to_wait`) : `listen_only` tant qu'elle est partie ou
+    /// s'efface, sinon le suivi relevé, puis `take_signals`, `claude::react` et sa vie
+    /// (`RoamView::step`). En chemin, l'appel lui parvient une fois là, et elle vient près du curseur ;
+    /// cachée, il est oublié, et montrée de nouveau elle ne vient pas. Une erreur et une fin de tour
+    /// arrivées pendant ce temps sont oubliées dans les deux cas.
+    #[test]
+    fn a_call_on_her_way_reaches_her_once_there_but_hidden_it_is_forgotten() {
+        use capri_claude::protocol::{Event, Message, VERSION};
+        use capri_core::look::Way;
+
+        use crate::roam_view::RoamView;
+
+        for hidden in [false, true] {
+            let (endpoint, dir) = channel(if hidden { "cachee" } else { "en-chemin" });
+            let mut view = quiet(Some(Feed::start_at(endpoint.clone()).expect("le canal s'ouvre")));
+            let (mut look, mut capri) = her();
+            let mut roam = RoamView::new(true, false, 7);
+            let cursor = Vec2::new(600.0, 500.0);
+            let mut desk = Bare { cursor: Some(cursor) };
+            let mut frame = 24;
+            if hidden {
+                look.vanish(&mut capri, frame);
+                assert!(look.is_hidden());
+            } else {
+                assert!(look.travel(&mut capri, frame, Way::Glitch));
+            }
+            let send = |event: Event| {
+                let message =
+                    Message { v: VERSION, session: "s".into(), cwd: None, at_ms: 1, agent: None, event };
+                capri_ipc::send_line(&endpoint, &message.encode().unwrap(), Duration::from_secs(2)).unwrap();
+            };
+            send(Event::ToolFailed {
+                tool: "Bash".into(),
+                id: None,
+                error: None,
+                interrupted: false,
+                duration_ms: None,
+            });
+            send(Event::TurnEnd { said: None });
+            send(Event::NeedsPermission { tool: "Bash".into(), summary: None });
+            // jusqu'à ce que l'appel soit relevé (le suivi le dit en attente)
+            let started = Instant::now();
+            let seen = loop {
+                frame += 1;
+                let signals = tick(&mut view, &mut roam, &mut desk, &mut look, &mut capri, frame);
+                if signals.waiting || (hidden && view.take_signals().waiting) {
+                    break signals;
+                }
+                assert!(started.elapsed() < Duration::from_secs(5), "les messages n'arrivent pas");
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            // ni l'erreur ni la fin du tour ; l'appel, seulement en chemin
+            assert!(!seen.failed && !seen.turn_end, "{seen:?}");
+            assert_eq!(seen.called, !hidden, "{seen:?}");
+            if hidden {
+                look.appear(&mut capri, frame);
+                roam.came_back(frame as f64 / 24.0, &capri);
+            }
+            for _ in 0..24 * 6 {
+                frame += 1;
+                tick(&mut view, &mut roam, &mut desk, &mut look, &mut capri, frame);
+            }
+            let close = capri_core::summon::near(look.visible(&capri), cursor, 600.0);
+            assert_eq!(close, !hidden, "cachée {hidden} : elle en {:?}", capri.feet());
+            assert!(look.is_here());
+            drop(view);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 }

@@ -106,6 +106,11 @@ const FLOAT: [(f32, u32); 10] = [
     (-0.019, 6),
 ];
 
+/// Au plus haut de son flottement, elle monte de tant de la hauteur de son image (le plus haut de
+/// [`FLOAT`] ; un essai le vérifie) : la place qu'il lui faut au-dessus d'elle, avant l'arrondi de sa
+/// pose au pixel (`crate::summon`).
+pub const FLOAT_RISE: f32 = 0.019;
+
 /// Combien de dessins de « boil » tournent (un nouveau toutes les deux images).
 const BOIL_DRAWINGS: u64 = 3;
 /// En dessous de cette vitesse au lâcher (hauteurs par seconde), elle reste où on la pose.
@@ -828,6 +833,12 @@ impl Capri {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn her_float_rises_at_most_float_rise_of_her_image() {
+        let highest = FLOAT.iter().map(|&(y, _)| -y).fold(0.0f32, f32::max);
+        assert_eq!(highest, FLOAT_RISE);
+    }
 
     fn capri() -> Capri {
         let screen = Rect::new(Vec2::ZERO, Vec2::new(1920.0, 1080.0));

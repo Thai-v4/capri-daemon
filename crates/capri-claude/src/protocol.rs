@@ -239,6 +239,15 @@ impl Message {
         }
     }
 
+    /// Une commande (un outil) de Claude Code vient-elle d'échouer dans la session principale, et
+    /// pas parce que l'utilisateur l'a interrompue ? Un `PostToolUseFailure` (jamais un tour arrêté sur
+    /// une erreur d'API, `StopFailure`) sans `is_interrupt`, hors d'un sous-agent ou d'un coéquipier :
+    /// la même règle que pour la fin de tour et le miroir (`hook_input::in_an_agent`). Capri encaisse
+    /// alors (voir `capri-app`) ; rien d'autre de l'événement n'en est gardé (ni l'erreur, ni l'outil).
+    pub fn fails_in_main_session(&self) -> bool {
+        matches!(self.event, Event::ToolFailed { interrupted: false, .. }) && self.agent.is_none()
+    }
+
     /// La ligne à envoyer, saut de ligne final compris.
     pub fn encode(&self) -> Result<String, ProtocolError> {
         let mut line = serde_json::to_string(self)?;
@@ -495,6 +504,37 @@ mod tests {
         ] {
             assert!(!message(event).ends_main_turn());
         }
+    }
+
+    #[test]
+    fn only_a_tool_failing_in_the_main_session_without_an_interruption_counts_as_a_failure() {
+        let failed = |interrupted: bool| Event::ToolFailed {
+            tool: "Bash".into(),
+            id: Some("t1".into()),
+            error: Some("Exit code 1".into()),
+            interrupted,
+            duration_ms: Some(12),
+        };
+        assert!(message(failed(false)).fails_in_main_session());
+        // l'utilisateur l'a interrompue (Échap) : non
+        assert!(!message(failed(true)).fails_in_main_session());
+        // dans un sous-agent ou un coéquipier : non (même règle que la fin de tour)
+        let inside = Message { agent: Some("Explore".into()), ..message(failed(false)) };
+        assert!(!inside.fails_in_main_session());
+        let unnamed = Message { agent: Some(String::new()), ..message(failed(false)) };
+        assert!(!unnamed.fails_in_main_session(), "un agent sans type reste un agent");
+        // un tour arrêté sur une erreur d'API, un outil qui réussit, une permission : non
+        for event in [
+            Event::TurnFailed { error: Some("rate_limit".into()) },
+            Event::ToolEnd { tool: "Bash".into(), id: None, duration_ms: None },
+            Event::ToolStart { tool: "Bash".into(), id: None, summary: None },
+            Event::NeedsPermission { tool: "Bash".into(), summary: None },
+            Event::TurnEnd { said: None },
+        ] {
+            assert!(!message(event.clone()).fails_in_main_session(), "{event:?}");
+        }
+        // une erreur n'appelle pas l'utilisateur : ce sont deux réactions à part
+        assert!(!message(failed(false)).waits_for_the_user());
     }
 
     #[test]

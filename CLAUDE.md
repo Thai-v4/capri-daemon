@@ -120,11 +120,19 @@ puis corrigé ; pas regardé en mouvement. Le onzième (elle se téléporte dans
 glitch calculé sur son dessin du moment : il **remplace** son effacement quand elle change de
 place debout, où se montrait son ancien dessin, et se tire au sort une fois sur deux d'un bord à
 un autre ; son rythme ne change pas) est écrit et testé sans écran le même jour, relu à part
-puis corrigé ; pas regardé en mouvement. À écrire ensuite, dans cet ordre : le quatorzième (venir près du curseur quand Claude Code attend une réponse, et
-un gros glitch quand une de ses commandes échoue) ; le septième (se tourner des deux côtés, avec
-les planches retournées de son artiste) ; le douzième (bouger avec son élan : penchée quand on
-la lance, quand elle vole, un peu quand elle flotte) ; le quinzième (la caresser : un va-et-vient
-de la souris sur ses cheveux la fait sourire). Les idées des lots 13, 14 et 15 viennent de
+puis corrigé ; pas regardé en mouvement. Le quatorzième (elle vient se tenir à côté du curseur
+quand Claude Code attend une réponse et que l'attente dure, et un gros glitch passe sur son
+dessin quand une de ses commandes échoue) est écrit et testé sans écran le même jour, relu à
+part puis corrigé, et passé une fois dans la vraie app par l'essai ignoré `claude_l_appelle`
+(dossiers d'essai, faux événements) ; ni regardé en mouvement, ni essayé dans une vraie session
+de Claude Code. À écrire ensuite, dans cet ordre : le douzième (bouger avec son élan : penchée
+quand on la lance, quand elle vole, un peu quand elle flotte) ; le quinzième (la caresser : un
+va-et-vient de la souris sur ses cheveux la fait sourire) ; le septième (se tourner des deux
+côtés), **en attente d'une décision** : mesuré le 30 novembre 2026, les planches retournées de
+son artiste ne la montrent pas tournée (affichées telles quelles, elle regarde du même côté, les
+couleurs de ses membres échangées ; ce ne sont pas des miroirs de ses planches ordinaires), elles
+sont faites pour être affichées en miroir, ce que la règle « jamais retournée » interdit
+aujourd'hui. Les idées des lots 13, 14 et 15 viennent de
 mochiiwuff/capri-desktop : des idées seulement, réécrites. Écartés le même jour : une danse
 (planche `dance` de son ancien dessin), des gestes d'elle-même debout, et un nouvel essai
 d'images générées (« d'abord ce qui existe »).
@@ -199,7 +207,14 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   `cheer` pour une fin de tour de Claude Code, `fidget` pour un éclat de sa vie) : un seul à la
   fois, toujours fini (`LONGEST_GESTURE`), après la prise et la conversation, avant sa boucle ;
   un clignement sur quatre est la variante à glitch (`blinks_glitchy`, déterministe comme
-  `BLINKS`). Tenue, elle pend (`Look::hold`, `grip_offset`, `Capri::hold_toward`) : **jamais de
+  `BLINKS`). Un geste à part, **le glitch d'une erreur** (`Gesture::Jolt`, `Look::jolt`,
+  `Picture::jolt`, `Picture::glitched`) : il ne remplace pas son dessin, il passe **par-dessus**
+  son dessin du moment (`Gesture::overlays`) sans rien arrêter dessous (son tour, son
+  flottement, sa boucle, la musique continuent ; fini, son dessin est celui d'une Capri à qui
+  rien n'est arrivé), debout, assise, allongée et quand elle guette ; jamais cachée, tenue, en
+  vol, en marche, en chemin, en glissade, pendant une intro, tant que son bonjour attend,
+  pendant qu'on se parle, ni endormie (rien ne la réveille pour cela) ; au plus un par
+  `JOLT_EVERY` (dix secondes). Tenue, elle pend (`Look::hold`, `grip_offset`, `Capri::hold_toward`) : **jamais de
   saut à la prise ni de temps mort**, son corps ne bouge pas quand on la prend, puis sa mèche
   rejoint le curseur à mesure qu'il se déplace (au plus de la moitié de son chemin à chaque pas),
   bords de l'écran compris. Elle marche (`Stance::Walking`, `Capri::walk_to`, `halt` ;
@@ -257,7 +272,13 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   et les `TELEPORT_*` ; `teleport_reach`) : toute la hauteur de son dessin en 13 bandes au
   plus, tirées à nouveau à chaque dessin, avec les doubles du film ; son dernier dessin est
   vide, pour qu'aucune image ne reste. Le glitch du film n'en est pas changé d'un pixel (deux
-  empreintes figées en essais). `Look::hide_unseen` la cache avant qu'elle ne soit apparue.
+  empreintes figées en essais). Et **le glitch d'une erreur** (`Glitch::jolt` ; l'enveloppe
+  `HIT` : 6 dessins tenus deux images, une demi-seconde, de pleine force à presque rien ;
+  `JOLT_STRENGTH`, sa constante à elle, et les `JOLT_*` ; `jolt_reach`) : plus violent que le
+  début de sa téléportation, mais elle ne disparaît jamais (une bande sur 13 manque pendant les
+  deux premiers dessins, plus aucune ensuite). Le découpage en bandes est écrit une fois pour
+  les deux (`Tear`, `Dissolve`) ; une troisième empreinte figée prouve que la téléportation
+  n'en a pas changé d'un pixel. `Look::hide_unseen` la cache avant qu'elle ne soit apparue.
   Et `scale` : **sa taille**, choisie par l'utilisateur, est une échelle `Scale` rapportée à sa
   hauteur **debout** d'origine (300 points pour sa silhouette, `stand::STATURE`, pas pour la case),
   de 40 % à 140 % (borne choisie pour son dessin d'avant, agrandi 2 fois à 140 % sur un écran
@@ -292,7 +313,8 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   l'écran), `take_off` (son côté parti : debout, entière, dans l'écran) et
   `Capri::follows_screen` (seule la glissade presse la boucle ; immobile, elle guette au
   repos). Dans `look` : le dessin penché et coupé (`Lean`, `Picture::lean` : sa boucle, ses
-  clignements et sa bouche, rien d'autre ; ni geste ni repos là), la glissade à la place
+  clignements et sa bouche, rien d'autre ; ni geste ni repos là, sauf le glitch d'une erreur,
+  qui passe sur ce dessin coupé), la glissade à la place
   d'`arrive` et de `leave` (`Clip::Slide`), le masque de clic redressé et coupé (seul ce qui se
   voit l'attrape ; sa marge, `lurk_edge`, se calcule de l'angle), `Look::visible` (tout ce qui
   se voit d'elle) à part de `shown` (la place du bandeau, autour de sa tête penchée),
@@ -321,8 +343,27 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   d'une fenêtre, sinon à l'autre bord de l'écran ; sans autre place, elle attend derrière son
   bord que le curseur s'éloigne, `LIE_LOW` au plus. Jamais plus de `DODGES` dérobades de suite :
   elle se laisse ensuite approcher pendant `TAME`. Jamais timide avec quelque chose à dire ou à
-  montrer (`BannerView::busy` compose ce `Busy`, essayé sans écran). `look::ROUNDING` vaut 2 px,
+  montrer (`BannerView::busy` compose ce `Busy`, essayé sans écran), ni pendant qu'elle attend
+  avec Claude Code ou qu'un de ses appels attend son délai. `look::ROUNDING` vaut 2 px,
   l'arrondi de sa taille compris (1,7 px mesuré au plus).
+  Et `summon` : **elle vient te chercher** quand Claude Code attend une réponse. Où se tenir
+  (`beside` : debout, entière dans la part libre de l'écran, son image à `BESIDE` du curseur
+  sur le côté, jamais dessous, le milieu de son image à sa hauteur ; à sa droite d'abord, d'où
+  elle le regarde d'après `life::FACING`, à sa gauche sinon, nulle part si aucun côté ne lui
+  laisse la place ; la place de son flottement comprise, `FLOAT_ROOM`, qui vaut
+  `body::FLOAT_RISE`, plus `ROUNDING`, un pixel) ; le curseur hors de son écran (`on_screen` :
+  un autre écran), elle ne vient pas ; y est-elle déjà (`near`, à moins de `NEAR` de ce qui se
+  voit d'elle) ; ce que l'app lui dit à chaque pas (`Calls` : un appel vient d'arriver, une
+  session attend encore) ; ce qu'elle en fait (`Answer`, pour le journal) ; où en est sa venue
+  (`Venue` : en chemin, à côté du curseur jusqu'à une heure, ou écartée jusqu'à une heure) ; et
+  ses durées : `WAITS_AT_LEAST` (2 s : elle ne vient que si Claude Code attend encore ce temps
+  après l'appel, compté depuis l'appel, même pendant un trajet ou un geste), `COME_EVERY` (une
+  venue par minute au plus), `WAIT_LONGEST` (cinq minutes à côté du curseur au plus, et autant
+  écartée). `roam` l'y emmène (`Roamer::hear`, puis `answer`, `come`, `released` ; `venue`) par
+  son trajet ordinaire, dans un glitch, sans lire la liste des fenêtres ; arrivée, elle se
+  place à côté de là où est alors le curseur ; l'attente finie pendant son trajet, elle arrive
+  quand même, puis prend une attente ordinaire tirée à son arrivée. Rien de l'événement n'y
+  est lu : seulement qu'un appel est arrivé, et si une session attend encore.
   Et `music` : de la musique joue-t-elle, d'après l'état que les lecteurs connus ont annoncé
   (`PlayerState`, lu de la seule valeur de `STATE_KEY` : trois valeurs exactes, tout le reste vaut
   « ne joue pas ») ; sans délai (une lecture compte tout de suite, une pause l'arrête tout de
@@ -358,7 +399,11 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   se déclenche, et `agent_type` est présent aussi dès qu'une session est lancée avec `--agent` ;
   `Message::ends_main_turn` : un `Stop` de la session principale ; `Message::waits_for_the_user` :
   Claude Code attend une réponse, une demande de permission, `AskUserQuestion`, `ExitPlanMode` ou
-  une notification qui attend l'utilisateur, ce qui la réveille), suivi des sessions, édition de `settings.json` de
+  une notification qui attend l'utilisateur, ce qui la réveille et la fait venir près du
+  curseur ; `Message::fails_in_main_session` : un outil qui échoue dans la session principale,
+  hors interruption par l'utilisateur, ce qu'elle encaisse), suivi des sessions (dont
+  `Tracker::awaits_the_user` : une session attend-elle encore l'utilisateur, d'après les phases
+  que le bandeau dit en attente, et pas sans nouvelles depuis `STALE_AFTER_MS`), édition de `settings.json` de
   texte à texte, le style de sortie « Capri » (`style` : son texte, la signature qui reconnaît le
   nôtre), le miroir (`mirror` : son réglage, l'extraction de la ligne `[Capri]`, l'attente d'une
   ligne arrivée pendant qu'elle parle), et où vivent les réglages (`places` : le dossier de Capri
@@ -560,7 +605,14 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   `capri hook` restent d'accord parce qu'elles passent par le même code. Trousseau et réseau sur
   un thread à part, résultats relevés à chaque pas de la boucle. `style_setup` écrit le style de
   sortie dans `output-styles/` du dossier de Claude Code ; `claude::Feed` reçoit la ligne du
-  miroir, que `banner_view` fait dire par `chat::Chat::relay` quand Capri est libre.
+  miroir, que `banner_view` fait dire par `chat::Chat::relay` quand Capri est libre. Le même
+  `Feed` retient ce que Claude Code fait d'elle (`claude::Signals` : une commande a échoué, un
+  tour a fini, il l'appelle, une session attend encore), que la boucle relève à chaque pas
+  (`BannerView::take_signals`) et que `claude::react` exécute dans cet ordre : l'erreur
+  (`Look::jolt`), la fin de tour (`cheer`), l'appel (`Look::stir`, puis les `Calls` rendus pour
+  `RoamView::step`). Tant qu'elle n'est pas là (`BannerView::listen_only`,
+  `Feed::forget_signals`), l'erreur et la fin de tour sont oubliées ; l'appel n'est gardé que
+  pendant un trajet à elle, jamais cachée (elle ne vient pas en réapparaissant).
   Sa taille est retenue par `size_setup` (`size.json` du dossier de Capri, rien d'autre) et
   appliquée par `Running::resize` (menus « Taille », et `OverlayEvent::Zoom` : la molette sur elle
   avec `capri_platform::ZOOM_MODIFIER` tenue, ⌥ sur macOS, Ctrl sous Windows).
@@ -576,14 +628,20 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   `roam_view` lui donne de quoi vivre sa vie (`capri_core::roam` décide) : la liste des fenêtres
   par `perch_view`, l'overlay, le curseur, une graine prise à l'horloge du système au lancement ;
   il écrit au journal ce qu'elle décide, en nombres, et rend la phrase qu'elle dit quand on lui
-  demande de changer de place et qu'elle ne le peut pas. Quand elle guette, `figure` traduit sa
+  demande de changer de place et qu'elle ne le peut pas. Il lui passe aussi ce que Claude Code
+  dit d'elle (`RoamView::step(…, calls, …)`, derrière un `&mut dyn World` que les essais
+  remplacent), et son journal dit ce qu'elle fait d'un appel (« Claude Code attend : elle vient
+  près du curseur », « … elle est déjà près du curseur, elle y reste », « … attend depuis cinq
+  minutes : elle reprend sa vie » au niveau `info`, les autres réponses au niveau `debug`), rien
+  de l'événement. Quand elle guette, `figure` traduit sa
   pose penchée en calques inclinés et coupés, `perch_view` suit son côté (`Watch::flank`), et le
   journal ne dit que le côté, gauche ou droit, et des nombres. `roam_setup` lit et écrit `roam.json`
   (la case « Vivre sa vie » de son menu, cochée par défaut ; la ligne « Changer de place » la
   fait partir sur un geste, case cochée ou non).
   `intro_view` joue le film de l'intro (`capri_core::intro` en donne la feuille et le glitch,
   que `film_layers` traduit en calques : au plus 39, par `glitch_layers` et `Part`, qui servent
-  aussi à `figure::with_glitch` pour sa téléportation ; les entrées passent par `look`) : un thread
+  aussi à `figure::with_glitch` pour sa téléportation et pour le glitch d'une erreur, posé sur
+  ses calques du moment, coupe au bord comprise ; les entrées passent par `look`) : un thread
   « capri-intro »
   décode une image à la fois, à la demande (`assets::intro`, qui ne lit d'abord que les en-têtes),
   la boucle la peint sur une seule toile de la carte graphique et ne bloque jamais sur un
@@ -1152,7 +1210,9 @@ une fausse commande `security` placée en tête du `PATH`.
   pendant qu'elle s'efface pour partir, elle revient sur ses pas (`Look::turn_back`). Posée ou
   lâchée à la main, elle y reste `BY_HAND` (5 min) ; un geste qui la fait descendre de son bord
   (sa taille, la case « S'asseoir » décochée : `Roamer::touched`) vaut de même, et seul un bord
-  parti sous elle sans geste vaut `LOST` ; la montrer ne raccourcit jamais une attente. Debout,
+  parti sous elle sans geste vaut `LOST` ; la montrer ne raccourcit jamais une attente. **Une
+  seule chose passe avant la musique et avant `BY_HAND` : un appel de Claude Code** (voir plus
+  bas), comme « Changer de place ». Debout,
   elle cherche un bord à la cadence `STANDING` sans bouger, et ne change de place debout
   qu'après `SEATED`. Sur une demande (« Changer de place »), sans autre bord, elle va debout.
   Ses durées sont des constantes nommées, pas des réglages. Limite connue : ses propres panneaux
@@ -1177,7 +1237,13 @@ une fausse commande `security` placée en tête du `PATH`.
   dérobades de suite, son attente derrière un bord bornée, une prise réussit toujours quand le
   curseur est sur elle, et debout reste tiré quand elle peut guetter ; depuis sa téléportation :
   un glitch finit toujours, jamais de glitch quand elle est là, jamais `arrive` ni `leave`
-  pendant un trajet, un départ debout toujours dans un glitch). Et
+  pendant un trajet, un départ debout toujours dans un glitch ; depuis que Claude Code
+  l'appelle, avec des événements de Claude Code tirés au hasard et perdus comme dans l'app :
+  le glitch d'une erreur finit toujours, elle n'arrive jamais sous le curseur et toujours
+  entière dans la part libre, d'après son vrai rectangle sur un tour de son flottement, aucune
+  réponse à un appel avant `WAITS_AT_LEAST` d'attente sans interruption, jamais deux venues
+  dans la même minute, ni départ ni dérobade pendant qu'elle attend près du curseur, une
+  attente ordinaire ensuite, et cachée elle reste cachée). Et
   `cargo test -p capri-core --test rythme` après tout changement de la durée d'un trajet, de
   `look` ou de `roam` : pour des graines fixes, ses places et la durée de chacune de ses haltes
   sont celles d'avant le lot 11 (les instants, eux, ont bougé avec la durée des trajets : une
@@ -1189,7 +1255,35 @@ une fausse commande `security` placée en tête du `PATH`.
   et libre, un éclat de temps en temps (`FIDGET`, d'un générateur à part, de la même graine).
   Elle ne sourit pour Claude Code qu'une fois par minute au plus (`CHEER_EVERY`), jamais pendant
   qu'on se parle, et du `Stop` reçu rien de plus n'est écrit au journal que ce que
-  `Message::for_log` permet. **Son repos** : tranquille (ni clic, ni prise, ni conversation ;
+  `Message::for_log` permet. **Claude Code l'appelle, et elle encaisse ses erreurs** (le lot
+  14 ; rien ne s'en voit sans Claude Code branché sur elle). Quand Claude Code attend une
+  réponse (`Message::waits_for_the_user`, telle quelle) **et que l'attente dure**
+  (`summon::WAITS_AT_LEAST`), elle vient se tenir debout **à côté du curseur, jamais dessous**,
+  entière dans la part libre de l'écran, par son trajet ordinaire, dans un glitch ; elle y
+  reste tant qu'une session attend (`Tracker::awaits_the_user`), `WAIT_LONGEST` au plus, sans
+  timidité, puis reprend sa vie après une attente ordinaire. Pas de va-et-vient : déjà près du
+  curseur, elle ne bouge pas ; jamais plus d'une venue par `COME_EVERY`. Elle ne vient pas
+  cachée, tenue ou en vol, pendant qu'on se parle (micro, sa parole, champ de saisie), pendant
+  une intro, sa case « Vivre sa vie » décochée, pendant une répétition, ni le curseur hors de
+  son écran ; posée ailleurs, cachée ou envoyée ailleurs pendant l'attente, elle n'y revient
+  pas tant qu'elle dure, `WAIT_LONGEST` au plus. La musique et `BY_HAND` ne la retiennent pas.
+  Endormie, elle se réveille tout de suite, comme avant, et vient si l'attente dure. Une
+  commande qui échoue dans la session principale, hors interruption
+  (`Message::fails_in_main_session` : la même règle de session principale que son sourire), fait
+  passer un glitch sur son dessin du moment, `JOLT_EVERY` au plus, jamais endormie. **De
+  l'événement, rien de plus n'est lu ni écrit** : ni la question, ni l'outil, ni l'erreur ; le
+  journal ne dit que ce qu'elle décide. Ni thread ni réveil de la boucle de plus, et la liste
+  des fenêtres n'est pas lue pour venir. Limites connues : Claude Code ne signale pas une
+  permission accordée, elle reste donc jusqu'à la fin de l'outil (`WAIT_LONGEST` au plus) ;
+  Échap à une permission n'envoie rien, elle reste `WAIT_LONGEST` ; une commande qui sort en
+  erreur sans gravité compte comme une erreur ; des coéquipiers lancés en sessions à part, sans
+  `agent_id`, comptent comme la session principale ; quand elle guette, une bande décalée par
+  le glitch peut sortir un instant de sa part cachée (la coupe au bord tient) ; un second écran
+  n'a été essayé que sans écran. Après tout changement de ces réactions :
+  `CAPRI_ASSETS=… cargo test -p capri-app --test claude_l_appelle -- --ignored` (la vraie app,
+  ses quatre lieux d'essai, de faux événements par son canal : elle encaisse, elle répond à
+  l'appel, et aucun des faux textes n'est dans sa sortie ni dans son journal ; elle apparaît à
+  l'écran une trentaine de secondes et peut se téléporter près du vrai curseur). **Son repos** : tranquille (ni clic, ni prise, ni conversation ;
   et, assise, pas de musique : debout, la musique ne change rien, comme toujours), elle s'allonge
   puis s'endort ; s'occuper d'elle la réveille (un clic, une prise, lui parler, Claude Code qui
   attend une réponse) ; tant qu'elle se repose, elle ne part pas d'elle-même, et « Changer de
@@ -1202,7 +1296,8 @@ une fausse commande `security` placée en tête du `PATH`.
   de l'écran (par sa vie et par « Changer de place » ; jamais en la lâchant à la main, jamais
   pendant une répétition). S'asseoir reste son premier choix, dès qu'un bord convient. Elle
   sort de derrière le côté en glissant et s'y retire de même : son ancien dessin ne se montre
-  jamais sur un côté. Elle n'y joue aucun geste (un clic n'y fait rien) et ne s'y repose pas.
+  jamais sur un côté. Elle n'y joue aucun geste (un clic n'y fait rien ; seul le glitch d'une
+  erreur de Claude Code y passe, calculé sur son dessin du moment) et ne s'y repose pas.
   Son côté perdu sans geste (fenêtre fermée, recouverte, sortie de l'écran, plus la place)
   vaut `LOST` : elle est debout, entière, dans l'écran, et repart vite, debout en bas de
   l'écran compris ; jamais coupée dans le vide, jamais sans rien de visible. Une case

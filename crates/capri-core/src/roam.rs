@@ -54,7 +54,10 @@
 //! l'attraper : le curseur déjà sur elle (ou qui l'a été et ne s'est pas éloigné), elle ne se dérobe
 //! pas ; pendant qu'elle se retire, on la prend encore, sans saut ([`Look::is_retreating`]) ; et
 //! après [`DODGES`] dérobades de suite, elle se laisse approcher pendant [`TAME`]. Jamais timide
-//! quand elle a quelque chose à dire ou à montrer ([`Busy::talking`], [`Busy::showing`]).
+//! quand elle a quelque chose à dire ou à montrer ([`Busy::talking`], [`Busy::showing`]), ni quand
+//! elle attend avec lui que Claude Code ait sa réponse ([`crate::summon`]) : le curseur près d'elle
+//! alors, elle le laisse faire tant qu'il ne s'éloigne pas. Le curseur est suivi à chaque pas, même
+//! pendant un geste (le glitch d'une erreur passe aussi sur elle quand elle guette).
 //!
 //! **Quand** ([`Roam`]) : après un moment tiré dans une plage, qui dépend de ce qui vient de se
 //! passer ([`Stay`]). Pendant qu'on la tient ou qu'elle vole, qu'on lui parle au micro, qu'elle
@@ -105,6 +108,15 @@
 //! de la même graine. Ses planches de repos sont chargées à la demande : tant qu'elles ne sont pas
 //! prêtes, elle attend comme elle est, et redit son envie à chaque pas.
 //!
+//! **Elle vient te chercher** ([`crate::summon`], le lot 14) : quand Claude Code attend une réponse
+//! de l'utilisateur (ce que l'app lui dit à chaque pas, [`Roamer::hear`]), elle va se tenir debout à
+//! côté du curseur par son trajet ordinaire, dans un glitch, et y reste tant qu'il attend ; ensuite,
+//! une attente ordinaire, et elle reprend sa vie ([`Event::Resumes`]). Ce que l'utilisateur fait
+//! passe avant : « Changer de place » la fait partir, et posée ailleurs, cachée ou envoyée ailleurs
+//! pendant l'attente, elle ne revient pas tant qu'elle dure (cinq minutes au plus). Ce qu'elle fait de chaque appel, pour le
+//! journal : [`Event::Summoned`]. Rien de ce hasard-là : sa place se calcule ; ses départs et leurs
+//! durées restent ceux d'avant tant que Claude Code ne l'appelle pas.
+//!
 //! Les distances sont en fractions de sa hauteur debout, comme dans `body.rs` et `perch.rs`.
 
 use crate::body::{Capri, GLIDE, Stance};
@@ -112,6 +124,7 @@ use crate::geom::{Rect, Vec2};
 use crate::look::{Look, Rest, Unsettled, Way};
 use crate::perch::{self, Bench, Flank, Lurk, LurkStature, Perch, Reach, Seen, Side, Stature, Support};
 use crate::sheets::life;
+use crate::summon::{self, Answer, COME_EVERY, Calls, Venue, WAIT_LONGEST};
 
 /// Une plage de durées, en secondes : un moment y est tiré au sort, uniformément.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -794,6 +807,11 @@ pub enum Event {
     SitsUp { asleep: bool },
     /// Son repos allongée s'arrête sans qu'on s'occupe d'elle (`why` ; `asleep` : elle dormait).
     Unsettled { why: Unsettled, asleep: bool },
+    /// Claude Code attend l'utilisateur : ce qu'elle fait de cet appel (voir [`crate::summon`]).
+    Summoned(Answer),
+    /// Venue près du curseur (ou déjà là), elle reprend sa vie, après une attente ordinaire : Claude
+    /// Code n'attend plus, ou (`long`) attend depuis [`WAIT_LONGEST`].
+    Resumes { long: bool },
 }
 
 /// Elle vit sa vie : à chaque pas de la boucle, partir, ou apparaître là où elle allait. Le seul
@@ -829,6 +847,15 @@ pub struct Roamer {
     /// Le sort de la façon de ses trajets d'un bord à un autre ([`GLITCH_SEATED`]) : un hasard à
     /// part ([`WAY_SEED`]).
     ways: Rng,
+    /// Ce que l'app lui a dit de Claude Code ([`Roamer::hear`]) : un appel entendu depuis le pas
+    /// précédent, et si une session attend encore.
+    calls: Calls,
+    /// Depuis quand un appel attend d'être servi (`summon::WAITS_AT_LEAST`).
+    call: Option<f64>,
+    /// Où en est sa venue près du curseur.
+    venue: Venue,
+    /// L'heure de sa dernière venue ([`COME_EVERY`]).
+    came: Option<f64>,
 }
 
 /// Sa timidité (voir le module) : depuis quand le curseur est près d'elle, si elle le laisse
@@ -929,6 +956,10 @@ impl Roamer {
             shy: Shy::default(),
             lying_low: None,
             ways: Rng::new(seed ^ WAY_SEED),
+            calls: Calls::default(),
+            call: None,
+            venue: Venue::Idle,
+            came: None,
         }
     }
 
@@ -948,7 +979,27 @@ impl Roamer {
         if enabled && !self.enabled {
             self.roam.stay(now, Stay::Start);
         }
+        // décochée : elle ne vient plus, et n'attend plus avec lui (elle ne part de toute façon plus
+        // d'elle-même)
+        if !enabled {
+            self.calls.called = false;
+            self.call = None;
+            self.venue = Venue::Idle;
+        }
         self.enabled = enabled;
+    }
+
+    /// Ce que l'app lui dit de Claude Code, à chaque pas, avant [`Roamer::step`] (voir
+    /// [`crate::summon`]) : un appel (celui qui attendait d'être servi garde son heure : le délai
+    /// court depuis le premier) ; si une session attend encore remplace ce qui était dit.
+    pub fn hear(&mut self, calls: Calls) {
+        self.calls.called |= calls.called;
+        self.calls.waiting = calls.waiting;
+    }
+
+    /// Où en est sa venue près du curseur.
+    pub fn venue(&self) -> Venue {
+        self.venue
     }
 
     /// « Changer de place » : au prochain pas, elle part si rien ne l'en empêche (endormie ou
@@ -964,6 +1015,15 @@ impl Roamer {
     /// pendant qu'elle était cachée est oublié.
     pub fn came_back(&mut self, now: f64, capri: &Capri) {
         self.asked = false;
+        // cachée pendant qu'elle attendait avec lui : elle ne revient pas tant qu'il attend ; en
+        // chemin vers lui, son trajet est oublié ; un appel arrivé pendant ce temps aussi
+        self.calls.called = false;
+        self.call = None;
+        self.venue = match self.venue {
+            Venue::Staying { .. } => Venue::Dismissed { until: now + WAIT_LONGEST },
+            Venue::Dismissed { until } => Venue::Dismissed { until },
+            Venue::Idle | Venue::Coming => Venue::Idle,
+        };
         // on vient de la montrer : elle n'est plus tranquille
         self.nap.quiet = None;
         // cachée en marchant : sa marche s'est arrêtée là, ce n'est pas une arrivée
@@ -1005,6 +1065,15 @@ impl Roamer {
         now: f64,
         frame: u64,
     ) -> Vec<Event> {
+        // un appel entendu : il attend d'être servi depuis maintenant (ou depuis le premier) ; plus
+        // personne n'attend, il est oublié, quoi qu'elle fasse à ce pas (en marche comprise : sinon un
+        // appel d'une attente finie serait servi au début de la suivante)
+        if !now.is_nan() && std::mem::take(&mut self.calls.called) {
+            self.call.get_or_insert(now);
+        }
+        if !self.calls.waiting {
+            self.call = None;
+        }
         let mut events = self.decide(look, capri, world, busy, now, frame);
         if events.is_empty() && self.fidgets(look, capri, busy, now, frame) {
             events.push(Event::Fidgeted);
@@ -1204,8 +1273,54 @@ impl Roamer {
         }
     }
 
-    /// Ce qui peut la faire changer de place à ce pas (voir [`Roamer::step`]).
+    /// Ce qui peut la faire changer de place à ce pas (voir [`Roamer::step`]) : d'abord, si elle
+    /// attendait avec Claude Code, la fin de cette attente ; puis sa vie.
     fn decide(
+        &mut self,
+        look: &mut Look,
+        capri: &mut Capri,
+        world: &mut dyn World,
+        busy: Busy,
+        now: f64,
+        frame: u64,
+    ) -> Vec<Event> {
+        let mut events: Vec<Event> = self.released(look, capri, now).into_iter().collect();
+        events.extend(self.life(look, capri, world, busy, now, frame));
+        events
+    }
+
+    /// Sa venue près du curseur, à ce pas, avant tout le reste : prise ou cachée pendant qu'elle
+    /// attendait avec lui, elle ne revient pas tant qu'il attend ; Claude Code n'attend plus, ou
+    /// depuis [`WAIT_LONGEST`], elle reprend sa vie après une attente ordinaire ; un trajet vers lui
+    /// abandonné (cachée en chemin, on lui a parlé) est oublié.
+    fn released(&mut self, look: &Look, capri: &Capri, now: f64) -> Option<Event> {
+        let carried = matches!(capri.stance(), Stance::Held { .. } | Stance::Thrown { .. });
+        let waiting = self.calls.waiting;
+        match self.venue {
+            Venue::Coming | Venue::Staying { .. } if !self.enabled => self.venue = Venue::Idle,
+            Venue::Coming if self.trip.is_none() => self.venue = Venue::Idle,
+            Venue::Staying { .. } if carried || look.is_hidden() => {
+                self.venue = Venue::Dismissed { until: now + WAIT_LONGEST };
+            }
+            // un instant qui n'est pas un nombre ne fait rien
+            Venue::Staying { until } if !now.is_nan() && (!waiting || now >= until) => {
+                self.venue = Venue::Idle;
+                // elle reste une attente ordinaire, là où elle est (en train d'y apparaître compris) ;
+                // tenue, cachée, en chemin, ce qui suit en décide
+                if !look.is_traveling() && self.trip.is_none() {
+                    self.roam.stay(now, staying(capri));
+                }
+                return Some(Event::Resumes { long: waiting });
+            }
+            // l'attente finie, ou bien plus tard (une session qui attend sans fin) : elle peut revenir
+            Venue::Dismissed { until } if !waiting || now >= until => self.venue = Venue::Idle,
+            Venue::Idle | Venue::Coming | Venue::Staying { .. } | Venue::Dismissed { .. } => {}
+        }
+        None
+    }
+
+    /// Sa vie, à ce pas (voir [`Roamer::decide`]).
+    fn life(
         &mut self,
         look: &mut Look,
         capri: &mut Capri,
@@ -1250,7 +1365,7 @@ impl Roamer {
             if self.lies_low(look, &*world, busy, now) {
                 return Vec::new();
             }
-            return vec![self.arrive(look, capri, world, now, frame)];
+            return self.arrive(look, capri, world, now, frame);
         }
         // cachée en chemin, ou attrapée en se retirant : elle n'ira pas plus loin
         if !look.is_traveling() {
@@ -1292,28 +1407,147 @@ impl Roamer {
         } else {
             None
         };
+        // guettant, le curseur près d'elle : suivi à chaque pas, même si autre chose passe avant (le
+        // glitch d'une erreur qui passe sur elle compris : depuis quand le curseur est là ne doit pas
+        // dater d'avant lui)
+        let startled = self.startled(look, capri, world.cursor(), busy, now);
         // un geste en cours retient ses départs le temps qu'il finisse (quelques secondes au plus),
         // sans reculer le prochain ni oublier une demande : elle part juste après
         if hold.is_none() && look.gesture().is_some() {
             return Vec::new();
         }
-        // guettant, le curseur près d'elle : suivi à chaque pas, même si autre chose passe avant
-        let startled = self.startled(look, capri, world.cursor(), busy, now);
         if std::mem::take(&mut self.asked) {
             return match hold {
                 Some(hold) => vec![Event::Refused(hold)],
-                None => self.leave(look, capri, world, now, frame, true),
+                None => {
+                    // c'est l'utilisateur qui l'envoie ailleurs : elle ne revient pas près du curseur
+                    // tant que Claude Code attend, et un appel en attente (arrivé au même pas compris)
+                    // est oublié
+                    self.call = None;
+                    if matches!(self.venue, Venue::Staying { .. }) {
+                        self.venue = Venue::Dismissed { until: now + WAIT_LONGEST };
+                    }
+                    self.leave(look, capri, world, now, frame, true)
+                }
             };
+        }
+        // Claude Code attend l'utilisateur : elle vient près du curseur (sa vie décochée, non)
+        if let Some(events) = self.answer(look, capri, world, hold, now, frame) {
+            return events;
         }
         if !self.enabled {
             return Vec::new();
         }
-        if startled {
+        // à côté de lui tant qu'il attend (appelée compris), elle ne se dérobe pas
+        if startled && !self.venue.holds() && self.call.is_none() {
             return self.dodge(look, capri, world, now, frame);
         }
-        // allongée, endormie, ou en train de se réveiller : elle ne part pas d'elle-même
-        let free = hold.is_none() && !busy.hovered && !look.is_resting();
+        // allongée, endormie, ou en train de se réveiller, ou à côté du curseur tant que Claude Code
+        // attend : elle ne part pas d'elle-même
+        let free = hold.is_none() && !busy.hovered && !look.is_resting() && !self.venue.holds();
         if self.roam.due(now, free) { self.leave(look, capri, world, now, frame, false) } else { Vec::new() }
+    }
+
+    /// Un appel de Claude Code pas encore servi, à ce pas (voir [`crate::summon`]) : `None` s'il n'y en
+    /// a pas, s'il n'a pas encore `summon::WAITS_AT_LEAST`, ou s'il attend qu'elle soit là (en chemin,
+    /// en train d'apparaître : un instant ; un geste ou sa marche ne laissent pas arriver jusqu'ici) ;
+    /// sinon ce qu'elle en fait. Sa vie décochée, ou retenue (`hold` : tenue, on se parle, cachée, une
+    /// intro, ou effacée pour en voir une), elle ne vient pas ; la musique, elle, ne la retient pas.
+    /// L'attente finie avant qu'il soit servi, l'appel est oublié.
+    fn answer(
+        &mut self,
+        look: &mut Look,
+        capri: &mut Capri,
+        world: &mut dyn World,
+        hold: Option<Hold>,
+        now: f64,
+        frame: u64,
+    ) -> Option<Vec<Event>> {
+        let since = self.call?;
+        if now.is_nan() {
+            return None;
+        }
+        // l'attente finie avant d'être servi : oublié, elle ne bouge pas
+        if !self.calls.waiting {
+            self.call = None;
+            return None;
+        }
+        // pas encore sûr qu'il attende : l'appel attend, le délai court
+        if now < since + summon::WAITS_AT_LEAST {
+            return None;
+        }
+        if !self.enabled {
+            self.call = None;
+            return Some(vec![Event::Summoned(Answer::Off)]);
+        }
+        match hold {
+            // en chemin, en train d'apparaître : un instant (cachée, ou pour une intro, non)
+            Some(Hold::Away) if !look.is_hidden() && !look.is_performing() && !look.is_bowing_out() => {
+                return None;
+            }
+            Some(Hold::Music) | None => {}
+            Some(hold) => {
+                self.call = None;
+                return Some(vec![Event::Summoned(Answer::Held(hold))]);
+            }
+        }
+        self.call = None;
+        let answer = self.come(look, capri, world, now, frame);
+        let mut events = vec![Event::Summoned(answer)];
+        // partie d'un coup (à force nulle) : elle apparaît près de lui tout de suite
+        if answer == Answer::Comes && look.is_between() {
+            events.extend(self.arrive(look, capri, world, now, frame));
+        }
+        Some(events)
+    }
+
+    /// Elle est libre, et Claude Code l'appelle : déjà près du curseur, elle reste ; venue il y a
+    /// moins de [`COME_EVERY`], aussi ; sinon elle s'en va vers lui (`summon::beside`), dans un
+    /// glitch. Posée ailleurs pendant cette attente, ou sans place à côté de lui, elle reste.
+    fn come(
+        &mut self,
+        look: &mut Look,
+        capri: &mut Capri,
+        world: &mut dyn World,
+        now: f64,
+        frame: u64,
+    ) -> Answer {
+        if matches!(self.venue, Venue::Dismissed { .. }) {
+            return Answer::Dismissed;
+        }
+        // le curseur inconnu, ou sur un autre écran : elle ne vient pas (ni n'y reste)
+        let Some(cursor) = world.cursor().filter(|&cursor| summon::on_screen(cursor, world.screen())) else {
+            return Answer::NoRoom;
+        };
+        let height = look.stature().height;
+        if summon::near(look.visible(capri), cursor, height) {
+            if !matches!(self.venue, Venue::Staying { .. }) {
+                self.venue = Venue::Staying { until: now + WAIT_LONGEST };
+            }
+            return Answer::Near;
+        }
+        if self.came.is_some_and(|at| now < at + COME_EVERY) {
+            return Answer::Again;
+        }
+        let Some(feet) = self.beside(look, world, cursor) else { return Answer::NoRoom };
+        if !look.travel(capri, frame, Way::Glitch) {
+            return Answer::Held(Hold::Away);
+        }
+        self.walk = None;
+        self.lying_low = None;
+        self.trip = Some(Choice::Floor(feet));
+        self.venue = Venue::Coming;
+        self.came = Some(now);
+        Answer::Comes
+    }
+
+    /// Où se tenir à côté du curseur `cursor` (`summon::beside`), debout, entière, dans la part libre
+    /// de l'écran.
+    fn beside(&self, look: &Look, world: &dyn World, cursor: Vec2) -> Option<Vec2> {
+        let height = look.stature().height;
+        let standing = Stature::standing(look.standing_size(), look.standing_feet(), height);
+        let area = perch::edge_area(world.screen(), world.work_area(), height);
+        summon::beside(cursor, standing, area, world.screen())
     }
 
     /// L'utilisateur vient d'agir sur elle à l'instant `now` (sa taille, la case « S'asseoir sur
@@ -1361,9 +1595,10 @@ impl Roamer {
             shy.near_since = None;
             return false;
         }
-        // près d'elle, quand elle a à dire ou à montrer, ou s'est déjà assez dérobée : elle le laisse
-        // approcher
-        if busy.talking || busy.showing || shy.tame(now) {
+        // près d'elle, quand elle a à dire ou à montrer, s'est déjà assez dérobée, ou attend avec lui
+        // que Claude Code ait sa réponse (`crate::summon` : appelée, l'appel pas encore servi compris) :
+        // elle le laisse approcher, et continue tant qu'il ne s'éloigne pas
+        if busy.talking || busy.showing || shy.tame(now) || self.venue.holds() || self.call.is_some() {
             shy.allowed = true;
         }
         if shy.allowed {
@@ -1531,7 +1766,9 @@ impl Roamer {
         // partie d'un coup (à force nulle, ou assise sans ses planches de vie) : elle apparaît là-bas
         // tout de suite
         if look.is_between() {
-            return vec![leaves, self.arrive(look, capri, world, now, frame)];
+            let mut events = vec![leaves];
+            events.extend(self.arrive(look, capri, world, now, frame));
+            return events;
         }
         vec![leaves]
     }
@@ -1595,7 +1832,9 @@ impl Roamer {
     }
 
     /// Effacée : déplacée là où elle allait (sa fenêtre relue, s'il s'agit d'un bord), elle y
-    /// apparaît ; sans destination, là où elle est. Puis elle y reste un moment.
+    /// apparaît ; sans destination, là où elle est. Puis elle y reste un moment : venue près du
+    /// curseur, tant que Claude Code attend ; l'attente déjà finie en chemin, une attente ordinaire
+    /// tirée à son arrivée ([`Event::Resumes`]).
     fn arrive(
         &mut self,
         look: &mut Look,
@@ -1603,7 +1842,7 @@ impl Roamer {
         world: &mut dyn World,
         now: f64,
         frame: u64,
-    ) -> Event {
+    ) -> Vec<Event> {
         let to = self.trip.take();
         self.lying_low = None;
         match to {
@@ -1626,6 +1865,12 @@ impl Roamer {
                     if capri.lurking().is_some() { now + LURK_STAY.pick(&mut self.roam.rng) } else { now };
             }
             Some(Choice::Floor(feet)) => {
+                // près du curseur : à côté de là où il est maintenant (il a pu bouger pendant son
+                // trajet), sinon là où elle allait
+                let feet = match (self.venue, world.cursor()) {
+                    (Venue::Coming, Some(cursor)) => self.beside(look, &*world, cursor).unwrap_or(feet),
+                    _ => feet,
+                };
                 capri.set_at(feet);
                 self.floor_next = now + SEATED.pick(&mut self.roam.rng);
             }
@@ -1635,11 +1880,24 @@ impl Roamer {
         let (seated, lurking) = (capri.perched().is_some(), capri.lurking().is_some());
         let lost = (matches!(to, Some(Choice::Ledge(_))) && !seated)
             || (matches!(to, Some(Choice::Flank(_))) && !lurking && self.enabled);
-        self.roam.stay(now, if lost { Stay::Lost } else { staying(capri) });
+        let mut resumed = None;
+        let until = self.came.unwrap_or(now) + WAIT_LONGEST;
+        if self.venue == Venue::Coming && self.calls.waiting && now < until {
+            // venue : elle reste tant que Claude Code attend ; son attente ordinaire viendra ensuite
+            // (`Roamer::released`)
+            self.venue = Venue::Staying { until };
+        } else {
+            // venue alors que l'attente est finie : elle reprend sa vie, depuis son arrivée
+            if self.venue == Venue::Coming {
+                self.venue = Venue::Idle;
+                resumed = Some(Event::Resumes { long: self.calls.waiting });
+            }
+            self.roam.stay(now, if lost { Stay::Lost } else { staying(capri) });
+        }
         self.was_carried = false;
         self.was_perched = seated;
         self.was_lurking = lurking;
-        Event::Arrived { seated, lurking, lost }
+        std::iter::once(Event::Arrived { seated, lurking, lost }).chain(resumed).collect()
     }
 }
 
@@ -4316,6 +4574,858 @@ mod tests {
             ),
             "{events:?}"
         );
+        assert!(look.is_traveling() && look.rest() == Rest::Awake);
+    }
+
+    // --- elle vient te chercher (`crate::summon`) ---
+
+    /// La boucle, comme `run`, Claude Code disant `calls(frame)` avant chaque pas (`Roamer::hear`,
+    /// comme l'app) ; et l'image de chaque événement.
+    fn heard(
+        roamer: &mut Roamer,
+        look: &mut Look,
+        capri: &mut Capri,
+        desk: &mut Desk,
+        busy: Busy,
+        calls: &dyn Fn(u64) -> Calls,
+        frames: std::ops::Range<u64>,
+    ) -> Vec<(u64, Event)> {
+        let mut events = Vec::new();
+        for frame in frames {
+            capri.step(1.0 / 24.0, frame);
+            desk.recheck(capri, look.stature(), look.lurk_stature());
+            look.set_conversing(busy.talking);
+            look.update(capri, frame, false, false);
+            roamer.hear(calls(frame));
+            let now = frame as f64 / 24.0;
+            events.extend(
+                roamer.step(look, capri, desk, busy, now, frame).into_iter().map(|event| (frame, event)),
+            );
+        }
+        events
+    }
+
+    /// Claude Code attend depuis l'image `from` (et l'appelle à cette image-là) jusqu'à l'image `to`
+    /// (exclue).
+    fn waits(from: u64, to: u64) -> impl Fn(u64) -> Calls {
+        move |frame| Calls { called: frame == from, waiting: (from..to).contains(&frame) }
+    }
+
+    /// Ce qu'elle a fait des appels.
+    fn answers(events: &[(u64, Event)]) -> Vec<Answer> {
+        events
+            .iter()
+            .filter_map(|(_, event)| match *event {
+                Event::Summoned(answer) => Some(answer),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Son image debout, là où elle est.
+    fn her_image(look: &Look, capri: &Capri) -> Rect {
+        let stature = Stature::standing(look.standing_size(), look.standing_feet(), look.stature().height);
+        let feet = capri.feet();
+        let r = stature.reach;
+        Rect::new(feet - Vec2::new(r.left, r.up), Vec2::new(r.left + r.right, r.up + r.down))
+    }
+
+    /// Le curseur loin d'elle (elle est lancée vers (2400, 1200), en bas à droite).
+    const FAR: Vec2 = Vec2::new(700.0, 500.0);
+
+    /// Un appel n'est servi que `summon::WAITS_AT_LEAST` après, en images.
+    const DELAY: u64 = (summon::WAITS_AT_LEAST * 24.0) as u64;
+
+    #[test]
+    fn when_claude_code_waits_she_comes_beside_the_cursor_in_a_glitch_and_stays_until_it_is_answered() {
+        let (mut roamer, mut look, mut capri) = launched(4, true);
+        let mut desk = Desk { cursor: Some(FAR), ..world() };
+        let first = (roamer.next() * 24.0).ceil() as u64;
+        assert!(first > 24 * 15, "son premier départ, plus tard");
+        // il attend un peu plus de trois minutes (moins que `WAIT_LONGEST`)
+        let (called, answered) = (24 * 10, 24 * 200);
+        let calls = waits(called, answered);
+        let quiet = run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), 1..called);
+        assert!(quiet.is_empty());
+        let events = heard(
+            &mut roamer,
+            &mut look,
+            &mut capri,
+            &mut desk,
+            Busy::default(),
+            &calls,
+            called..called + DELAY + 1,
+        );
+        assert_eq!(events, [(called + DELAY, Event::Summoned(Answer::Comes))], "à l'heure dite");
+        // son trajet ordinaire : dans un glitch, debout, la fenêtre montrée
+        assert!(look.is_traveling() && !look.is_hidden() && look.picture(&capri).glitch.is_some());
+        assert_eq!(roamer.venue(), Venue::Coming);
+        assert_eq!(desk.reads, 0, "la liste des fenêtres n'est pas lue pour venir");
+        let mut frame = called + DELAY + 1;
+        let mut arrived = Vec::new();
+        while arrived.is_empty() {
+            arrived = heard(
+                &mut roamer,
+                &mut look,
+                &mut capri,
+                &mut desk,
+                Busy::default(),
+                &calls,
+                frame..frame + 1,
+            );
+            frame += 1;
+            assert!(frame < called + DELAY + 60, "elle arrive");
+        }
+        assert_eq!(arrived, [(frame - 1, Event::Arrived { seated: false, lurking: false, lost: false })]);
+        // debout, entière dans l'écran, à côté de lui, jamais dessous
+        let her = her_image(&look, &capri);
+        assert_eq!(capri.stance(), Stance::Floating);
+        assert!(her.min.x >= 0.0 && her.max().x <= SCREEN.max().x && her.max().y <= SCREEN.max().y);
+        assert!(her.min.x > FAR.x, "à sa droite : elle le regarde");
+        assert!((her.min.x - FAR.x - summon::BESIDE * HEIGHT).abs() < 0.5, "{her:?}");
+        assert!(matches!(roamer.venue(), Venue::Staying { .. }));
+        // elle y reste tant qu'il attend : ni départ, ni dérobade, même bien après l'heure du sien
+        let stay =
+            heard(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), &calls, frame..answered);
+        assert!(stay.is_empty(), "{stay:?}");
+        assert!((capri.feet() - Vec2::new(her.min.x + her.size.x / 2.0, her.max().y)).length() < 400.0);
+        // il n'attend plus : elle reprend sa vie, après une attente ordinaire debout
+        let resumed = heard(
+            &mut roamer,
+            &mut look,
+            &mut capri,
+            &mut desk,
+            Busy::default(),
+            &calls,
+            answered..answered + 1,
+        );
+        assert_eq!(resumed, [(answered, Event::Resumes { long: false })]);
+        assert_eq!(roamer.venue(), Venue::Idle);
+        let now = answered as f64 / 24.0;
+        assert!((STANDING.min..=STANDING.max).contains(&(roamer.next() - now)), "{}", roamer.next() - now);
+        let later = heard(
+            &mut roamer,
+            &mut look,
+            &mut capri,
+            &mut desk,
+            Busy::default(),
+            &calls,
+            answered + 1..answered + 24 * 130,
+        );
+        assert!(later.iter().any(|(_, event)| matches!(event, Event::Leaves { .. })), "{later:?}");
+    }
+
+    #[test]
+    fn already_near_the_cursor_she_does_not_move_and_never_comes_twice_in_a_minute() {
+        // déjà près de lui : elle ne bouge pas, et reste tant qu'il attend
+        let (mut roamer, mut look, mut capri) = launched(4, true);
+        let mut desk = world();
+        run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), 1..24 * 5);
+        let seen = look.visible(&capri);
+        desk.cursor = Some(Vec2::new(seen.min.x - 0.4 * HEIGHT, seen.min.y + 100.0));
+        let position = capri.position();
+        let calls = waits(24 * 5, 24 * 200);
+        let events =
+            heard(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), &calls, 24 * 5..24 * 200);
+        assert_eq!(answers(&events), [Answer::Near]);
+        assert!(events.len() == 1 && capri.position() == position, "{events:?}");
+        // et sur elle aussi
+        let (mut roamer, mut look, mut capri) = launched(4, true);
+        let mut desk = world();
+        run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), 1..24 * 5);
+        let seen = look.visible(&capri);
+        desk.cursor = Some(seen.min + seen.size * 0.5);
+        let events = heard(
+            &mut roamer,
+            &mut look,
+            &mut capri,
+            &mut desk,
+            Busy::default(),
+            &waits(24 * 5, 24 * 9),
+            24 * 5..24 * 5 + DELAY + 1,
+        );
+        assert_eq!(answers(&events), [Answer::Near]);
+
+        // venue, puis le curseur part loin, et Claude Code appelle encore : pas avant une minute (des
+        // appels plus espacés que le délai : un appel arrivé pendant qu'un autre attend s'y joint)
+        let (mut roamer, mut look, mut capri) = launched(4, true);
+        let mut desk = Desk { cursor: Some(FAR), ..world() };
+        let start = 24 * 5;
+        let calls = |frame: u64| Calls {
+            called: [start, start + 24 * 30, start + 24 * 59, start + 24 * 62].contains(&frame),
+            waiting: frame >= start,
+        };
+        let mut comes = Vec::new();
+        for frame in start..start + 24 * 70 {
+            if frame == start + 24 * 20 {
+                desk.cursor = Some(Vec2::new(2800.0, 300.0));
+            }
+            for (at, event) in heard(
+                &mut roamer,
+                &mut look,
+                &mut capri,
+                &mut desk,
+                Busy::default(),
+                &calls,
+                frame..frame + 1,
+            ) {
+                if let Event::Summoned(answer) = event {
+                    comes.push((at, answer));
+                }
+                assert!(!matches!(event, Event::Leaves { .. }), "image {at} : {event:?}");
+            }
+        }
+        assert_eq!(
+            comes,
+            [
+                (start + DELAY, Answer::Comes),
+                (start + 24 * 30 + DELAY, Answer::Again),
+                (start + 24 * 59 + DELAY, Answer::Again),
+                (start + 24 * 62 + DELAY, Answer::Comes)
+            ]
+        );
+        // la seconde fois, à côté de là où il est
+        let her = her_image(&look, &capri);
+        assert!(
+            her.max().x < 2800.0 && (2800.0 - her.max().x - summon::BESIDE * HEIGHT).abs() < 0.5,
+            "{her:?}"
+        );
+    }
+
+    #[test]
+    fn she_does_not_come_held_talking_hidden_or_unchecked_and_an_answered_call_is_forgotten() {
+        let call = waits(24 * 5, 24 * 60);
+        let ready = |enabled: bool| {
+            let (mut roamer, mut look, mut capri) = launched(4, enabled);
+            let mut desk = Desk { cursor: Some(FAR), ..world() };
+            run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), 1..24 * 5);
+            (roamer, look, capri, desk)
+        };
+        // l'appel est servi à l'heure dite : retenue ou non à ce moment-là
+        let window = 24 * 5..24 * 5 + DELAY + 1;
+        // on se parle
+        let (mut roamer, mut look, mut capri, mut desk) = ready(true);
+        let talking = Busy { talking: true, hovered: false, showing: false };
+        let events = heard(&mut roamer, &mut look, &mut capri, &mut desk, talking, &call, window.clone());
+        assert_eq!(answers(&events), [Answer::Held(Hold::Talking)]);
+        assert!(!look.is_traveling() && roamer.venue() == Venue::Idle);
+        // l'appel ne revient pas une fois qu'on ne se parle plus
+        let events =
+            heard(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), &call, window.end..24 * 10);
+        assert!(answers(&events).is_empty() && !look.is_traveling());
+        // tenue
+        let (mut roamer, mut look, mut capri, mut desk) = ready(true);
+        capri.grab(capri.position() + Vec2::new(30.0, 30.0), 5.0);
+        let events =
+            heard(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), &call, window.clone());
+        assert_eq!(answers(&events), [Answer::Held(Hold::Carried)]);
+        // cachée : elle reste cachée
+        let (mut roamer, mut look, mut capri, mut desk) = ready(true);
+        look.vanish(&mut capri, 24 * 5);
+        let events =
+            heard(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), &call, window.clone());
+        assert_eq!(answers(&events), [Answer::Held(Hold::Away)]);
+        assert!(look.is_hidden() && !look.is_traveling());
+        // sa vie décochée (ou une répétition)
+        let (mut roamer, mut look, mut capri, mut desk) = ready(false);
+        let events =
+            heard(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), &call, window.clone());
+        assert_eq!(answers(&events), [Answer::Off]);
+        assert!(!look.is_traveling());
+        // un appel quand plus personne n'attend : rien
+        let (mut roamer, mut look, mut capri, mut desk) = ready(true);
+        let stale = |frame: u64| Calls { called: frame == 24 * 5, waiting: false };
+        let events =
+            heard(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), &stale, window.clone());
+        assert!(events.is_empty() && !look.is_traveling());
+        // le curseur inconnu (ailleurs que sur macOS et Windows) : pas de place
+        let (mut roamer, mut look, mut capri, mut desk) = ready(true);
+        desk.cursor = None;
+        let events =
+            heard(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), &call, window.clone());
+        assert_eq!(answers(&events), [Answer::NoRoom]);
+        // sur un autre écran, au-dessus du sien : elle ne vient pas
+        let (mut roamer, mut look, mut capri, mut desk) = ready(true);
+        desk.cursor = Some(Vec2::new(capri.feet().x, -20.0));
+        let events =
+            heard(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), &call, window.clone());
+        assert_eq!(answers(&events), [Answer::NoRoom]);
+        assert!(!look.is_traveling() && roamer.venue() == Venue::Idle);
+        // sur l'écran à gauche du sien, tout près d'elle, au bord gauche : elle ne reste pas non plus
+        // avec lui, comme s'il était à côté d'elle
+        let (mut roamer, mut look, mut capri, mut desk) = ready(true);
+        capri.set_at(Vec2::new(1.0, capri.feet().y));
+        capri.step(1.0 / 24.0, 24 * 5 - 1);
+        let seen = look.visible(&capri);
+        let cursor = Vec2::new(-5.0, seen.min.y + seen.size.y * 0.5);
+        assert!(summon::near(seen, cursor, HEIGHT), "{seen:?}");
+        desk.cursor = Some(cursor);
+        let events =
+            heard(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), &call, window.clone());
+        assert_eq!(answers(&events), [Answer::NoRoom]);
+        assert!(!look.is_traveling() && roamer.venue() == Venue::Idle);
+        // sur sa barre des menus : elle vient
+        let (mut roamer, mut look, mut capri, mut desk) = ready(true);
+        desk.cursor = Some(Vec2::new(700.0, 10.0));
+        let events = heard(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), &call, window);
+        assert_eq!(answers(&events), [Answer::Comes]);
+    }
+
+    #[test]
+    fn on_her_way_elsewhere_the_call_waits_for_her_to_be_there_and_music_does_not_hold_her() {
+        // « Changer de place » au même moment : elle y va ; l'appel attend qu'elle y soit
+        let (mut roamer, mut look, mut capri) = launched(4, true);
+        let mut desk = Desk { cursor: Some(FAR), ..world() };
+        run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), 1..24 * 5);
+        roamer.ask();
+        let events = heard(
+            &mut roamer,
+            &mut look,
+            &mut capri,
+            &mut desk,
+            Busy::default(),
+            &waits(24 * 5 + 1, 24 * 90),
+            24 * 5..24 * 5 + 1,
+        );
+        assert!(matches!(events[..], [(_, Event::Leaves { asked: true, .. })]), "{events:?}");
+        let calls = waits(24 * 5 + 1, 24 * 90);
+        let events =
+            heard(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), &calls, 24 * 5 + 1..24 * 9);
+        let (at_arrival, came) = (
+            events.iter().position(|(_, event)| matches!(event, Event::Arrived { .. })).expect("arrivée"),
+            events.iter().position(|(_, event)| *event == Event::Summoned(Answer::Comes)).expect("venue"),
+        );
+        assert!(came > at_arrival, "{events:?}");
+        // assise sur la musique : elle vient quand même
+        let (mut roamer, mut look, mut capri) = launched(4, true);
+        let mut desk = Desk { cursor: Some(FAR), ..world() };
+        run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), 1..24 * 5);
+        roamer.ask();
+        run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), 24 * 5..24 * 8);
+        assert!(capri.perched().is_some() && look.is_here());
+        let mut frame = 24 * 8;
+        while !look.is_grooving() {
+            capri.step(1.0 / 24.0, frame);
+            look.update(&mut capri, frame, false, true);
+            frame += 1;
+            assert!(frame < 24 * 30, "elle se balance");
+        }
+        let mut events = Vec::new();
+        for f in frame..frame + DELAY + 1 {
+            capri.step(1.0 / 24.0, f);
+            look.update(&mut capri, f, false, true);
+            roamer.hear(Calls { called: f == frame, waiting: true });
+            events.extend(roamer.step(&mut look, &mut capri, &mut desk, Busy::default(), f as f64 / 24.0, f));
+        }
+        assert_eq!(events, [Event::Summoned(Answer::Comes)]);
+        assert!(look.is_traveling());
+    }
+
+    #[test]
+    fn put_elsewhere_hidden_or_sent_elsewhere_while_claude_waits_she_does_not_come_back_until_it_is_over() {
+        let came = |enabled: bool| {
+            let (mut roamer, mut look, mut capri) = launched(4, enabled);
+            let mut desk = Desk { cursor: Some(FAR), ..world() };
+            let calls = waits(24 * 5, u64::MAX);
+            let events = heard(
+                &mut roamer,
+                &mut look,
+                &mut capri,
+                &mut desk,
+                Busy::default(),
+                &calls,
+                24 * 5..24 * 5 + DELAY + 24,
+            );
+            assert_eq!(answers(&events), [Answer::Comes]);
+            assert!(matches!(roamer.venue(), Venue::Staying { .. }));
+            (roamer, look, capri, desk)
+        };
+        let still_waiting = |frame: u64| Calls { called: frame.is_multiple_of(24 * 70), waiting: true };
+        // prise et posée ailleurs : elle y reste cinq minutes, et ne revient pas tant qu'il attend
+        let (mut roamer, mut look, mut capri, mut desk) = came(true);
+        capri.grab(capri.position() + Vec2::new(30.0, 30.0), 8.0);
+        heard(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), &still_waiting, 24 * 8..24 * 9);
+        assert!(matches!(roamer.venue(), Venue::Dismissed { .. }));
+        capri.drag_to(Vec2::new(1500.0, 900.0), 9.0);
+        capri.release(9.5);
+        let events = heard(
+            &mut roamer,
+            &mut look,
+            &mut capri,
+            &mut desk,
+            Busy::default(),
+            &still_waiting,
+            24 * 10..24 * 300,
+        );
+        assert!(
+            answers(&events).iter().all(|&answer| answer == Answer::Dismissed)
+                && !answers(&events).is_empty()
+        );
+        assert!(
+            !events.iter().any(|(_, event)| matches!(event, Event::Leaves { .. })),
+            "BY_HAND : {events:?}"
+        );
+        // l'attente finie, puis une nouvelle : elle revient
+        let over = |frame: u64| Calls { called: frame == 24 * 320, waiting: frame >= 24 * 320 };
+        let events = heard(
+            &mut roamer,
+            &mut look,
+            &mut capri,
+            &mut desk,
+            Busy::default(),
+            &over,
+            24 * 300..24 * 320 + DELAY + 1,
+        );
+        assert_eq!(answers(&events), [Answer::Comes]);
+
+        // « Changer de place » : elle part, et ne revient pas tant qu'il attend
+        let (mut roamer, mut look, mut capri, mut desk) = came(true);
+        roamer.ask();
+        let events = heard(
+            &mut roamer,
+            &mut look,
+            &mut capri,
+            &mut desk,
+            Busy::default(),
+            &still_waiting,
+            24 * 8..24 * 9,
+        );
+        assert!(matches!(events[..], [(_, Event::Leaves { asked: true, .. }), ..]), "{events:?}");
+        assert!(matches!(roamer.venue(), Venue::Dismissed { .. }));
+        let events = heard(
+            &mut roamer,
+            &mut look,
+            &mut capri,
+            &mut desk,
+            Busy::default(),
+            &still_waiting,
+            24 * 9..24 * 141,
+        );
+        assert!(
+            answers(&events).iter().all(|&answer| answer == Answer::Dismissed)
+                && !answers(&events).is_empty()
+        );
+
+        // cachée, puis montrée : de même
+        let (mut roamer, mut look, mut capri, mut desk) = came(true);
+        look.vanish(&mut capri, 24 * 8);
+        heard(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), &still_waiting, 24 * 8..24 * 9);
+        assert!(matches!(roamer.venue(), Venue::Dismissed { .. }));
+        look.appear(&mut capri, 24 * 20);
+        roamer.came_back(20.0, &capri);
+        let events = heard(
+            &mut roamer,
+            &mut look,
+            &mut capri,
+            &mut desk,
+            Busy::default(),
+            &still_waiting,
+            24 * 20..24 * 140 + DELAY + 1,
+        );
+        assert_eq!(answers(&events), [Answer::Dismissed, Answer::Dismissed]);
+
+        // sa vie décochée pendant qu'elle attend : elle n'attend plus
+        let (mut roamer, _, _, _) = came(true);
+        roamer.set_enabled(false, 8.0);
+        assert_eq!(roamer.venue(), Venue::Idle);
+    }
+
+    /// Venue près d'un curseur tout en haut de la part libre de l'écran (sur la barre des menus), ou
+    /// tout en bas (sur le Dock), tout à gauche ou tout à droite, à chacune de ses tailles, la part
+    /// libre aux bornes entières ou non : son vrai rectangle, celui qu'on dessine, reste entier dans la
+    /// part libre pendant tout un tour de son flottement, arrondi au pixel compris.
+    #[test]
+    fn come_to_the_top_her_drawn_rectangle_stays_in_the_free_area_through_her_float() {
+        let whole = rect(0.0, 66.0, 3024.0, 1758.0);
+        let split = rect(0.4, 66.4, 3023.2, 1757.3);
+        let cursors = [(900.0, 30.0), (900.0, 1900.0), (2.0, 900.0), (3020.0, 900.0)];
+        for height in [240.0, 360.0, 600.0, 780.0, 840.0] {
+            for (work, (x, y)) in
+                [whole, split].into_iter().flat_map(|work| cursors.map(|cursor| (work, cursor)))
+            {
+                let mut look = dressed();
+                look.set_height(height);
+                let mut capri = body(&look);
+                capri.step(0.0, 0);
+                look.enter(&mut capri, 0);
+                // loin du curseur, à l'autre bout de l'écran
+                capri.set_at(Vec2::new(if x < 1512.0 { 2700.0 } else { 300.0 }, capri.feet().y));
+                let mut roamer = Roamer::new(4, 0.0, true);
+                let mut desk = Desk { cursor: Some(Vec2::new(x, y)), work: Some(work), ..world() };
+                let area = perch::edge_area(SCREEN, Some(work), height);
+                let calls = waits(24 * 5, 24 * 400);
+                let events = heard(
+                    &mut roamer,
+                    &mut look,
+                    &mut capri,
+                    &mut desk,
+                    Busy::default(),
+                    &calls,
+                    24 * 5..24 * 9,
+                );
+                assert_eq!(answers(&events), [Answer::Comes], "hauteur {height}, curseur en {x}, {y}");
+                assert!(look.is_here());
+                let (mut highest, mut lowest) = (f32::INFINITY, f32::NEG_INFINITY);
+                for frame in 24 * 9..24 * 9 + crate::look::TOUR + 1 {
+                    capri.step(1.0 / 24.0, frame);
+                    look.update(&mut capri, frame, false, false);
+                    let drawn = look.picture(&capri).rect;
+                    highest = highest.min(drawn.min.y);
+                    lowest = lowest.max(drawn.max().y);
+                    assert!(
+                        drawn.min.y >= area.min.y
+                            && drawn.max().y <= area.max().y
+                            && drawn.min.x >= area.min.x
+                            && drawn.max().x <= area.max().x,
+                        "hauteur {height}, curseur en {x}, {y}, image {frame} : {drawn:?} hors de {area:?}"
+                    );
+                }
+                println!(
+                    "hauteur {height}, curseur en {x}, {y} : son dessin de {highest} à {lowest} (la part libre de {} à {})",
+                    area.min.y,
+                    area.max().y
+                );
+            }
+        }
+    }
+
+    /// « Changer de place » au pas même où Claude Code l'appelle : c'est l'utilisateur qui l'envoie
+    /// ailleurs, l'appel est oublié (elle ne revient pas près du curseur une fois arrivée).
+    #[test]
+    fn asked_elsewhere_at_the_step_of_a_call_she_forgets_the_call() {
+        let (mut roamer, mut look, mut capri) = launched(4, true);
+        let mut desk = Desk { cursor: Some(FAR), ..world() };
+        run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), 1..24 * 5);
+        roamer.ask();
+        let calls = waits(24 * 5, 24 * 60);
+        let events =
+            heard(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), &calls, 24 * 5..24 * 20);
+        assert!(matches!(events[0], (_, Event::Leaves { asked: true, .. })), "{events:?}");
+        assert!(answers(&events).is_empty(), "{events:?}");
+        assert!(!summon::near(look.visible(&capri), FAR, HEIGHT), "pas près du curseur");
+    }
+
+    /// Cachée puis montrée dans le même pas (sans un pas de sa vie entre les deux), pendant qu'elle
+    /// attendait avec Claude Code : elle ne revient pas tant qu'il attend (`Roamer::came_back`), comme
+    /// cachée plus longtemps ; de même au retour d'une intro.
+    #[test]
+    fn hidden_and_shown_at_once_while_she_waits_she_does_not_come_back() {
+        let (mut roamer, mut look, mut capri) = launched(4, true);
+        let mut desk = Desk { cursor: Some(FAR), ..world() };
+        let calls =
+            |frame: u64| Calls { called: frame == 24 * 5 || frame == 24 * 80, waiting: frame >= 24 * 5 };
+        let events =
+            heard(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), &calls, 24 * 5..24 * 10);
+        assert_eq!(answers(&events), [Answer::Comes]);
+        assert!(matches!(roamer.venue(), Venue::Staying { .. }));
+        look.vanish(&mut capri, 24 * 10);
+        look.appear(&mut capri, 24 * 10);
+        roamer.came_back(10.0, &capri);
+        assert!(matches!(roamer.venue(), Venue::Dismissed { .. }), "{:?}", roamer.venue());
+        // le curseur loin, plus d'une minute après sa venue : posée ailleurs, elle ne revient pas
+        desk.cursor = Some(Vec2::new(2800.0, 300.0));
+        let events =
+            heard(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), &calls, 24 * 10..24 * 90);
+        assert_eq!(answers(&events), [Answer::Dismissed], "{events:?}");
+    }
+
+    /// Guettant, à côté du curseur pendant que Claude Code attend : elle n'est pas timide, même le
+    /// curseur longtemps près d'elle ; elle le laisse faire tant qu'il ne s'éloigne pas, puis, revenu
+    /// près d'elle, elle se dérobe comme d'habitude.
+    #[test]
+    fn while_she_waits_with_claude_code_she_is_not_shy() {
+        let (mut roamer, mut look, mut capri) = launched_at(4, HEIGHT);
+        let mut desk = open_screen();
+        let mut frame = to_an_edge(&mut roamer, &mut look, &mut capri, &mut desk, 1);
+        let cursor = beside(&look, &capri, SHY * 0.5);
+        desk.cursor = Some(cursor);
+        let ends = frame + DELAY + 24 * 30;
+        let calls = waits(frame, ends);
+        let events =
+            heard(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), &calls, frame..ends);
+        assert_eq!(answers(&events), [Answer::Near], "{events:?}");
+        assert!(shies(&events.iter().map(|&(_, event)| event).collect::<Vec<_>>()).is_empty(), "{events:?}");
+        frame = ends;
+        // l'attente finie, le curseur toujours là : elle le laisse faire
+        let events =
+            heard(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), &calls, frame..frame + 24);
+        frame += 24;
+        assert!(shies(&events.iter().map(|&(_, event)| event).collect::<Vec<_>>()).is_empty(), "{events:?}");
+        // il s'éloigne, puis revient : elle se dérobe
+        desk.cursor = None;
+        run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), frame..frame + 1);
+        frame += 1;
+        desk.cursor = Some(cursor);
+        let events = run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), frame..frame + 12);
+        assert_eq!(shies(&events).len(), 1, "{events:?}");
+    }
+
+    /// Posée ailleurs pendant une attente qui ne finit pas (une autre session restée sur
+    /// `idle_prompt`, par exemple), elle ne revient pas, mais au plus `WAIT_LONGEST` : un appel
+    /// ensuite la fait venir de nouveau.
+    #[test]
+    fn put_elsewhere_she_does_not_come_back_but_at_most_for_five_minutes() {
+        let (mut roamer, mut look, mut capri) = launched(4, true);
+        let mut desk = Desk { cursor: Some(FAR), ..world() };
+        let calls = |frame: u64| Calls {
+            called: frame == 24 * 5 || frame == 24 * 200 || frame == 24 * 320,
+            waiting: frame >= 24 * 5,
+        };
+        let events =
+            heard(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), &calls, 24 * 5..24 * 8);
+        assert_eq!(answers(&events), [Answer::Comes]);
+        // prise, posée ailleurs à 10 s
+        capri.grab(capri.position() + Vec2::new(30.0, 30.0), 9.0);
+        heard(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), &calls, 24 * 8..24 * 9);
+        capri.drag_to(Vec2::new(1500.0, 900.0), 9.5);
+        capri.release(10.0);
+        let events =
+            heard(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), &calls, 24 * 9..24 * 330);
+        // à 200 s, elle ne revient pas ; à 320 s, plus de cinq minutes après, si
+        assert_eq!(answers(&events), [Answer::Dismissed, Answer::Comes], "{events:?}");
+    }
+
+    #[test]
+    fn after_five_minutes_she_resumes_her_life_even_if_claude_still_waits() {
+        let (mut roamer, mut look, mut capri) = launched(4, true);
+        let mut desk = Desk { cursor: Some(FAR), ..world() };
+        let calls = waits(24 * 5, u64::MAX);
+        let events =
+            heard(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), &calls, 24 * 5..24 * 450);
+        let resumed: Vec<u64> = events
+            .iter()
+            .filter(|(_, event)| *event == Event::Resumes { long: true })
+            .map(|&(frame, _)| frame)
+            .collect();
+        // cinq minutes après sa venue (l'appel servi `DELAY` après qu'il est arrivé)
+        assert_eq!(resumed, [24 * 5 + DELAY + (WAIT_LONGEST * 24.0) as u64], "{events:?}");
+        let left =
+            events.iter().find(|(_, event)| matches!(event, Event::Leaves { .. })).expect("elle repart");
+        assert!(left.0 > resumed[0] && left.0 <= resumed[0] + (STANDING.max * 24.0) as u64 + 1, "{left:?}");
+    }
+
+    #[test]
+    fn if_the_wait_ends_on_her_way_she_arrives_beside_where_the_cursor_is_then_resumes_at_once() {
+        let (mut roamer, mut look, mut capri) = launched(4, true);
+        let mut desk = Desk { cursor: Some(FAR), ..world() };
+        // il attend encore à l'heure dite, puis plus, deux images après son départ
+        let (call, gone) = (24 * 5, 24 * 5 + DELAY + 2);
+        let calls = waits(call, gone);
+        let events =
+            heard(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), &calls, call..gone + 1);
+        assert_eq!(answers(&events), [Answer::Comes]);
+        // le curseur bouge pendant son trajet
+        let moved = Vec2::new(1300.0, 1100.0);
+        desk.cursor = Some(moved);
+        let events = heard(
+            &mut roamer,
+            &mut look,
+            &mut capri,
+            &mut desk,
+            Busy::default(),
+            &calls,
+            gone + 1..gone + 48,
+        );
+        let kinds: Vec<&Event> = events.iter().map(|(_, event)| event).collect();
+        assert_eq!(
+            kinds,
+            [&Event::Arrived { seated: false, lurking: false, lost: false }, &Event::Resumes { long: false }],
+            "{events:?}"
+        );
+        assert_eq!(events[1].0, events[0].0, "au même pas : son attente ordinaire tirée à son arrivée");
+        let her = her_image(&look, &capri);
+        assert!(
+            (her.min.x - moved.x - summon::BESIDE * HEIGHT).abs() < 0.5,
+            "à côté de là où il est : {her:?}"
+        );
+    }
+
+    /// Elle ne vient que si Claude Code attend encore `summon::WAITS_AT_LEAST` après l'appel : une
+    /// permission répondue dans la seconde ne la fait pas bouger ; sinon elle part à l'heure dite, pas
+    /// avant ; et le délai court aussi pendant son trajet ailleurs, sans un second délai une fois là.
+    #[test]
+    fn she_only_comes_if_the_wait_lasts_counted_from_the_call() {
+        let delay = (summon::WAITS_AT_LEAST * 24.0) as u64;
+        // répondue avant le délai : rien, ni événement ni trajet
+        let (mut roamer, mut look, mut capri) = launched(4, true);
+        let mut desk = Desk { cursor: Some(FAR), ..world() };
+        run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), 1..24 * 5);
+        let quick = waits(24 * 5, 24 * 5 + delay - 2);
+        let events =
+            heard(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), &quick, 24 * 5..24 * 10);
+        assert!(events.is_empty() && !look.is_traveling() && roamer.venue() == Venue::Idle, "{events:?}");
+        // il attend encore : elle part à l'heure dite, pas avant
+        let (mut roamer, mut look, mut capri) = launched(4, true);
+        let mut desk = Desk { cursor: Some(FAR), ..world() };
+        run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), 1..24 * 5);
+        let lasting = waits(24 * 5, 24 * 60);
+        let events =
+            heard(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), &lasting, 24 * 5..24 * 10);
+        let came: Vec<u64> = events
+            .iter()
+            .filter(|(_, event)| *event == Event::Summoned(Answer::Comes))
+            .map(|&(frame, _)| frame)
+            .collect();
+        assert_eq!(came, [24 * 5 + delay], "{events:?}");
+        // appelée pendant son trajet ailleurs : le délai court pendant ce temps, pas de second délai
+        let (mut roamer, mut look, mut capri) = launched(4, true);
+        let mut desk = Desk { cursor: Some(FAR), ..world() };
+        run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), 1..24 * 5);
+        roamer.ask();
+        let events = run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), 24 * 5..24 * 5 + 1);
+        assert!(matches!(events[..], [Event::Leaves { asked: true, .. }]) && look.is_traveling());
+        // l'appel entendu au pas suivant, pendant qu'elle s'efface
+        let call = 24 * 5 + 1;
+        let on_her_way = waits(call, 24 * 60);
+        let events =
+            heard(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), &on_her_way, call..24 * 12);
+        let here = events.iter().find(|(_, event)| matches!(event, Event::Arrived { .. })).map(|&(f, _)| f);
+        let came = events.iter().find(|(_, event)| *event == Event::Summoned(Answer::Comes)).map(|&(f, _)| f);
+        let (Some(here), Some(came)) = (here, came) else { panic!("{events:?}") };
+        // arrivée avant l'heure dite : elle vient à l'heure dite, comptée depuis l'appel
+        assert!(here < call + delay, "{here}");
+        assert_eq!(came, call + delay, "{events:?}");
+    }
+
+    /// Un appel, puis l'attente finie pendant un geste (sa vie ne regarde pas l'appel tant qu'il
+    /// dure), puis une nouvelle attente : le délai se compte depuis le nouvel appel, pas depuis
+    /// l'ancien, oublié avec la fin de son attente.
+    #[test]
+    fn a_call_of_a_wait_ended_during_a_gesture_is_forgotten_and_the_next_one_waits_its_own_delay() {
+        let poked = 24 * 5;
+        // elle sourit à l'image `poked` : la vie, et la fin de son sourire
+        let life = |calls: &dyn Fn(u64) -> Calls| {
+            let (mut roamer, mut look, mut capri) = launched_moving(4, true);
+            let mut desk = Desk { cursor: Some(FAR), ..world() };
+            run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), 1..poked);
+            assert!(look.poke(&mut capri, poked).is_some());
+            let mut events = Vec::new();
+            let mut smiled = None;
+            for frame in poked..24 * 15 {
+                events.extend(heard(
+                    &mut roamer,
+                    &mut look,
+                    &mut capri,
+                    &mut desk,
+                    Busy::default(),
+                    calls,
+                    frame..frame + 1,
+                ));
+                if smiled.is_none() && look.gesture().is_none() {
+                    smiled = Some(frame);
+                }
+            }
+            let came: Vec<u64> = events
+                .iter()
+                .filter(|(_, event)| *event == Event::Summoned(Answer::Comes))
+                .map(|&(frame, _)| frame)
+                .collect();
+            (came, smiled.expect("son sourire finit"), events)
+        };
+        let (came, smiled, _) = life(&|_| Calls::default());
+        assert!(came.is_empty() && smiled > poked + DELAY, "{smiled}");
+        // le premier appel servi à la fin du sourire, le second après : l'attente finie entre les deux
+        let (first, ended, again) = (smiled - DELAY - 12, smiled - DELAY - 6, smiled - DELAY + 8);
+        assert!(first > poked);
+        let calls = move |frame: u64| Calls {
+            called: frame == first || frame == again,
+            waiting: (first..ended).contains(&frame) || frame >= again,
+        };
+        let (came, _, events) = life(&calls);
+        assert_eq!(came, [again + DELAY], "{events:?}");
+    }
+
+    /// L'attente finie pendant son trajet vers le curseur : arrivée, elle prend une attente ordinaire
+    /// tirée à son arrivée (debout : `STANDING`), ni son départ d'avant l'appel (un aller-retour), ni
+    /// une attente oubliée. Venue une seconde avant l'heure de son départ (l'appel servi `DELAY` après
+    /// qu'il est arrivé), l'attente finie trois images plus tard, pour plusieurs graines.
+    #[test]
+    fn arrived_after_the_wait_is_over_she_takes_an_ordinary_wait_from_her_arrival() {
+        for seed in 1..9u64 {
+            let (mut roamer, mut look, mut capri) = launched(seed, true);
+            let mut desk = Desk { cursor: Some(FAR), ..world() };
+            let call = (roamer.next() * 24.0) as u64 - 24 - DELAY;
+            run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), 1..call);
+            let calls = waits(call, call + DELAY + 3);
+            let mut arrived = None;
+            let mut frame = call;
+            while arrived.is_none() {
+                for (at, event) in heard(
+                    &mut roamer,
+                    &mut look,
+                    &mut capri,
+                    &mut desk,
+                    Busy::default(),
+                    &calls,
+                    frame..frame + 1,
+                ) {
+                    if matches!(event, Event::Arrived { .. }) {
+                        arrived = Some(at);
+                    }
+                }
+                frame += 1;
+                assert!(frame < call + DELAY + 24 * 5, "graine {seed} : elle arrive");
+            }
+            let arrival = arrived.unwrap_or_default() as f64 / 24.0;
+            // son attente se compte depuis son arrivée, ou presque (le pas suivant)
+            let waits = roamer.next() - arrival;
+            assert!(
+                (STANDING.min - 0.1..=STANDING.max + 0.1).contains(&waits),
+                "graine {seed} : elle repartira {waits} s après son arrivée"
+            );
+            let next = heard(
+                &mut roamer,
+                &mut look,
+                &mut capri,
+                &mut desk,
+                Busy::default(),
+                &calls,
+                frame..frame + (STANDING.max * 24.0) as u64 + 48,
+            );
+            let left =
+                next.iter().find(|(_, event)| matches!(event, Event::Leaves { .. } | Event::Stays { .. }));
+            let left = left.map(|&(at, _)| at as f64 / 24.0 - arrival);
+            assert!(
+                left.is_some_and(|after| after >= STANDING.min - 0.1),
+                "graine {seed} : elle repart {left:?} s après son arrivée"
+            );
+        }
+    }
+
+    #[test]
+    fn asleep_she_wakes_and_comes() {
+        let (mut roamer, mut look, mut capri) = resting(6, true, false);
+        let mut desk = Desk { cursor: Some(FAR), work: None, ..bare() };
+        let mut frame = 1;
+        let never = |_: f64| false;
+        while look.rest() != (Rest::Asleep { lying: false }) {
+            lived(
+                &mut roamer,
+                &mut look,
+                &mut capri,
+                &mut desk,
+                Busy::default(),
+                false,
+                frame..frame + 4,
+                4,
+                &never,
+            );
+            frame += 4;
+            assert!(frame < 24 * 2400, "elle ne s'endort jamais");
+        }
+        // l'app la réveille tout de suite (`Look::stir`), puis sa vie la fait venir, à l'heure dite
+        assert!(look.stir(&mut capri, frame));
+        assert_eq!(look.rest(), Rest::Waking);
+        let events = heard(
+            &mut roamer,
+            &mut look,
+            &mut capri,
+            &mut desk,
+            Busy::default(),
+            &waits(frame, frame + 24 * 60),
+            frame..frame + DELAY + 1,
+        );
+        assert!(answers(&events) == [Answer::Comes], "{events:?}");
         assert!(look.is_traveling() && look.rest() == Rest::Awake);
     }
 }

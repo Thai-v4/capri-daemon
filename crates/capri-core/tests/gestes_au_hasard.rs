@@ -42,7 +42,7 @@
 //!   l'écran, et des fenêtres s'ouvrent parfois tout en haut) : seulement sans aucun bord, sa vie et
 //!   « S'asseoir » cochées ; là, elle est sortie tout entière, ce qui se voit d'elle est dans
 //!   l'écran, non vide, et son côté est sous elle ; jamais coincée derrière la fenêtre ; sa glissade
-//!   finit toujours, sans saut ; ni geste ni repos ; dessinée penchée, sa boucle debout seulement ;
+//!   finit toujours, sans saut ; ni geste (sauf le glitch d'une erreur) ni repos ; dessinée penchée, sa boucle debout seulement ;
 //!   son côté parti, recouvert, sa taille, ses cases : elle ne guette plus, debout, entière ;
 //! - elle guette depuis les bords de l'écran (la barre des menus et le Dock dits ou non, le Dock qui
 //!   change ; une vie sur sept, un seul bord où elle tient) : seulement sans bord ni côté de fenêtre
@@ -65,6 +65,16 @@
 //!   pendant qu'on lui parle, n'est jamais allongée hors d'un bord (ni sans la place, ni sans ses
 //!   planches), n'est jamais dessinée dans une planche qui n'est pas là, et finit toujours par se
 //!   relever (allongée, jamais plus de `LIE_LONGEST`) et par se réveiller debout ;
+//! - Claude Code (tiré au hasard parmi ses gestes, relevé et fait dans l'ordre de l'app,
+//!   `claude::react` puis `Roamer::hear` ; pendant qu'elle s'efface, est partie ou joue une intro,
+//!   l'app n'en relève qu'un appel, et seulement en chemin vers une autre place, jamais cachée) : une session se met à attendre l'utilisateur (un appel),
+//!   l'appelle encore en rafale, reprend ; une commande échoue ; son tour finit. Elle encaisse
+//!   seulement libre, éveillée, dans une de ses poses, jamais plus d'une fois en dix secondes, un
+//!   geste à la fois, et son glitch finit toujours ; elle vient près du curseur seulement là, ni tenue
+//!   ni parlée, sa vie cochée, jamais deux fois dans la même minute, et n'arrive jamais sous le
+//!   curseur, debout, entière dans la part libre de l'écran ; tant qu'elle attend avec lui, elle ne
+//!   part pas d'elle-même, et ensuite elle repart après une attente ordinaire ; cachée, elle reste
+//!   cachée ;
 //! - la même graine donne la même vie.
 //!
 //! Rapide (quelques secondes en version de débogage), sans écran ni bruit.
@@ -74,18 +84,19 @@ use std::hash::{Hash, Hasher};
 
 use capri_core::body::GLIDE;
 use capri_core::input::{Hand, Let};
-use capri_core::intro::glitch::AWAY;
+use capri_core::intro::glitch::{AWAY, HIT};
 use capri_core::intro::{self, Act, After, End, Entry, Part, Play, Suite};
 use capri_core::look::{
-    Drawing, Gesture, LONGEST_GESTURE, LieMasks, Look, Moves, NapMasks, PerchMasks, Rest, Unsettled, Wants,
-    Wardrobe, Way,
+    Drawing, Gesture, JOLT_EVERY, LONGEST_GESTURE, LieMasks, Look, Moves, NapMasks, PerchMasks, Rest,
+    Unsettled, Wants, Wardrobe, Way,
 };
 use capri_core::perch::{self, LurkStature, Seen, Stature, Support};
 use capri_core::roam::{
     AVOID, BY_HAND, Busy, Choice, DODGES, Event, FLOOR, Hold, LIE_LONGEST, LIE_LOW, LURK_STAY, Rng, Roamer,
-    SEATED, SHY, STARTLE, TAME, UP_ASLEEP, WALK_LONGEST, World,
+    SEATED, SHY, STANDING, STARTLE, TAME, UP_ASLEEP, WALK_LONGEST, World,
 };
 use capri_core::sheets::{self, lie, life, stand};
+use capri_core::summon::{self, Answer, COME_EVERY, Calls, Venue};
 use capri_core::{AlphaMask, Capri, Rect, Stance, Vec2};
 
 const SCREEN: Rect = Rect::new(Vec2::ZERO, Vec2::new(3024.0, 1964.0));
@@ -538,6 +549,25 @@ struct Tally {
     seated_drawn: usize,
     glitch_hidden: usize,
     glitch_turned: usize,
+    /// Claude Code : ses appels, et ce qu'elle en a fait (venue, déjà là, trop tôt, retenue, sa vie
+    /// décochée, posée ailleurs, sans place) ; la fin de ses attentes (avant ou après cinq minutes) ;
+    /// des pas à attendre avec lui ; des commandes qui échouent, et elle qui encaisse, debout,
+    /// assise, allongée, guettant ; des pas de son glitch d'erreur.
+    calls: usize,
+    comes: usize,
+    near: usize,
+    again: usize,
+    held: usize,
+    off: usize,
+    dismissed: usize,
+    no_room: usize,
+    resumed: usize,
+    resumed_long: usize,
+    staying_steps: usize,
+    failures: usize,
+    jolts: usize,
+    jolts_by_pose: [usize; 4],
+    jolt_steps: usize,
 }
 
 /// Une entrée est-elle possible avec ses planches ?
@@ -677,6 +707,14 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
     let mut glitch_seed: Option<u64> = None;
     let mut arriving_trip = false;
     let mut seated_trip: Option<Way> = None;
+    // Claude Code : une session attend-elle l'utilisateur ; l'heure de sa dernière venue près du
+    // curseur ; l'heure de sa dernière erreur encaissée
+    let mut claude_waits = false;
+    // depuis quand il attend sans interruption (une réponse à un appel n'arrive pas avant
+    // `summon::WAITS_AT_LEAST`)
+    let mut waiting_since: Option<f64> = None;
+    let mut last_come: Option<f64> = None;
+    let mut last_jolt: Option<u64> = None;
     let mut frame = 0u64;
     capri.step(0.0, frame);
     // une vie commence par la suite de l'intro : le film, quand ses images sont là (deux vies sur
@@ -1088,26 +1126,36 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
                 }
             }
         }
-        // Claude Code attend une réponse (`Running::tick`, `BannerView::take_awaiting`) : endormie,
-        // elle se réveille ; plus souvent quand personne d'autre ne s'occupe d'elle
-        if dice.chance(if quiet_stretch { 40 } else { 300 }) {
-            let asleep = matches!(look.rest(), Rest::Asleep { .. });
-            if look.stir(&mut capri, frame) {
-                tally.woken_by_claude += 1;
-                if !asleep {
-                    return fail(format!("image {frame} : réveillée sans dormir"), &story);
-                }
-                story.push(format!("{frame} : Claude attend, elle se réveille"));
+        // Claude Code (`BannerView::take_signals`), relevé ici, fait juste avant sa vie, comme l'app
+        // (`claude::react`, puis `Roamer::hear`) : une session se met à attendre l'utilisateur (un
+        // appel ; plus souvent quand personne d'autre ne s'occupe d'elle), l'appelle encore en rafale,
+        // ou reprend (plusieurs sessions : il attend encore) ; une commande échoue ; son tour finit
+        let (mut called, mut failed, mut turn_end) = (false, false, false);
+        if claude_waits {
+            if dice.chance(120) {
+                claude_waits = false;
+                story.push(format!("{frame} : Claude Code n'attend plus"));
+            } else if dice.chance(if quiet_stretch { 200 } else { 20 }) {
+                called = true;
             }
+        } else if dice.chance(match (quiet_stretch, seed % 7 == 6) {
+            (true, _) => 40,
+            // les vies à un seul bord de l'écran sont faites pour sa timidité sans autre place : à côté
+            // du curseur pendant que Claude Code attend, elle n'est pas timide ; elles en voient dix fois
+            // moins
+            (false, true) => 6000,
+            (false, false) => 600,
+        }) {
+            claude_waits = true;
+            called = true;
         }
-        // Claude Code finit son tour (`Running::tick`, `BannerView::take_turn_end`)
+        if dice.chance(if claude_waits { 40 } else { 120 }) {
+            failed = true;
+        }
         if dice.chance(150) {
-            tally.turn_ends += 1;
-            if look.cheer(&mut capri, frame) {
-                tally.cheers += 1;
-                story.push(format!("{frame} : Claude a fini, elle sourit"));
-            }
+            turn_end = true;
         }
+        waiting_since = if claude_waits { waiting_since.or(Some(now)) } else { None };
         // un appui sur elle, là où elle est dessinée, si quelque chose l'attrape (`handle_overlay`) :
         // relâché plus tard, le curseur immobile ou non ; ou appui, glissé et relâchement dans le
         // même passage. Restée tenue sans bouton (son relâchement perdu), un clic la lâche
@@ -1465,6 +1513,11 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
         let feet_before = capri.feet().x;
         let (stance_before, position_before) = (capri.stance(), capri.position());
         capri.step(1.0 / 24.0, frame);
+        // ce que l'app voit au début de son pas : en train de s'effacer ou partie, ou une intro qui se
+        // joue ; elle ne relève alors de Claude Code (`BannerView::listen_only`) qu'un appel, et
+        // seulement en chemin vers une autre place (`Look::is_traveling` : jamais cachée)
+        let deaf = look.is_away() || suite.is_some();
+        let keeps_call = look.is_traveling();
         // son corps ne va jamais plus vite que ce qui la porte : sa marche, sa chute, son retour
         // dans l'écran ; immobile sinon (hors prise et lancer, qui suivent la main)
         let moved = capri.position() - position_before;
@@ -1505,7 +1558,11 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
         }
         let lying_before = matches!(look.rest(), Rest::Lying | Rest::Asleep { lying: true });
         let lurked = capri.lurking().is_some();
+        let perched_at_start = capri.perched().is_some();
         ride(&mut capri, &desk, stature, look.lurk_stature());
+        // son bord ou son côté parti sous elle à ce pas (sa vie l'en fera vite repartir)
+        let place_lost =
+            (lurked && capri.lurking().is_none()) || (perched_at_start && capri.perched().is_none());
         if lying_before && capri.perched().is_none() && !capri.is_held() {
             tally.ledge_gone_lying += 1;
             story.push(format!("{frame} : son bord parti sous elle allongée"));
@@ -1608,6 +1665,62 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
         }
         let busy = Busy { talking, hovered, showing };
         let heading_before = roamer.heading();
+        // Claude Code, comme `claude::react` : une erreur, sa fin de tour, l'appel ; pendant qu'elle
+        // s'efface, est partie, ou qu'une intro se joue (`BannerView::listen_only`), seulement un appel
+        // arrivé en chemin vers une autre place ; et s'il attend encore
+        if deaf {
+            (failed, turn_end) = (false, false);
+            called &= keeps_call;
+        }
+        let jolt_free =
+            here && !held_back && !talking && !look.is_walking(&capri) && look.gesture().is_none();
+        if failed {
+            tally.failures += 1;
+            let rest = look.rest();
+            if look.jolt(&mut capri, frame) {
+                tally.jolts += 1;
+                let pose = match (capri.lurking().is_some(), rest, look.is_seated(&capri)) {
+                    (true, _, _) => 3,
+                    (false, Rest::Lying, _) => 2,
+                    (false, _, true) => 1,
+                    _ => 0,
+                };
+                tally.jolts_by_pose[pose] += 1;
+                story.push(format!("{frame} : une commande échoue, elle encaisse"));
+                // libre, éveillée, jamais deux fois en dix secondes
+                let asleep = matches!(rest, Rest::Asleep { .. } | Rest::Waking);
+                if !jolt_free || asleep || hidden || last_jolt.is_some_and(|at| frame < at + JOLT_EVERY) {
+                    return fail(
+                        format!("image {frame} : elle encaisse alors qu'elle n'est pas libre ({rest:?})"),
+                        &story,
+                    );
+                }
+                last_jolt = Some(frame);
+            }
+        }
+        if turn_end {
+            tally.turn_ends += 1;
+            if look.cheer(&mut capri, frame) {
+                tally.cheers += 1;
+                story.push(format!("{frame} : Claude a fini, elle sourit"));
+            }
+        }
+        if called {
+            tally.calls += 1;
+            let asleep = matches!(look.rest(), Rest::Asleep { .. });
+            if look.stir(&mut capri, frame) {
+                tally.woken_by_claude += 1;
+                if !asleep {
+                    return fail(format!("image {frame} : réveillée sans dormir"), &story);
+                }
+                story.push(format!("{frame} : Claude attend, elle se réveille"));
+            }
+        }
+        roamer.hear(Calls { called, waiting: claude_waits });
+        let venue_before = roamer.venue();
+        let near_before = desk.cursor.is_some_and(|cursor| {
+            !look.is_gone() && summon::near(look.visible(&capri), cursor, look.stature().height)
+        });
         let events = roamer.step(&mut look, &mut capri, &mut desk, busy, now, frame);
         // une prise faite au relâchement : tenue pendant ce pas, lâchée à sa fin
         if let Some(at) = hand.let_go() {
@@ -1752,6 +1865,14 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
                     if !look.is_retreating() {
                         return fail(format!("image {frame} : dérobée, et elle ne se retire pas"), &story);
                     }
+                    // jamais pendant qu'elle attend avec Claude Code ; ni juste après, le curseur
+                    // n'ayant pas quitté ses abords
+                    if matches!(venue_before, Venue::Staying { .. }) && claude_waits {
+                        return fail(
+                            format!("image {frame} : dérobée pendant que Claude Code attend"),
+                            &story,
+                        );
+                    }
                 }
                 Event::Leaves { to, asked: by_hand, walking, .. } => {
                     decisions += 1;
@@ -1790,6 +1911,16 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
                     }
                     if by_hand && !std::mem::take(&mut asked) {
                         return fail(format!("image {frame} : partie « à la demande » sans demande"), &story);
+                    }
+                    // d'elle-même, jamais pendant qu'elle attend avec Claude Code
+                    if !by_hand && matches!(venue_before, Venue::Staying { .. }) && claude_waits {
+                        let resumed = events.iter().any(|event| matches!(event, Event::Resumes { .. }));
+                        if !resumed {
+                            return fail(
+                                format!("image {frame} : partie d'elle-même pendant que Claude Code attend"),
+                                &story,
+                            );
+                        }
                     }
                     let height = look.stature().height;
                     match to {
@@ -1912,6 +2043,50 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
                     }
                 }
                 Event::Arrived { seated, lurking, lost } => {
+                    let came =
+                        venue_before == Venue::Coming || events.contains(&Event::Summoned(Answer::Comes));
+                    if came {
+                        let height = look.stature().height;
+                        let standing = Stature::standing(look.standing_size(), look.standing_feet(), height);
+                        let r = standing.reach;
+                        let feet = capri.feet();
+                        let her = Rect::new(
+                            feet - Vec2::new(r.left, r.up),
+                            Vec2::new(r.left + r.right, r.up + r.down),
+                        );
+                        let work = area(&desk, height);
+                        let margin = summon::BESIDE * height - 0.5;
+                        let under = desk.cursor.is_some_and(|c| {
+                            her.min.x - margin < c.x
+                                && c.x < her.max().x + margin
+                                && her.min.y < c.y
+                                && c.y < her.max().y
+                        });
+                        // entière dans la part libre de l'écran ; si elle n'y a plus la place à côté du
+                        // curseur (le Dock a changé pendant son trajet), là où elle allait, dans l'écran
+                        let room = desk.cursor.and_then(|c| summon::beside(c, standing, work, SCREEN));
+                        let within = if room.is_some() { work } else { SCREEN };
+                        // son vrai rectangle, celui qu'on dessine, pendant tout un tour de son
+                        // flottement (arrondi au pixel compris)
+                        let mut probe = capri.clone();
+                        let whole = (0..=capri_core::look::TOUR).all(|f| {
+                            probe.step(0.0, frame + f);
+                            let drawn = probe.pose().rect;
+                            drawn.min.x >= within.min.x
+                                && drawn.max().x <= within.max().x
+                                && drawn.min.y >= within.min.y
+                                && drawn.max().y <= within.max().y
+                        });
+                        if under || !whole || seated || lurking || capri.stance() != Stance::Floating {
+                            return fail(
+                                format!(
+                                    "image {frame} : venue près du curseur {:?}, elle en {her:?}",
+                                    desk.cursor
+                                ),
+                                &story,
+                            );
+                        }
+                    }
                     if lurking {
                         tally.lurks += 1;
                         let lurk = capri.lurking().expect("guettant");
@@ -2044,8 +2219,10 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
                     // jamais pour rien : plus posée (pas cachée : c'est un geste), ou rassise sans la
                     // place
                     let fair = match why {
+                        // (déjà en chemin au même pas, si Claude Code l'a fait venir près du curseur)
                         Unsettled::LedgeGone => {
-                            !look.is_away() && (capri.perched().is_none() || !look.is_seated(&capri))
+                            (!look.is_away() || look.is_traveling())
+                                && (capri.perched().is_none() || !look.is_seated(&capri))
                         }
                         Unsettled::NoRoom => !room,
                         Unsettled::Undressed => !look.dressed().lying,
@@ -2071,6 +2248,89 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
                     };
                     if !fair || !std::mem::take(&mut asked) {
                         return fail(format!("image {frame} : refus sans raison : {hold:?}"), &story);
+                    }
+                }
+                Event::Summoned(answer) => {
+                    match answer {
+                        Answer::Comes => tally.comes += 1,
+                        Answer::Near => tally.near += 1,
+                        Answer::Again => tally.again += 1,
+                        Answer::Held(_) => tally.held += 1,
+                        Answer::Off => tally.off += 1,
+                        Answer::Dismissed => tally.dismissed += 1,
+                        Answer::NoRoom => tally.no_room += 1,
+                    }
+                    // seulement quand Claude Code attend (l'appel peut attendre qu'elle soit là), et sans
+                    // interruption depuis au moins le délai
+                    if !claude_waits {
+                        return fail(
+                            format!("image {frame} : {answer:?} sans que personne n'attende"),
+                            &story,
+                        );
+                    }
+                    if !waiting_since.is_some_and(|since| now - since >= summon::WAITS_AT_LEAST - 1e-9) {
+                        return fail(
+                            format!("image {frame} : {answer:?}, il n'attend que depuis {waiting_since:?}"),
+                            &story,
+                        );
+                    }
+                    let fair = match answer {
+                        // là, ni tenue ni parlée, sa vie cochée, pas de nouveau dans la minute ; et pas
+                        // déjà près du curseur
+                        Answer::Comes => {
+                            let fair = here
+                                && !held_back
+                                && !talking
+                                && !hidden
+                                && roamer.is_enabled()
+                                && !near_before
+                                && last_come.is_none_or(|at| now - at >= COME_EVERY - 1e-9);
+                            last_come = Some(now);
+                            // en chemin, ou déjà en train d'apparaître là-bas (partie d'un coup) ; jamais cachée
+                            fair && !look.is_hidden()
+                        }
+                        Answer::Again => last_come.is_some_and(|at| now - at < COME_EVERY),
+                        Answer::Near => near_before,
+                        Answer::Held(hold) => match hold {
+                            Hold::Carried => held_back,
+                            Hold::Away => !here,
+                            Hold::Talking => talking,
+                            Hold::Music | Hold::Walking => false,
+                        },
+                        Answer::Off => !roamer.is_enabled(),
+                        Answer::Dismissed | Answer::NoRoom => true,
+                    };
+                    if !fair {
+                        return fail(format!("image {frame} : {answer:?} sans raison"), &story);
+                    }
+                }
+                Event::Resumes { long } => {
+                    tally.resumed += 1;
+                    tally.resumed_long += usize::from(long);
+                    // il n'attend plus, ou depuis cinq minutes ; elle repart après une attente
+                    // ordinaire (debout, assise, ou guettant ; vite, si son bord est parti sous elle au
+                    // même pas), jamais plus tard : là, ou en train d'apparaître près du curseur (sa
+                    // venue arrivée après la fin de l'attente) ; seulement tenue, cachée ou en chemin,
+                    // ce qui suit en décide
+                    if long != claude_waits {
+                        return fail(
+                            format!(
+                                "image {frame} : reprend sa vie ({long}), Claude Code attend {claude_waits}"
+                            ),
+                            &story,
+                        );
+                    }
+                    let waits = roamer.next() - now;
+                    let lost = place_lost
+                        || events.iter().any(|event| matches!(event, Event::Unsettled { .. }))
+                        || (perched_before && capri.perched().is_none());
+                    let least = if lost { 0.0 } else { STANDING.min - 1e-6 };
+                    let free = !carried(&capri) && !look.is_hidden() && !look.is_traveling();
+                    if free && !(least..=SEATED.max + 1e-6).contains(&waits) {
+                        return fail(
+                            format!("image {frame} : reprend sa vie, et repart dans {waits} s"),
+                            &story,
+                        );
                     }
                 }
             }
@@ -2165,7 +2425,7 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
             lurk_arrival = None;
         }
         // elle guette : sortie tout entière une fois là, ce qui se voit d'elle dans l'écran et non
-        // vide, son côté sous elle ; sa glissade finit ; ni geste ni repos ; sa boucle, penchée
+        // vide, son côté sous elle ; sa glissade finit ; ni geste (sauf une erreur) ni repos ; sa boucle, penchée
         if let Some(lurk) = capri.lurking() {
             if let Stance::Lurking { toward, .. } = capri.stance()
                 && capri.is_gliding()
@@ -2183,7 +2443,8 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
                 gliding_for = 0;
                 glide_to = None;
             }
-            if look.gesture().is_some() || look.rest() != Rest::Awake {
+            // (seul le glitch d'une erreur passe sur elle quand elle guette)
+            if look.gesture().is_some_and(|gesture| gesture != Gesture::Jolt) || look.rest() != Rest::Awake {
                 return fail(
                     format!("image {frame} : guettant, {:?} et {:?}", look.gesture(), look.rest()),
                     &story,
@@ -2278,9 +2539,34 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
             Drawing::Perch(cell) if cell.strip == sheets::Strip::PerchGlitch => Some(Gesture::PerchGlitch),
             _ => None,
         };
+        // le glitch d'une erreur : seulement pendant son geste, sur son dessin du moment, là, jamais avec
+        // sa téléportation ni sa bouche, ni endormie ; il finit à son heure (plus bas)
+        let drawn = match shown.jolt {
+            Some(jolt) => {
+                tally.jolt_steps += 1;
+                let asleep = matches!(look.rest(), Rest::Asleep { .. } | Rest::Waking);
+                if drawn.is_some()
+                    || shown.glitch.is_some()
+                    || shown.mouth.is_some()
+                    || jolt.drawing >= HIT.len()
+                    || asleep
+                    || !look.is_here()
+                    || carried(&capri)
+                {
+                    return fail(format!("image {frame} : le glitch d'une erreur, et {shown:?}"), &story);
+                }
+                Some(Gesture::Jolt)
+            }
+            None => drawn,
+        };
         if drawn.is_some() && drawn != look.gesture() {
             return fail(format!("image {frame} : {drawn:?} dessiné, {:?} en cours", look.gesture()), &story);
         }
+        if look.gesture() == Some(Gesture::Jolt) && shown.jolt.is_none() {
+            return fail(format!("image {frame} : elle encaisse, et rien ne se voit"), &story);
+        }
+        // tant qu'elle attend avec Claude Code
+        tally.staying_steps += usize::from(matches!(roamer.venue(), Venue::Staying { .. }));
         // tenue, avec sa planche en l'air, elle pend (sa mèche vérifiée au glissé, plus haut)
         if look.is_dangling(&capri) {
             tally.dangling += 1;
@@ -2434,7 +2720,12 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
             }
             if out > 0.5 {
                 tally.outside += 1;
-                if capri.stance() == Stance::Floating && last_out.is_some_and(|last| out >= last) {
+                // (au pas où son lancer finit, elle ne flotte que depuis la fin de ce pas : son retour
+                // commence au suivant)
+                if capri.stance() == Stance::Floating
+                    && stance_before == Stance::Floating
+                    && last_out.is_some_and(|last| out >= last)
+                {
                     return fail(format!("image {frame} : lâchée dehors, elle n'y revient pas"), &story);
                 }
             }
@@ -2779,7 +3070,37 @@ fn random_gestures_never_leave_her_stuck_hidden_or_off_her_edge() {
             "{wardrobe:?} : {tally:?}"
         );
         assert!(perch_sheets || tally.seated_glitch + tally.seated_drawn == 0, "{wardrobe:?} : {tally:?}");
+        // Claude Code, dans chaque garde-robe : elle vient, y est déjà, n'y revient pas dans la minute,
+        // retenue, sa vie décochée, posée ailleurs, sans place ; elle reprend sa vie, avant et après
+        // cinq minutes ; elle encaisse, debout, assise (sa pose assise là), allongée (ses planches
+        // allongées), guettant (ses planches debout)
+        assert!(
+            tally.comes > 100
+                && tally.near > 50
+                && tally.again > 0
+                && tally.held > 100
+                && tally.off > 100
+                && tally.dismissed > 10
+                && tally.no_room > 50
+                && tally.resumed > 100
+                && tally.resumed_long > 50
+                && tally.staying_steps > 1000,
+            "{wardrobe:?} : {tally:?}"
+        );
+        assert!(
+            tally.jolts > 500 && tally.jolt_steps > 2000 && tally.jolts_by_pose[0] > 300,
+            "{wardrobe:?} : {tally:?}"
+        );
+        assert!(!perch_sheets || tally.jolts_by_pose[1] > 50, "{wardrobe:?} : {tally:?}");
+        assert!(
+            perch_sheets || tally.jolts_by_pose[1] + tally.jolts_by_pose[2] == 0,
+            "{wardrobe:?} : {tally:?}"
+        );
+        assert!(!lying || tally.jolts_by_pose[2] > 5, "{wardrobe:?} : {tally:?}");
+        assert!(!stand_sheets || tally.jolts_by_pose[3] > 10, "{wardrobe:?} : {tally:?}");
+        assert!(stand_sheets || tally.jolts_by_pose[3] == 0, "{wardrobe:?} : {tally:?}");
         total.glitch_hidden += tally.glitch_hidden;
+        total.again += tally.again;
         total.glitch_turned += tally.glitch_turned;
     }
     println!("en tout : {total:?}");
@@ -2850,6 +3171,8 @@ fn random_gestures_never_leave_her_stuck_hidden_or_off_her_edge() {
     assert!(total.dodges_again > 5 && total.lying_low_steps > 5, "{total:?}");
     // sa téléportation cachée, et parlée, en chemin
     assert!(total.glitch_hidden > 5 && total.glitch_turned > 5, "{total:?}");
+    // Claude Code rappelle moins d'une minute après sa venue, le curseur ailleurs : elle ne revient pas
+    assert!(total.again > 30, "{total:?}");
     // prise en partie hors de l'écran sans saut, tenue dehors, revenue dedans ; entrée en marchant
     assert!(
         total.grabbed_outside > 10

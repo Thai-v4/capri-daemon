@@ -16,7 +16,8 @@
 //! d'après l'état que les lecteurs connus ont annoncé, si de la musique joue. [`roam`] décide
 //! quand elle change d'elle-même de place, et où elle va : un bord, sinon derrière le côté d'une
 //! fenêtre, où elle guette, sinon debout en bas de l'écran, d'après une horloge passée en
-//! paramètre et un hasard à graine.
+//! paramètre et un hasard à graine. [`summon`] dit où elle se tient quand Claude Code attend
+//! l'utilisateur (à côté du curseur) et combien de temps ; [`roam`] l'y emmène et l'y retient.
 //! [`intro`] tient la liste de ses intros du lancement et les tire au sort ; pour une intro en
 //! images, quelle image montrer à chaque image, où (tout l'écran), quand elle est finie et ce qui
 //! la coupe (`capri-app` décode ses images une à une) ; pour une intro qu'elle joue elle-même
@@ -54,6 +55,7 @@ pub mod scale;
 pub mod sheets;
 pub mod sound;
 pub mod speech;
+pub mod summon;
 
 pub use anim::{FRAME_RATE, Sheet, frame_at};
 pub use banner::{Banner, BannerPose, place_banner, place_input};

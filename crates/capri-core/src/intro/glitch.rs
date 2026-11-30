@@ -46,6 +46,18 @@
 //! trajet a commencé) et le numéro du dessin, rien d'autre. Ses bandes, ses doubles et son tremblement
 //! sont tirés par le même code que ceux du film ; le film, lui, est exactement celui d'avant (une
 //! empreinte de ses glitchs, relevée avant, le vérifie).
+//!
+//! **Elle encaisse une erreur** ([`Glitch::jolt`], décidé par l'utilisateur le 30 novembre 2026) :
+//! quand une commande de Claude Code échoue, un gros glitch passe sur **son dessin du moment**, là
+//! où il est, sans qu'elle disparaisse ni change de place (`crate::look`, `Gesture::Jolt`). Le même
+//! découpage que sa téléportation (toute la hauteur en bandes, [`JOLT_BANDS`] au plus), mais plus
+//! violent dès son premier dessin : ses bandes jetées plus loin ([`JOLT_SHIFT`]), plus souvent
+//! ([`JOLT_TORN`]), ses doubles plus écartés ([`JOLT_DOUBLE`]), tout secoué ([`JOLT_SHAKE`]) ; et
+//! une petite part qui manque un instant, jamais plus d'une bande sur sept ([`HIT`]). Une demi-seconde,
+//! puis elle se remet. **Sa force a sa propre constante**, [`JOLT_STRENGTH`] (à zéro, rien ne se voit,
+//! rien ne manque : son dessin exactement tel qu'il est). Déterministe de même : une graine (celle
+//! de sa vie, mêlée à l'image où il a commencé) et le numéro du dessin. Sa téléportation est
+//! exactement celle d'avant (une empreinte relevée avant le vérifie aussi).
 
 use super::Film;
 use crate::roam::Rng;
@@ -132,13 +144,45 @@ pub const TELEPORT_SHAKE: (f32, f32) = (0.025, 0.01);
 /// (« teleport »).
 const TELEPORT_SEED: u64 = 0x7465_6c65_706f_7274;
 
-/// L'enveloppe de sa téléportation quand elle se défait, dessin par dessin (à l'envers quand elle se
-/// refait) : la force de ses déchirures, de ses doubles et de son tremblement, et la part de ses
-/// bandes qui manque.
+/// **La force du glitch d'une erreur** ([`Glitch::jolt`]) : la seule constante qui la règle, à part
+/// de celles du film et de sa téléportation. 1 : l'effet tel qu'écrit ici ; 0 : aucun glitch (rien
+/// ne manque non plus : son dessin exactement tel qu'il est, et `crate::look` ne le joue même pas) ;
+/// plus de 1 : plus fort, chaque dessin plafonnant à pleine force (les bornes ne changent pas).
+pub const JOLT_STRENGTH: f32 = 1.0;
+/// Chaque dessin du glitch d'une erreur est tenu tant d'images, comme sa téléportation : 12 par
+/// seconde.
+pub const JOLT_HOLD: u32 = 2;
+/// Toute la hauteur de son dessin est découpée en tant de bandes au plus, comme sa téléportation (ses
+/// calques sont bornés de même, trois par bande).
+pub const JOLT_BANDS: usize = MAX_BANDS;
+/// Le plus grand décalage d'une de ses bandes, en part de la hauteur de son dessin (à pleine force) :
+/// plus loin que sa téléportation ([`TELEPORT_SHIFT`]) ; 38 pixels de ses planches debout.
+pub const JOLT_SHIFT: f32 = 0.10;
+/// La chance qu'une de ses bandes soit décalée : de la première valeur (force nulle) à la seconde
+/// (pleine force) ; plus souvent que sa téléportation au début ([`TELEPORT_TORN`]).
+pub const JOLT_TORN: (f32, f32) = (0.5, 1.0);
+/// Le décalage de côté de ses doubles, en part de la hauteur de son dessin (à pleine force ; il suit
+/// la racine de la force) : une fois et demie celui de sa téléportation.
+pub const JOLT_DOUBLE: (f32, f32) = (0.015, 0.045);
+/// Leur décalage vers le haut ou le bas, au plus, en part de la hauteur de son dessin.
+pub const JOLT_DOUBLE_RISE: f32 = 0.008;
+/// Son tremblement, au plus : de côté, en hauteur, en part de la hauteur de son dessin.
+pub const JOLT_SHAKE: (f32, f32) = (0.04, 0.015);
+/// La chance d'un tremblement, fois la force : à pleine force, toujours (le coup la secoue).
+pub const JOLT_SHAKE_CHANCE: f32 = 1.0;
+/// La graine de chaque dessin du glitch d'une erreur : celle qu'on lui donne, mêlée à ce nombre
+/// (« encaisse »).
+const JOLT_SEED: u64 = 0x656e_6361_6973_7365;
+
+/// L'enveloppe d'un glitch sur son dessin, dessin par dessin : celle de sa téléportation quand elle se
+/// défait (à l'envers quand elle se refait), ou celle d'une erreur ; la force de ses déchirures, de
+/// ses doubles et de son tremblement, la part de ses bandes qui manque, et combien d'images chaque
+/// dessin est tenu.
 #[derive(Debug, PartialEq)]
 pub struct Dissolve {
     pub force: &'static [f32],
     pub gone: &'static [f32],
+    pub hold: u32,
 }
 
 impl Dissolve {
@@ -147,14 +191,14 @@ impl Dissolve {
         self.force.len().min(self.gone.len()) as u32
     }
 
-    /// Jamais vide ([`AWAY`] a six dessins) ; pour `clippy`.
+    /// Jamais vide ([`AWAY`] et [`HIT`] ont six dessins) ; pour `clippy`.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
-    /// Combien d'images dure un bout de son trajet : chaque dessin tenu [`TELEPORT_HOLD`].
+    /// Combien d'images il dure (un bout de son trajet, une erreur) : chaque dessin tenu `hold`.
     pub fn frames(&self) -> u64 {
-        u64::from(self.len() * TELEPORT_HOLD)
+        u64::from(self.len() * self.hold)
     }
 }
 
@@ -162,8 +206,64 @@ impl Dissolve {
 /// doubles qui apparaissent ; puis déchirée de partout, un peu d'elle qui manque ; puis en lambeaux ;
 /// puis plus rien (le dernier dessin est vide : quand on la cache pendant son trajet, rien d'elle ne
 /// reste à l'écran). Six dessins tenus en deux : une demi-seconde à chaque bout de son trajet.
-pub const AWAY: Dissolve =
-    Dissolve { force: &[0.5, 0.8, 1.0, 1.0, 1.0, 1.0], gone: &[0.0, 0.12, 0.35, 0.6, 0.85, 1.0] };
+pub const AWAY: Dissolve = Dissolve {
+    force: &[0.5, 0.8, 1.0, 1.0, 1.0, 1.0],
+    gone: &[0.0, 0.12, 0.35, 0.6, 0.85, 1.0],
+    hold: TELEPORT_HOLD,
+};
+
+/// **Elle encaisse une erreur** (le lot 14) : le coup d'abord, deux dessins à pleine force, ses bandes
+/// jetées de côté plus loin que quand elle se téléporte, une d'entre elles qui manque un instant
+/// (une sur [`JOLT_BANDS`] : elle ne disparaît pas), ses doubles écartés, tout son dessin secoué ;
+/// puis elle se remet, de moins en moins déchirée, entière, jusqu'à presque rien. Six dessins tenus
+/// en deux : une demi-seconde, moins d'une seconde.
+pub const HIT: Dissolve = Dissolve {
+    force: &[1.0, 1.0, 0.8, 0.55, 0.3, 0.12],
+    gone: &[0.1, 0.05, 0.0, 0.0, 0.0, 0.0],
+    hold: JOLT_HOLD,
+};
+
+/// Comment un glitch sur son dessin le déchire (sa téléportation, une erreur) : en combien de bandes,
+/// de quelles hauteurs, de combien elles se décalent et combien souvent, ses doubles, son tremblement,
+/// et la graine qui distingue ce glitch-là ; tout ce qui est en part se mesure sur la hauteur de son
+/// dessin.
+struct Tear {
+    bands: usize,
+    rows: (f32, f32),
+    shift: f32,
+    torn: (f32, f32),
+    double: (f32, f32),
+    double_rise: f32,
+    shake: (f32, f32),
+    shake_chance: f32,
+    seed: u64,
+}
+
+/// Sa téléportation.
+const TELEPORT_TEAR: Tear = Tear {
+    bands: TELEPORT_BANDS,
+    rows: TELEPORT_ROWS,
+    shift: TELEPORT_SHIFT,
+    torn: TELEPORT_TORN,
+    double: TELEPORT_DOUBLE,
+    double_rise: TELEPORT_DOUBLE_RISE,
+    shake: TELEPORT_SHAKE,
+    shake_chance: SHAKE_CHANCE,
+    seed: TELEPORT_SEED,
+};
+
+/// Une erreur : les hauteurs de bandes de sa téléportation, le reste plus violent.
+const JOLT_TEAR: Tear = Tear {
+    bands: JOLT_BANDS,
+    rows: TELEPORT_ROWS,
+    shift: JOLT_SHIFT,
+    torn: JOLT_TORN,
+    double: JOLT_DOUBLE,
+    double_rise: JOLT_DOUBLE_RISE,
+    shake: JOLT_SHAKE,
+    shake_chance: JOLT_SHAKE_CHANCE,
+    seed: JOLT_SEED,
+};
 
 /// L'enveloppe du glitch d'un film : sa force à chaque dessin de sa feuille, où ses rafales peuvent
 /// tomber, et où son visage doit rester lisible.
@@ -299,11 +399,91 @@ pub fn reach(size: (u32, u32)) -> (i32, i32) {
 
 /// De même pour sa téléportation, sur son dessin de `size` pixels (tout s'y mesure sur sa hauteur).
 pub fn teleport_reach(size: (u32, u32)) -> (i32, i32) {
-    let h = size.1.max(1);
-    (
-        limit(TELEPORT_SHIFT, h) + limit(TELEPORT_SHAKE.0, h) + limit(TELEPORT_DOUBLE.1, h),
-        limit(TELEPORT_SHAKE.1, h) + limit(TELEPORT_DOUBLE_RISE, h),
-    )
+    TELEPORT_TEAR.reach(size)
+}
+
+/// De même pour le glitch d'une erreur, sur son dessin de `size` pixels.
+pub fn jolt_reach(size: (u32, u32)) -> (i32, i32) {
+    JOLT_TEAR.reach(size)
+}
+
+impl Tear {
+    /// Le plus loin que va quoi que ce soit de ce glitch, sur son dessin de `size` pixels : de côté
+    /// (une bande, un tremblement et un double ensemble), et en hauteur (un tremblement et un double).
+    fn reach(&self, size: (u32, u32)) -> (i32, i32) {
+        let h = size.1.max(1);
+        (
+            limit(self.shift, h) + limit(self.shake.0, h) + limit(self.double.1, h),
+            limit(self.shake.1, h) + limit(self.double_rise, h),
+        )
+    }
+
+    /// Le dessin n° `drawing` de ce glitch, sur son dessin de `size` pixels, tiré avec la graine
+    /// `seed`, à la force `force` et avec la part `gone` de ses bandes qui manque (toutes deux de zéro
+    /// à un) : toute la hauteur découpée en bandes, dont exactement cette part manque (arrondie au
+    /// nombre de bandes) ; les autres décalées de côté au hasard, d'autant plus souvent et plus loin
+    /// que la force est grande ; ses doubles et son tremblement comme ceux du film, mesurés sur sa
+    /// hauteur. Ni force ni rien qui manque : aucun glitch.
+    fn torn(&self, drawing: u32, size: (u32, u32), seed: u64, force: f32, gone: f32) -> Glitch {
+        if force <= 0.0 && gone <= 0.0 {
+            return Glitch::none(size);
+        }
+        let h = size.1.max(1);
+        let mut rng = Rng::new(seed ^ self.seed ^ u64::from(drawing).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let mut unit = move || rng.unit() as f32;
+
+        // toute sa hauteur, découpée en bandes de hauteurs tirées au sort
+        let count = self.bands.min(h as usize);
+        let weights: Vec<f32> =
+            (0..count).map(|_| self.rows.0 + (self.rows.1 - self.rows.0) * unit()).collect();
+        let total: f32 = weights.iter().sum();
+        let mut edges = Vec::with_capacity(count + 1);
+        edges.push(0u32);
+        let mut sum = 0.0;
+        for weight in &weights {
+            sum += weight;
+            edges.push(((sum / total) * h as f32).round().clamp(0.0, h as f32) as u32);
+        }
+        edges[count] = h;
+        // celles qui manquent : exactement la part de l'enveloppe, tirées au sort
+        let missing_count = ((gone * count as f32).round() as usize).min(count);
+        let mut order: Vec<(f32, usize)> = (0..count).map(|index| (unit(), index)).collect();
+        order.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut missing = vec![false; count];
+        for &(_, index) in &order[..missing_count] {
+            missing[index] = true;
+        }
+        // les autres, décalées de côté au hasard
+        let torn = self.torn.0 + (self.torn.1 - self.torn.0) * force;
+        let reach = limit(self.shift, h) as f32;
+        let mut bands: Vec<Band> = Vec::with_capacity(count);
+        for index in 0..count {
+            // trois tirages par bande, toujours : la suite ne dépend pas de ce qui manque
+            let (chance, side, length) = (unit(), unit(), unit());
+            let rows = (edges[index], edges[index + 1].saturating_sub(edges[index]));
+            if rows.1 == 0 {
+                continue;
+            }
+            let shift = if missing[index] || force <= 0.0 || chance >= torn {
+                0
+            } else {
+                let side = if side < 0.5 { -1 } else { 1 };
+                side * (reach * force * (0.3 + 0.7 * length)).round() as i32
+            };
+            push_band(&mut bands, Band { rows, shift, missing: missing[index] });
+        }
+
+        // ses doubles (aucun quand il ne reste rien d'elle), et son tremblement
+        let near = self.double.0 / self.double.1;
+        let doubles = if gone >= 1.0 {
+            Double::NONE
+        } else {
+            doubles(&mut unit, force, limit(self.double.1, h), near, limit(self.double_rise, h))
+        };
+        let shake =
+            shaken(&mut unit, force, self.shake_chance, (limit(self.shake.0, h), limit(self.shake.1, h)));
+        Glitch { force, shake, bands, doubles }
+    }
 }
 
 /// Ajoute `band` sous les bandes déjà là : deux bandes voisines qui ne bougent ni ne manquent n'en
@@ -443,64 +623,23 @@ impl Glitch {
         let strength = if strength.is_nan() { 0.0 } else { strength.max(0.0) };
         let force = (AWAY.force[step] * strength).min(1.0);
         let gone = AWAY.gone[step].clamp(0.0, 1.0);
-        if force <= 0.0 && gone <= 0.0 {
-            return Self::none(size);
-        }
-        let h = size.1.max(1);
-        let mut rng = Rng::new(seed ^ TELEPORT_SEED ^ u64::from(drawing).wrapping_mul(0x9e37_79b9_7f4a_7c15));
-        let mut unit = move || rng.unit() as f32;
+        TELEPORT_TEAR.torn(drawing, size, seed, force, gone)
+    }
 
-        // toute sa hauteur, découpée en bandes de hauteurs tirées au sort
-        let count = TELEPORT_BANDS.min(h as usize);
-        let weights: Vec<f32> =
-            (0..count).map(|_| TELEPORT_ROWS.0 + (TELEPORT_ROWS.1 - TELEPORT_ROWS.0) * unit()).collect();
-        let total: f32 = weights.iter().sum();
-        let mut edges = Vec::with_capacity(count + 1);
-        edges.push(0u32);
-        let mut sum = 0.0;
-        for weight in &weights {
-            sum += weight;
-            edges.push(((sum / total) * h as f32).round().clamp(0.0, h as f32) as u32);
-        }
-        edges[count] = h;
-        // celles qui manquent : exactement la part de l'enveloppe, tirées au sort
-        let missing_count = ((gone * count as f32).round() as usize).min(count);
-        let mut order: Vec<(f32, usize)> = (0..count).map(|index| (unit(), index)).collect();
-        order.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut missing = vec![false; count];
-        for &(_, index) in &order[..missing_count] {
-            missing[index] = true;
-        }
-        // les autres, décalées de côté au hasard
-        let torn = TELEPORT_TORN.0 + (TELEPORT_TORN.1 - TELEPORT_TORN.0) * force;
-        let reach = limit(TELEPORT_SHIFT, h) as f32;
-        let mut bands: Vec<Band> = Vec::with_capacity(count);
-        for index in 0..count {
-            // trois tirages par bande, toujours : la suite ne dépend pas de ce qui manque
-            let (chance, side, length) = (unit(), unit(), unit());
-            let rows = (edges[index], edges[index + 1].saturating_sub(edges[index]));
-            if rows.1 == 0 {
-                continue;
-            }
-            let shift = if missing[index] || force <= 0.0 || chance >= torn {
-                0
-            } else {
-                let side = if side < 0.5 { -1 } else { 1 };
-                side * (reach * force * (0.3 + 0.7 * length)).round() as i32
-            };
-            push_band(&mut bands, Band { rows, shift, missing: missing[index] });
-        }
-
-        // ses doubles (aucun quand il ne reste rien d'elle), et son tremblement
-        let near = TELEPORT_DOUBLE.0 / TELEPORT_DOUBLE.1;
-        let doubles = if gone >= 1.0 {
-            Double::NONE
-        } else {
-            doubles(&mut unit, force, limit(TELEPORT_DOUBLE.1, h), near, limit(TELEPORT_DOUBLE_RISE, h))
-        };
-        let shake =
-            shaken(&mut unit, force, SHAKE_CHANCE, (limit(TELEPORT_SHAKE.0, h), limit(TELEPORT_SHAKE.1, h)));
-        Self { force, shake, bands, doubles }
+    /// Le dessin n° `drawing` du glitch d'une erreur ([`HIT`] : 0, le coup ; le dernier, presque
+    /// rien), sur son dessin du moment de `size` pixels, tiré avec la graine `seed`, à la force
+    /// `strength` ([`JOLT_STRENGTH`] dans l'app) : la force du dessin dans l'enveloppe, fois
+    /// `strength`, plafonnée à 1 ; la part de ses bandes qui manque, celle de l'enveloppe fois
+    /// `strength` (plafonnée à 1 : jamais plus que l'enveloppe) ; le reste comme sa téléportation, en
+    /// plus violent ([`JOLT_SHIFT`], [`JOLT_DOUBLE`], [`JOLT_SHAKE`]). À force nulle (ou moins, ou pas
+    /// un nombre) : aucun glitch, son dessin tel quel. Un numéro au-delà de l'enveloppe vaut son
+    /// dernier dessin.
+    pub fn jolt(drawing: u32, size: (u32, u32), seed: u64, strength: f32) -> Self {
+        let step = drawing.min(HIT.len().saturating_sub(1)) as usize;
+        let strength = if strength.is_nan() { 0.0 } else { strength.max(0.0) };
+        let force = (HIT.force[step] * strength).min(1.0);
+        let gone = (HIT.gone[step] * strength.min(1.0)).clamp(0.0, 1.0);
+        JOLT_TEAR.torn(drawing, size, seed, force, gone)
     }
 
     /// Rien d'elle ne se voit : toutes ses bandes manquent.
@@ -947,5 +1086,188 @@ mod tests {
             }
         }
         assert_eq!((fingerprint(&all), all.len()), (0xf564_63c5_31ab_66f2, 1_896_670));
+    }
+
+    /// Combien un glitch secoue son dessin de `size` pixels, mesuré sur sa hauteur (ses cases n'ont
+    /// pas toutes la même largeur) : le décalage moyen de ses lignes, son tremblement et l'écart de son
+    /// double le plus loin ; pour comparer deux glitchs sur elle. Ce qui manque n'y est pas : c'est sa
+    /// téléportation même (elle disparaît), pas sa violence.
+    fn violence(glitch: &Glitch, size: (u32, u32)) -> f32 {
+        let h = size.1.max(1) as f32;
+        let shifted: f32 = glitch
+            .bands
+            .iter()
+            .map(|band| band.shift.unsigned_abs() as f32 * band.rows.1 as f32)
+            .sum::<f32>()
+            / (h * h);
+        let double = glitch.doubles.iter().map(|double| double.offset.0.unsigned_abs()).max().unwrap_or(0);
+        shifted + (glitch.shake.0.unsigned_abs() + double) as f32 / h
+    }
+
+    #[test]
+    fn an_error_jolts_her_for_half_a_second_and_never_makes_her_disappear() {
+        // six dessins tenus en deux : moins d'une seconde, un nombre entier d'images
+        assert_eq!((HIT.len(), HIT.frames(), JOLT_HOLD), (6, 12, 2));
+        assert!(!HIT.is_empty() && HIT.force.len() == HIT.gone.len() && HIT.frames() < 24);
+        // le coup d'abord, puis elle se remet
+        assert!(HIT.force.windows(2).all(|pair| pair[1] <= pair[0]), "{:?}", HIT.force);
+        assert_eq!((HIT.force[0], HIT.force[1]), (1.0, 1.0));
+        assert!(HIT.force[5] <= 0.15 && HIT.gone[2..].iter().all(|&gone| gone == 0.0));
+        let mut shown_least = 1.0f32;
+        let mut torn_first = 0usize;
+        for size in HER {
+            for seed in 0..300u64 {
+                for drawing in 0..HIT.len() + 2 {
+                    let glitch = Glitch::jolt(drawing, size, seed, JOLT_STRENGTH);
+                    let at = format!("{size:?}, graine {seed}, dessin {drawing}");
+                    // jamais elle ne disparaît : au plus une bande qui manque
+                    let missing = glitch.bands.iter().filter(|band| band.missing).count();
+                    assert!(missing <= 1 && !glitch.is_empty(), "{at} : {glitch:?}");
+                    if size.1 >= 300 {
+                        shown_least = shown_least.min(glitch.shown(size));
+                    }
+                    // ses derniers dessins, entière
+                    if drawing >= 2 {
+                        assert_eq!(missing, 0, "{at}");
+                    }
+                    if drawing == 0 && size == HER[0] {
+                        torn_first += glitch.bands.iter().filter(|band| band.shift != 0).count();
+                    }
+                }
+                // sur ses vraies cases, le premier dessin bouge toujours : on voit le coup (sur une image
+                // de quelques pixels, ses décalages s'arrondissent à rien)
+                if size.1 >= 300 {
+                    assert!(
+                        !Glitch::jolt(0, size, seed, JOLT_STRENGTH).is_still(),
+                        "{size:?}, graine {seed}"
+                    );
+                }
+            }
+        }
+        println!("ce qui se voit d'elle, au moins : {shown_least:.3}");
+        assert!(shown_least > 0.8, "{shown_least}");
+        // presque toutes ses bandes déchirées au premier dessin
+        assert!(torn_first > 300 * 9, "{torn_first}");
+    }
+
+    #[test]
+    fn an_error_is_more_violent_than_the_start_of_her_teleport() {
+        for size in &HER[..4] {
+            let seeds = 400u64;
+            let mean = |of: &dyn Fn(u64) -> Glitch| {
+                (0..seeds).map(|seed| violence(&of(seed), *size)).sum::<f32>() / seeds as f32
+            };
+            let teleport: Vec<f32> =
+                (0..2).map(|d| mean(&|seed| Glitch::teleport(d, *size, seed, TELEPORT_STRENGTH))).collect();
+            let jolt: Vec<f32> =
+                (0..3).map(|d| mean(&|seed| Glitch::jolt(d, *size, seed, JOLT_STRENGTH))).collect();
+            println!("{size:?} : téléportation {teleport:?}, erreur {jolt:?}");
+            // son coup, plus violent que les deux premiers dessins de sa téléportation, de loin
+            assert!(jolt[0] > 1.5 * teleport[0] && jolt[0] > 1.2 * teleport[1], "{size:?}");
+            assert!(jolt[1] > teleport[1] && jolt[2] > teleport[0], "{size:?}");
+        }
+        // et ses bornes plus loin
+        let (teleport, jolt) = (teleport_reach(HER[0]), jolt_reach(HER[0]));
+        assert!(jolt.0 > teleport.0 && jolt.1 > teleport.1, "{teleport:?} {jolt:?}");
+        assert_eq!(jolt, (38 + 15 + 17, 6 + 3));
+    }
+
+    #[test]
+    fn an_error_glitch_is_bounded_and_covers_her_drawing_without_gap_or_overlap() {
+        let mut most = 0;
+        for size in HER {
+            let (reach_x, reach_y) = jolt_reach(size);
+            for seed in 0..200u64 {
+                for strength in [JOLT_STRENGTH, 0.4, 5.0] {
+                    for drawing in 0..HIT.len() {
+                        let glitch = Glitch::jolt(drawing, size, seed, strength);
+                        let at = format!("{size:?}, graine {seed}, force {strength}, dessin {drawing}");
+                        assert!((0.0..=1.0).contains(&glitch.force), "{at}");
+                        assert!(!glitch.bands.is_empty() && glitch.bands.len() <= JOLT_BANDS, "{at}");
+                        most = most.max(glitch.bands.len());
+                        let mut y = 0;
+                        for band in &glitch.bands {
+                            assert_eq!(band.rows.0, y, "{at} : sans trou ni chevauchement");
+                            assert!(band.rows.1 > 0, "{at}");
+                            y += band.rows.1;
+                            assert!(band.shift.abs() <= limit(JOLT_SHIFT, size.1), "{at} : {band:?}");
+                            assert!(!(band.missing && band.shift != 0), "{at}");
+                        }
+                        assert_eq!(y, size.1, "{at} : toute la hauteur");
+                        for pair in glitch.bands.windows(2) {
+                            assert!(
+                                !(pair[0].is_plain() && pair[1].is_plain()),
+                                "{at} : deux bandes immobiles"
+                            );
+                        }
+                        for (index, double) in glitch.doubles.iter().enumerate() {
+                            assert_eq!(double.color, [VIOLET, GREEN][index], "{at}");
+                            assert!((0.0..=1.0).contains(&double.opacity), "{at}");
+                            let side = if index == 0 { -1 } else { 1 };
+                            assert!(double.offset.0 * side >= 0, "{at} : {double:?}");
+                        }
+                        let widest = glitch.bands.iter().map(|band| band.shift.abs()).max().unwrap_or(0)
+                            + glitch.shake.0.abs()
+                            + glitch.doubles.iter().map(|double| double.offset.0.abs()).max().unwrap_or(0);
+                        let tallest = glitch.shake.1.abs()
+                            + glitch.doubles.iter().map(|double| double.offset.1.abs()).max().unwrap_or(0);
+                        assert!(widest <= reach_x && tallest <= reach_y, "{at}");
+                    }
+                }
+            }
+        }
+        assert_eq!(most, JOLT_BANDS, "toute la hauteur, découpée au plus fin");
+    }
+
+    #[test]
+    fn an_error_glitch_is_the_same_for_the_same_seed_and_at_zero_strength_there_is_none() {
+        for seed in [0u64, 3, 1_763_900_000_000_000_123] {
+            for drawing in 0..HIT.len() {
+                let one = Glitch::jolt(drawing, HER[0], seed, JOLT_STRENGTH);
+                assert_eq!(one, Glitch::jolt(drawing, HER[0], seed, JOLT_STRENGTH));
+            }
+        }
+        assert_ne!(Glitch::jolt(0, HER[0], 1, 1.0), Glitch::jolt(0, HER[0], 2, 1.0));
+        assert_ne!(Glitch::jolt(0, HER[0], 1, 1.0), Glitch::jolt(1, HER[0], 1, 1.0));
+        // pas le glitch de sa téléportation, à la même graine et au même dessin
+        assert_ne!(Glitch::jolt(1, HER[0], 1, 1.0), Glitch::teleport(1, HER[0], 1, 1.0));
+        // à force nulle (ou moins, ou pas un nombre) : rien ne bouge, rien ne manque, son dessin tel quel
+        for size in HER {
+            for drawing in 0..HIT.len() + 1 {
+                for strength in [0.0, -2.0, f32::NAN] {
+                    for seed in 0..20u64 {
+                        assert_eq!(Glitch::jolt(drawing, size, seed, strength), Glitch::none(size));
+                    }
+                }
+            }
+        }
+        // au-delà de 1, plafonnée ; jamais plus de bandes qui manquent que l'enveloppe
+        for drawing in 0..HIT.len() {
+            let strong = Glitch::jolt(drawing, HER[0], 5, 9.0);
+            assert_eq!(strong.force, 1.0f32.min(9.0 * HIT.force[drawing as usize]));
+            let missing = strong.bands.iter().filter(|band| band.missing).count();
+            assert_eq!(missing, (HIT.gone[drawing as usize] * JOLT_BANDS as f32).round() as usize);
+        }
+        // sa force ne dépend pas de celles du film et de sa téléportation
+        assert_eq!((JOLT_STRENGTH, TELEPORT_STRENGTH, STRENGTH), (1.0, 1.0, 1.0));
+    }
+
+    /// Le glitch de sa téléportation n'a pas changé d'un pixel quand le glitch d'une erreur est venu
+    /// s'ajouter à ce module (le lot 14) : chacun de ses dessins, sur ses cases et son dessin d'avant,
+    /// pour 64 graines et quatre forces, décrit exactement comme avant (l'empreinte relevée le
+    /// 30 novembre 2026 sur le code d'avant, `f5a7387`).
+    #[test]
+    fn her_teleport_glitch_is_exactly_what_it_was_before_the_glitch_of_an_error() {
+        let mut all = String::new();
+        for size in HER {
+            for seed in 0..64u64 {
+                for strength in [TELEPORT_STRENGTH, 0.4, 0.0, 5.0] {
+                    for drawing in 0..AWAY.len() + 1 {
+                        all.push_str(&format!("{:?}", Glitch::teleport(drawing, size, seed, strength)));
+                    }
+                }
+            }
+        }
+        assert_eq!((fingerprint(&all), all.len()), (0x2142_b0da_a2c0_5588, 6_559_413));
     }
 }

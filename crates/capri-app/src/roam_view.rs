@@ -39,6 +39,7 @@ use capri_core::look::Look;
 use capri_core::look::Way;
 use capri_core::perch::{Lurk, LurkStature, Seen, Stature, Support};
 use capri_core::roam::{Busy, Choice, Event, Hold, Roamer, World};
+use capri_core::summon::{Answer, Calls};
 use capri_core::{Capri, Rect, Vec2};
 use capri_platform::Overlay;
 
@@ -92,18 +93,22 @@ impl RoamView {
         self.roamer.came_back(now, capri);
     }
 
-    /// Un pas, après `Look::update` : elle part, ou apparaît là où elle allait. Rend ce qu'elle a à
-    /// dire au-dessus de sa tête, s'il y a lieu (seulement quand on lui a demandé de changer de
-    /// place et qu'elle ne le peut pas).
+    /// Un pas, après `Look::update` : elle part, ou apparaît là où elle allait ; Claude Code l'appelle
+    /// (`calls`, de `claude::react`) : elle vient près du curseur, ou y reste tant qu'il attend. Rend
+    /// ce qu'elle a à dire au-dessus de sa tête, s'il y a lieu (seulement quand on lui a demandé de
+    /// changer de place et qu'elle ne le peut pas).
+    #[allow(clippy::too_many_arguments)]
     pub fn step(
         &mut self,
         look: &mut Look,
         capri: &mut Capri,
-        desk: &mut Desk,
+        desk: &mut dyn World,
         busy: Busy,
+        calls: Calls,
         now: f64,
         frame: u64,
     ) -> Option<(&'static str, Tone)> {
+        self.roamer.hear(calls);
         let events = self.roamer.step(look, capri, desk, busy, now, frame);
         // chaque événement écrit sa ligne du journal ; elle dit le dernier qui a quelque chose à dire
         let mut said = None;
@@ -274,12 +279,100 @@ fn tell(event: Event) -> Option<(&'static str, Tone)> {
             );
             None
         }
+        // rien de l'événement de Claude Code : ce qu'elle fait, seulement
+        Event::Summoned(answer) => {
+            match answer {
+                Answer::Comes | Answer::Near => log::info!("Claude Code attend : {}", answer.describe()),
+                Answer::Again | Answer::Held(_) | Answer::NoRoom | Answer::Dismissed | Answer::Off => {
+                    log::debug!("Claude Code attend : {}", answer.describe())
+                }
+            }
+            None
+        }
+        Event::Resumes { long } => {
+            if long {
+                log::info!("Claude Code attend depuis cinq minutes : elle reprend sa vie");
+            } else {
+                log::debug!("Claude Code n'attend plus : elle reprend sa vie");
+            }
+            None
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Un bureau sans fenêtres, le curseur en `cursor`.
+    struct Bare {
+        cursor: Option<Vec2>,
+    }
+
+    impl World for Bare {
+        fn screen(&self) -> Rect {
+            Rect::new(Vec2::ZERO, Vec2::new(3024.0, 1964.0))
+        }
+        fn cursor(&self) -> Option<Vec2> {
+            self.cursor
+        }
+        fn work_area(&self) -> Option<Rect> {
+            None
+        }
+        fn perch_allowed(&self) -> bool {
+            false
+        }
+        fn seen(&mut self, _stature: Stature) -> Option<Vec<Seen>> {
+            None
+        }
+        fn recheck(&mut self, _capri: &mut Capri, _stature: Stature, _lurking: Option<LurkStature>) {}
+    }
+
+    /// Capri debout, là, avec ses planches debout (masques pleins : rien n'est lu sur le disque).
+    fn her() -> (Look, Capri) {
+        use capri_core::AlphaMask;
+        use capri_core::look::{Moves, Wardrobe};
+        use capri_core::sheets::{self, stand};
+        let full = |w: u32, h: u32| AlphaMask::from_rgba(w, h, &vec![255; (w * h * 4) as usize], 96, 0);
+        let wardrobe = Wardrobe {
+            cutout: full(220, 420),
+            stand: Some(full(stand::CELL_WIDTH, sheets::CELL_HEIGHT)),
+            perch: None,
+            life: None,
+            moves: Moves::default(),
+        };
+        let look = Look::new(wardrobe, 600.0);
+        let screen = Rect::new(Vec2::ZERO, Vec2::new(3024.0, 1964.0));
+        let mut capri = Capri::new(look.standing_size(), screen, Vec2::new(2400.0, 1200.0));
+        capri.set_feet(look.standing_feet());
+        capri.step(0.0, 0);
+        (look, capri)
+    }
+
+    #[test]
+    fn what_claude_code_says_reaches_her_life_and_she_comes_beside_the_cursor() {
+        let (mut look, mut capri) = her();
+        let mut view = RoamView::new(true, false, 7);
+        let mut desk = Bare { cursor: Some(Vec2::new(600.0, 500.0)) };
+        let (busy, quiet) = (Busy::default(), Calls::default());
+        assert_eq!(view.step(&mut look, &mut capri, &mut desk, busy, quiet, 1.0, 24), None);
+        assert!(!look.is_traveling());
+        // Claude Code l'appelle, et attend encore à l'heure dite : elle vient, sans un mot au-dessus
+        // de sa tête
+        let called = Calls { called: true, waiting: true };
+        let waiting = Calls { called: false, waiting: true };
+        assert_eq!(view.step(&mut look, &mut capri, &mut desk, busy, called, 2.0, 48), None);
+        assert!(!look.is_traveling(), "pas avant le délai");
+        let later = 2.0 + capri_core::summon::WAITS_AT_LEAST;
+        assert_eq!(view.step(&mut look, &mut capri, &mut desk, busy, waiting, later, 96), None);
+        assert!(look.is_traveling() && look.picture(&capri).glitch.is_some());
+        // pendant une répétition (sa vie arrêtée), elle ne vient pas
+        let (mut look, mut capri) = her();
+        let mut view = RoamView::new(true, true, 7);
+        view.step(&mut look, &mut capri, &mut desk, busy, called, 2.0, 48);
+        view.step(&mut look, &mut capri, &mut desk, busy, waiting, later, 96);
+        assert!(!look.is_traveling());
+    }
 
     #[test]
     fn she_only_speaks_when_asked_and_unable() {
@@ -335,6 +428,21 @@ mod tests {
         assert!(tell(Event::Refused(Hold::Music)).is_some());
         assert_eq!(tell(Event::Refused(Hold::Away)), None);
         assert_eq!(tell(Event::Refused(Hold::Carried)), None);
+        // Claude Code l'appelle : rien au-dessus de sa tête, quoi qu'elle en fasse
+        for answer in [
+            Answer::Comes,
+            Answer::Near,
+            Answer::Again,
+            Answer::Held(Hold::Talking),
+            Answer::NoRoom,
+            Answer::Dismissed,
+            Answer::Off,
+        ] {
+            assert_eq!(tell(Event::Summoned(answer)), None, "{answer:?}");
+        }
+        assert_eq!(Answer::Comes.describe(), "elle vient près du curseur");
+        assert_eq!(tell(Event::Resumes { long: true }), None);
+        assert_eq!(tell(Event::Resumes { long: false }), None);
         // son repos : rien au-dessus de sa tête
         for event in [
             Event::LiesDown,

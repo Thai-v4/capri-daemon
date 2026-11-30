@@ -90,7 +90,8 @@
 //! s'y retire de même avant de partir ou d'être cachée ; jamais ses planches de vie sur un côté.
 //! Ses gestes ne s'y jouent pas (sourire, se relever, s'endormir : dessinés dans ses planches de
 //! vie, d'un dessin plus ancien, ils ne s'alignent pas sur sa hanche ni ne garantissent ses yeux) ;
-//! un clic sur elle n'y fait rien. Seul ce qui se voit d'elle attrape le curseur
+//! un clic sur elle n'y fait rien. Seul le glitch d'une erreur ([`Look::jolt`]) y passe sur elle,
+//! sortie tout entière : il n'est fait d'aucune planche, et se coupe au bord comme elle. Seul ce qui se voit d'elle attrape le curseur
 //! ([`Look::is_over`]) ; attrapée, elle se redresse autour de ce que tient le curseur
 //! ([`Look::grab_origin`]) ; son bandeau se place au-dessus de sa tête penchée ([`Look::shown`]).
 //! Pendant qu'elle se retire derrière son bord pour changer de place, on peut encore l'attraper
@@ -111,6 +112,18 @@
 //! sa boucle. Jamais deux gestes à la fois : un geste demandé pendant un autre ne se joue pas. Un
 //! geste ne se joue que si elle est là ([`Look::is_here`]), et finit toujours, au plus tard après
 //! [`LONGEST_GESTURE`] images.
+//!
+//! **Elle encaisse une erreur** ([`Gesture::Jolt`], [`Look::jolt`], le lot 14) : quand une commande
+//! de Claude Code échoue, un gros glitch passe sur **son dessin du moment** ([`Picture::jolt`],
+//! [`Jolt`], que `capri-app` calcule sur sa case : `crate::intro::glitch::Glitch::jolt`), là où il
+//! est, une demi-seconde (`glitch::HIT`), sans qu'elle disparaisse ni change de place, et sans rien
+//! arrêter dessous ([`Gesture::overlays`]) : sa boucle, debout comme sur son bord, son flottement,
+//! la musique, tout continue, et fini, elle est exactement comme si rien n'était passé. Un de ses
+//! gestes : un seul à la fois, fini à son heure, coupé par une prise ou quand on se parle ; jamais
+//! plus d'un par [`JOLT_EVERY`]. Dans toutes ses poses éveillées (debout, assise, allongée,
+//! guettant, coupé au bord comme elle) ; jamais cachée, tenue, lancée, en marche, en chemin ou en
+//! glissade, pendant une intro ou tant que son bonjour attend, ni endormie (une erreur ne la réveille
+//! pas). Sa force a sa constante (`glitch::JOLT_STRENGTH`) ; à zéro, rien ne se joue.
 //!
 //! **Tenue ou lancée** : avec sa planche en l'air ([`life::dangling`]), elle pend, tenue par sa
 //! mèche ([`life::GRIP`]), et garde ce dessin en vol ; sans, sa boucle debout écrasée et étirée,
@@ -209,6 +222,10 @@ pub fn blinks_glitchy(tour: u64) -> bool {
 /// minute.
 pub const CHEER_EVERY: u64 = 60 * 24;
 
+/// Quand une commande de Claude Code échoue, elle n'encaisse pas plus d'une fois en tant d'images :
+/// dix secondes (les échecs viennent souvent en rafale, une commande relancée après l'autre).
+pub const JOLT_EVERY: u64 = 10 * 24;
+
 /// Un geste : une suite jouée une fois par-dessus sa boucle (voir le module).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Gesture {
@@ -220,10 +237,14 @@ pub enum Gesture {
     PerchGlitch,
     /// Allongée : un éclat ([`lie::glitching`]). Aussi celui avec lequel elle s'allonge.
     LieGlitch,
+    /// Une commande de Claude Code a échoué : elle encaisse, un glitch passe sur son dessin du moment
+    /// ([`Look::jolt`], `glitch::HIT`), dans toutes ses poses éveillées, sans rien arrêter dessous.
+    Jolt,
 }
 
 impl Gesture {
-    pub const ALL: [Gesture; 4] = [Gesture::Rise, Gesture::Grin, Gesture::PerchGlitch, Gesture::LieGlitch];
+    pub const ALL: [Gesture; 5] =
+        [Gesture::Rise, Gesture::Grin, Gesture::PerchGlitch, Gesture::LieGlitch, Gesture::Jolt];
 
     /// Combien d'images il dure, joué jusqu'au bout.
     pub fn frames(self) -> u64 {
@@ -232,12 +253,20 @@ impl Gesture {
             Gesture::Grin => life::grin_frames(),
             Gesture::PerchGlitch => u64::from(sheets::Strip::PerchGlitch.count() * sheets::HOLD),
             Gesture::LieGlitch => u64::from(lie::Strip::LieGlitch.count() * sheets::HOLD),
+            Gesture::Jolt => glitch::HIT.frames(),
         }
     }
 
     /// Se joue-t-il sur son bord (assise ou allongée) ? Son tour ne s'arrête pas alors.
     pub fn seated(self) -> bool {
         matches!(self, Gesture::PerchGlitch | Gesture::LieGlitch)
+    }
+
+    /// Se joue-t-il par-dessus son dessin du moment, sans le remplacer ni l'arrêter (un glitch
+    /// calculé sur lui) ? Son tour ne s'arrête pas, et sa boucle, debout comme sur son bord, continue
+    /// dessous ; fini, rien n'est à reprendre.
+    pub fn overlays(self) -> bool {
+        matches!(self, Gesture::Jolt)
     }
 
     /// Pour le journal.
@@ -247,6 +276,7 @@ impl Gesture {
             Gesture::Grin => "elle sourit",
             Gesture::PerchGlitch => "un éclat, assise",
             Gesture::LieGlitch => "un éclat, allongée",
+            Gesture::Jolt => "elle encaisse une erreur",
         }
     }
 }
@@ -393,6 +423,16 @@ pub struct Picture {
     /// Elle se défait ou se refait dans un glitch pour changer de place : quel dessin de son glitch
     /// (jamais avec sa bouche) ; `None` : dessinée telle quelle.
     pub glitch: Option<Teleport>,
+    /// Elle encaisse une erreur de Claude Code : quel dessin du glitch qui passe sur elle, là où elle
+    /// est (jamais avec sa bouche) ; `None` : dessinée telle quelle.
+    pub jolt: Option<Jolt>,
+}
+
+impl Picture {
+    /// Un glitch passe-t-il sur elle (sa téléportation, ou une erreur) ?
+    pub fn glitched(&self) -> bool {
+        self.glitch.is_some() || self.jolt.is_some()
+    }
 }
 
 /// Comment elle change de place ([`Look::travel`] ; décidé par `crate::roam`) : à chaque bout où elle
@@ -433,6 +473,29 @@ impl Teleport {
         glitch::Glitch::teleport(self.drawing, size, self.seed, self.strength)
     }
 }
+
+/// Le glitch d'une erreur sur son dessin du moment ([`Look::jolt`]) : le dessin n° `drawing` de
+/// `glitch::HIT` (0, le coup ; le dernier, presque rien), tiré de la graine `seed` (celle de sa vie,
+/// mêlée à l'image où il a commencé, autrement que sa téléportation), à la force `strength`.
+/// `capri-app` le calcule sur sa case (`glitch::Glitch::jolt`) : il ne change qu'avec lui, tous les
+/// `JOLT_HOLD`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Jolt {
+    pub drawing: u32,
+    pub seed: u64,
+    pub strength: f32,
+}
+
+impl Jolt {
+    /// Son glitch, sur son dessin de `size` pixels.
+    pub fn glitch(&self, size: (u32, u32)) -> glitch::Glitch {
+        glitch::Glitch::jolt(self.drawing, size, self.seed, self.strength)
+    }
+}
+
+/// La graine du glitch d'une erreur : celle de sa vie, mêlée à ce nombre (« jolt »), pour ne jamais
+/// tirer le même que sa téléportation.
+const JOLT_SEED: u64 = 0x6a6f_6c74;
 
 /// Guettant, comment son dessin se montre, calculé à l'affichage (ses images ne sont jamais
 /// modifiées) : tourné de `angle` radians autour de `pivot` (sa hanche, en pixels de l'overlay ; à
@@ -739,6 +802,8 @@ pub struct Look {
     walking: Option<u64>,
     /// La dernière fois qu'elle a souri parce que Claude Code finissait son tour.
     cheered: Option<u64>,
+    /// La dernière fois qu'elle a encaissé une erreur de Claude Code.
+    jolted: Option<u64>,
     /// Comment a fini la dernière intro jouée par elle, pas encore relevé ([`Look::take_performed`]).
     performed: Option<End>,
     /// Son bonjour attend d'être dit : pas de geste d'elle-même ([`Look::set_greeting_due`]).
@@ -765,6 +830,8 @@ pub struct Look {
     seed: u64,
     /// La force de sa téléportation (`glitch::TELEPORT_STRENGTH`) ; 0 : d'un coup.
     teleport: f32,
+    /// La force du glitch d'une erreur (`glitch::JOLT_STRENGTH`) ; 0 : elle n'encaisse rien.
+    jolt: f32,
     sheets: Sheets,
 }
 
@@ -787,6 +854,7 @@ impl Look {
             carried: None,
             walking: None,
             cheered: None,
+            jolted: None,
             performed: None,
             greeting_due: false,
             offered: Wants::default(),
@@ -800,6 +868,7 @@ impl Look {
             unsettled: None,
             seed: 0,
             teleport: glitch::TELEPORT_STRENGTH,
+            jolt: glitch::JOLT_STRENGTH,
             sheets: Sheets {
                 standing: stand::standing(false),
                 standing_blink: stand::standing(true),
@@ -848,6 +917,13 @@ impl Look {
     /// serait joué. Pour les essais.
     pub fn set_teleport_strength(&mut self, strength: f32) {
         self.teleport = strength;
+    }
+
+    /// La force du glitch d'une erreur : `glitch::JOLT_STRENGTH` (l'app n'en change jamais) ; à zéro
+    /// (ou moins, ou pas un nombre), elle n'encaisse rien ([`Look::jolt`] ne joue rien) et son dessin
+    /// est exactement celui d'avant. Pour les essais.
+    pub fn set_jolt_strength(&mut self, strength: f32) {
+        self.jolt = strength;
     }
 
     /// Elle entre en scène (au lancement), à l'image `frame` : elle apparaît, debout, ou assise si
@@ -1418,6 +1494,7 @@ impl Look {
                 ghost: Vec2::ZERO,
                 lean: None,
                 glitch: None,
+                jolt: None,
             },
         }
     }
@@ -1425,7 +1502,7 @@ impl Look {
     /// Son geste et sa marche s'arrêtent là, et son tour reprend s'ils l'avaient arrêté (s'effacer
     /// l'arrête de nouveau, voir [`Look::exit`]).
     fn stop(&mut self, capri: &mut Capri) {
-        let standing = self.act.take().is_some_and(|(gesture, _)| !gesture.seated());
+        let standing = self.act.take().is_some_and(|(gesture, _)| !gesture.seated() && !gesture.overlays());
         let walked = self.walking.take().is_some();
         if walked {
             capri.halt();
@@ -1588,6 +1665,8 @@ impl Look {
             Gesture::Grin => self.has_move(life::Strip::Grin),
             Gesture::PerchGlitch => self.has_perch() && self.wardrobe.moves.perch_glitch,
             Gesture::LieGlitch => self.has_perch() && self.lie.is_some(),
+            // aucune planche : un glitch calculé sur son dessin du moment, s'il a une force
+            Gesture::Jolt => self.jolt > 0.0,
         }
     }
 
@@ -1667,16 +1746,28 @@ impl Look {
             Gesture::PerchGlitch => self.is_sitting(capri),
             Gesture::LieGlitch => self.is_lying(capri),
             Gesture::Rise | Gesture::Grin => self.standing_still(capri),
+            Gesture::Jolt => self.awake(capri),
         };
         if !posed || !self.can(gesture) || !self.free(capri) {
             return false;
         }
         self.frame = self.frame.max(frame);
         self.act = Some((gesture, frame));
-        if !gesture.seated() {
+        if !gesture.seated() && !gesture.overlays() {
             capri.still(Some(frame + gesture.frames()));
         }
         true
+    }
+
+    /// Éveillée, là, dans l'une de ses poses : debout et immobile, assise, allongée, ou guettant,
+    /// sortie tout entière (sans glisser). Ni endormie, ni en train de se réveiller, ni d'apparaître
+    /// ou de s'effacer sur son bord. Là où le glitch d'une erreur peut passer sur elle.
+    fn awake(&self, capri: &Capri) -> bool {
+        let lurking = matches!(self.seat, Seat::Standing)
+            && self.repose == Repose::Awake
+            && capri.lurk_out() == Some(1.0)
+            && !capri.is_gliding();
+        self.standing_still(capri) || self.is_sitting(capri) || self.is_lying(capri) || lurking
     }
 
     /// Un clic sur elle (un appui bref, relâché sans la déplacer), à l'image `frame` : assise, un
@@ -1902,6 +1993,26 @@ impl Look {
             self.cheered = Some(frame);
         }
         cheered
+    }
+
+    /// Une commande de Claude Code vient d'échouer (dans la session principale, et pas parce que
+    /// l'utilisateur l'a interrompue : `capri_claude`), à l'image `frame` : elle encaisse, un glitch
+    /// passe sur son dessin du moment ([`Gesture::Jolt`], `glitch::HIT`, une demi-seconde), là où il
+    /// est, sans qu'elle disparaisse ni change de place, sans rien arrêter dessous. Seulement libre
+    /// (là, aucun geste en cours, on ne se parle pas, ni tenue ni lancée, ni en marche), éveillée dans
+    /// l'une de ses poses (debout, assise, allongée, guettant sortie tout entière), son bonjour dit
+    /// s'il y en avait un, et pas plus d'une fois par [`JOLT_EVERY`]. Jamais cachée, en chemin ou en
+    /// glissade, pendant une intro, ni endormie : une erreur ne la réveille pas. À force nulle
+    /// ([`Look::set_jolt_strength`]), rien. Rend `true` s'il se joue.
+    pub fn jolt(&mut self, capri: &mut Capri, frame: u64) -> bool {
+        if self.greeting_due || self.jolted.is_some_and(|at| frame < at.saturating_add(JOLT_EVERY)) {
+            return false;
+        }
+        let jolted = self.begin(capri, Gesture::Jolt, frame);
+        if jolted {
+            self.jolted = Some(frame);
+        }
+        jolted
     }
 
     /// Assise et libre, sans musique, son bonjour dit s'il y en avait un : un éclat, à l'image
@@ -2208,11 +2319,14 @@ impl Look {
                 Gesture::PerchGlitch => sitting && self.repose == Repose::Awake,
                 Gesture::LieGlitch => lying,
                 Gesture::Rise | Gesture::Grin => matches!(self.seat, Seat::Standing),
+                Gesture::Jolt => self.awake(capri),
             };
             let cut = carried || talking || self.conversing || !self.is_here() || !posed;
             if cut || frame >= end {
                 self.act = None;
-                if gesture == Gesture::LieGlitch && lying {
+                if gesture.overlays() {
+                    // rien ne s'était arrêté dessous : sa boucle, son tour continuent
+                } else if gesture == Gesture::LieGlitch && lying {
                     // sa boucle allongée repart de son dessin 0, sur lequel l'éclat finit
                     self.repose = Repose::Lying { since: end.min(frame) };
                 } else if gesture.seated() && sitting && self.repose == Repose::Awake {
@@ -2246,8 +2360,33 @@ impl Look {
         }
     }
 
-    /// Ce qu'on dessine maintenant.
+    /// Ce qu'on dessine maintenant : son dessin, et le glitch d'une erreur s'il passe sur elle.
     pub fn picture(&self, capri: &Capri) -> Picture {
+        let picture = self.drawn(capri);
+        match self.jolting(capri) {
+            Some(jolt) => Picture { mouth: None, jolt: Some(jolt), ..picture },
+            None => picture,
+        }
+    }
+
+    /// Le glitch d'une erreur qui passe sur elle maintenant ([`Look::jolt`]) : le dessin de
+    /// `glitch::HIT` où il en est, tenu `JOLT_HOLD` ; seulement là, ni tenue ni lancée (au pas
+    /// suivant, il est coupé).
+    fn jolting(&self, capri: &Capri) -> Option<Jolt> {
+        let Some((Gesture::Jolt, since)) = self.act else { return None };
+        if !self.is_here() || carried(capri) {
+            return None;
+        }
+        let at = self.frame.saturating_sub(since) / u64::from(glitch::JOLT_HOLD);
+        Some(Jolt {
+            drawing: at.min(u64::from(glitch::HIT.len().saturating_sub(1))) as u32,
+            seed: self.seed ^ JOLT_SEED ^ since.wrapping_mul(0x9e37_79b9_7f4a_7c15),
+            strength: self.jolt,
+        })
+    }
+
+    /// Son dessin maintenant, sans le glitch d'une erreur.
+    fn drawn(&self, capri: &Capri) -> Picture {
         let frame = self.frame;
         match self.presence {
             // une intro qu'elle joue (tenue, elle pend, plus bas)
@@ -2528,6 +2667,7 @@ impl Look {
                 ghost: pose.ghost,
                 lean: None,
                 glitch: None,
+                jolt: None,
             };
         }
         // en marche, ou un geste : ses planches de vie, par-dessus son image debout
@@ -2539,7 +2679,8 @@ impl Look {
             match gesture {
                 Gesture::Rise => return self.alive(capri, at_most(&self.sheets.rise, f)),
                 Gesture::Grin => return self.alive(capri, self.sheets.grin.at(f)),
-                Gesture::PerchGlitch | Gesture::LieGlitch => {}
+                // une erreur : sa boucle telle quelle, le glitch passe dessus (`Look::picture`)
+                Gesture::PerchGlitch | Gesture::LieGlitch | Gesture::Jolt => {}
             }
         }
         // endormie debout, ou en train de se réveiller (ses planches là)
@@ -2572,6 +2713,7 @@ impl Look {
             ghost: Vec2::ZERO,
             lean: lean(capri, pose.rect),
             glitch: None,
+            jolt: None,
         }
     }
 
@@ -2622,6 +2764,7 @@ impl Look {
                 ghost: Vec2::ZERO,
                 lean: None,
                 glitch: None,
+                jolt: None,
             },
             Drawing::Cutout => Picture {
                 drawing,
@@ -2631,6 +2774,7 @@ impl Look {
                 ghost: pose.ghost,
                 lean: None,
                 glitch: None,
+                jolt: None,
             },
             _ => self.standing(capri),
         }
@@ -2652,6 +2796,7 @@ impl Look {
             ghost: Vec2::ZERO,
             lean: None,
             glitch: None,
+            jolt: None,
         }
     }
 
@@ -2666,6 +2811,7 @@ impl Look {
             ghost: Vec2::ZERO,
             lean: None,
             glitch: None,
+            jolt: None,
         }
     }
 
@@ -2684,6 +2830,7 @@ impl Look {
             ghost: Vec2::ZERO,
             lean: None,
             glitch: None,
+            jolt: None,
         }
     }
 }
@@ -5390,6 +5537,291 @@ mod tests {
         assert!(!look.fidget(&mut c, since + 3 * TOUR));
         look.set_greeting_due(false);
         assert!(look.fidget(&mut c, since + 3 * TOUR));
+        // une erreur de Claude Code non plus : elle encaisse une fois son bonjour dit
+        let mut look = moving();
+        let mut c = capri(&look);
+        entered(&mut look, &mut c, 100);
+        look.set_greeting_due(true);
+        assert!(!look.jolt(&mut c, 100));
+        look.set_greeting_due(false);
+        assert!(look.jolt(&mut c, 101), "refusé, il ne compte pas");
+    }
+
+    /// Un glitch d'erreur qui commence à l'image `from`, sur `look`, et sa jumelle `twin` à qui rien
+    /// n'arrive (la même, aux mêmes images) : à chaque image, son dessin du moment, là où il est,
+    /// celui de sa jumelle, le glitch en plus ; fini, elle est exactement comme sa jumelle (rien ne
+    /// s'était arrêté dessous). `dt` : l'avance de son corps à chaque image.
+    fn jolted_beside_her_twin(
+        (look, c): (&mut Look, &mut Capri),
+        (twin, t): (&mut Look, &mut Capri),
+        from: u64,
+        dt: f32,
+        what: &str,
+    ) {
+        let step = |look: &mut Look, c: &mut Capri, frame: u64| {
+            c.step(dt, frame);
+            look.update(c, frame, false, false);
+            look.picture(c)
+        };
+        assert_eq!(look.picture(c), twin.picture(t), "{what} : jumelles");
+        assert!(look.jolt(c, from), "{what}");
+        assert_eq!(look.gesture(), Some(Gesture::Jolt), "{what}");
+        let mut seeds = Vec::new();
+        for frame in from..from + Gesture::Jolt.frames() {
+            let picture = step(look, c, frame);
+            let plain = step(twin, t, frame);
+            let jolt = picture.jolt.unwrap_or_else(|| panic!("{what}, image {frame} : pas de glitch"));
+            assert_eq!(
+                Picture { jolt: None, ..picture },
+                plain,
+                "{what}, image {frame} : son dessin du moment"
+            );
+            assert_eq!(jolt.drawing, ((frame - from) / u64::from(glitch::JOLT_HOLD)) as u32, "{what}");
+            assert_eq!(jolt.strength, glitch::JOLT_STRENGTH);
+            assert!(picture.glitch.is_none() && picture.mouth.is_none() && picture.glitched(), "{what}");
+            assert_eq!(
+                (c.position(), c.tour()),
+                (t.position(), t.tour()),
+                "{what} : ni déplacée, ni arrêtée"
+            );
+            seeds.push(jolt.seed);
+        }
+        assert!(seeds.windows(2).all(|pair| pair[0] == pair[1]), "{what} : une graine pour tout le glitch");
+        let end = from + Gesture::Jolt.frames();
+        let after = step(look, c, end);
+        assert_eq!(after, step(twin, t, end), "{what} : fini, comme sa jumelle");
+        assert!(look.gesture().is_none() && !after.glitched(), "{what}");
+    }
+
+    #[test]
+    fn when_a_command_fails_a_glitch_runs_over_her_drawing_of_the_moment_in_each_awake_pose() {
+        // debout : sa boucle et son flottement continuent dessous
+        let (mut look, mut twin) = (moving(), moving());
+        let (mut c, mut t) = (capri(&look), capri(&twin));
+        entered(&mut look, &mut c, 100);
+        entered(&mut twin, &mut t, 100);
+        jolted_beside_her_twin((&mut look, &mut c), (&mut twin, &mut t), 100, 0.0, "debout");
+        assert_eq!(Gesture::Jolt.frames(), 12, "une demi-seconde, un nombre entier d'images");
+        // assise : sa boucle assise continue (elle ne repart pas de son dessin 0) ; en musique aussi
+        let since = sheets::arriving().len();
+        for music in [false, true] {
+            let (mut look, mut twin) = (moving(), moving());
+            let (mut c, mut t) = (capri(&look), capri(&twin));
+            land(&mut look, &mut c, 0);
+            land(&mut twin, &mut t, 0);
+            let from = since + TOUR + 17;
+            at(&mut look, &mut c, from, false, music);
+            at(&mut twin, &mut t, from, false, music);
+            assert!(look.is_sitting(&c));
+            if music {
+                assert!(look.is_grooving());
+                let step = |look: &mut Look, c: &mut Capri, frame| at(look, c, frame, false, true);
+                assert!(look.jolt(&mut c, from));
+                for frame in from..from + 13 {
+                    let picture = step(&mut look, &mut c, frame);
+                    let plain = step(&mut twin, &mut t, frame);
+                    assert_eq!(Picture { jolt: None, ..picture }, plain, "en musique, image {frame}");
+                    assert_eq!(picture.jolt.is_some(), frame < from + 12);
+                }
+            } else {
+                jolted_beside_her_twin((&mut look, &mut c), (&mut twin, &mut t), from, 0.0, "assise");
+            }
+        }
+        // allongée
+        let ((mut look, mut c, from), (mut twin, mut t, _)) = (lying(), lying());
+        jolted_beside_her_twin((&mut look, &mut c), (&mut twin, &mut t), from + 30, 0.0, "allongée");
+        // guettant, sortie tout entière : penchée et coupée au bord, comme elle
+        for side in Side::ALL {
+            let (mut look, mut twin) = (dressed(true, true), dressed(true, true));
+            let (mut c, mut t) = (capri(&look), capri(&twin));
+            let mut frame = to_a_side(&mut look, &mut c, side);
+            to_a_side(&mut twin, &mut t, side);
+            while !look.is_here() {
+                frame += 1;
+                glide(&mut look, &mut c, frame);
+                glide(&mut twin, &mut t, frame);
+            }
+            assert!(look.picture(&c).lean.is_some());
+            let what = format!("guettant, {side:?}");
+            jolted_beside_her_twin((&mut look, &mut c), (&mut twin, &mut t), frame + 1, 1.0 / 24.0, &what);
+        }
+        // son dessin d'avant, sans aucune planche
+        let (mut look, mut twin) = (Look::new(wardrobe(false, false, false), HEIGHT), {
+            Look::new(wardrobe(false, false, false), HEIGHT)
+        });
+        let (mut c, mut t) = (capri(&look), capri(&twin));
+        entered(&mut look, &mut c, 100);
+        entered(&mut twin, &mut t, 100);
+        assert_eq!(look.picture(&c).drawing, Drawing::Cutout);
+        jolted_beside_her_twin((&mut look, &mut c), (&mut twin, &mut t), 100, 0.0, "son dessin d'avant");
+    }
+
+    #[test]
+    fn an_error_never_jolts_her_hidden_held_talking_on_her_way_in_an_intro_or_asleep() {
+        let here = || {
+            let mut look = moving();
+            let mut c = capri(&look);
+            entered(&mut look, &mut c, 100);
+            (look, c)
+        };
+        // cachée : en train de s'effacer, puis partie
+        let (mut look, mut c) = here();
+        look.vanish(&mut c, 100);
+        assert!(!look.jolt(&mut c, 100));
+        at(&mut look, &mut c, 200, false, false);
+        assert!(look.is_gone() && !look.jolt(&mut c, 200));
+        // tenue, puis lancée
+        let (mut look, mut c) = here();
+        let cursor = hold(&mut look, &mut c, 100);
+        assert!(!look.jolt(&mut c, 100));
+        c.drag_to(cursor + Vec2::new(-300.0, -20.0), 100.0 / 24.0 + 0.03);
+        c.release(100.0 / 24.0 + 0.04);
+        assert!(matches!(c.stance(), Stance::Thrown { .. }), "{:?}", c.stance());
+        assert!(!look.jolt(&mut c, 101));
+        // on se parle, elle parle
+        let (mut look, mut c) = here();
+        look.set_conversing(true);
+        assert!(!look.jolt(&mut c, 100));
+        look.set_conversing(false);
+        at(&mut look, &mut c, 101, true, false);
+        assert!(!look.jolt(&mut c, 101));
+        // en chemin : elle se défait, partie, elle se refait
+        let (mut look, mut c) = here();
+        assert!(look.travel(&mut c, 100, Way::Glitch));
+        let mut frame = 100;
+        while !look.is_between() {
+            assert!(!look.jolt(&mut c, frame), "image {frame}");
+            frame += 1;
+            at(&mut look, &mut c, frame, false, false);
+        }
+        assert!(!look.jolt(&mut c, frame));
+        c.set_at(c.feet() - Vec2::new(300.0, 0.0));
+        look.arrive(&mut c, frame);
+        while !look.is_here() {
+            assert!(!look.jolt(&mut c, frame), "image {frame}");
+            frame += 1;
+            at(&mut look, &mut c, frame, false, false);
+        }
+        // guettant, en train de glisser hors de son bord
+        let mut look = dressed(true, true);
+        let mut c = capri(&look);
+        let mut frame = to_a_side(&mut look, &mut c, Side::Right);
+        while !look.is_here() {
+            assert!(!look.jolt(&mut c, frame), "image {frame}");
+            frame += 1;
+            glide(&mut look, &mut c, frame);
+        }
+        // pendant une intro qu'elle joue
+        let mut look = moving();
+        let mut c = capri(&look);
+        c.step(0.0, 0);
+        assert!(look.perform(&mut c, Act::Fall, 0));
+        assert!(!look.jolt(&mut c, 0));
+        staged(&mut look, &mut c, 3);
+        assert!(!look.jolt(&mut c, 3));
+        // en marche
+        let (mut look, mut c) = here();
+        let to = c.feet().x - 300.0;
+        assert!(look.walk(&mut c, 100, to));
+        assert!(!look.jolt(&mut c, 100));
+        // pendant un autre geste
+        let (mut look, mut c) = here();
+        assert_eq!(look.poke(&mut c, 100), Some(Gesture::Grin));
+        assert!(!look.jolt(&mut c, 101) && look.gesture() == Some(Gesture::Grin));
+        // endormie, allongée ou debout : rien, et une erreur ne la réveille pas
+        let (mut look, mut c, frame) = lying();
+        assert!(look.doze(&mut c, frame));
+        assert!(!look.jolt(&mut c, frame + 1));
+        at(&mut look, &mut c, frame + 2, false, false);
+        assert_eq!(look.rest(), Rest::Asleep { lying: true });
+        let mut look = moving();
+        look.offer(Wants { lying: false, sleeping: true });
+        look.dress_sleeping(Some(nap_masks()));
+        let mut c = capri(&look);
+        entered(&mut look, &mut c, 100);
+        assert!(look.doze(&mut c, 100));
+        assert!(!look.jolt(&mut c, 101));
+        at(&mut look, &mut c, 102, false, false);
+        assert_eq!(look.rest(), Rest::Asleep { lying: false });
+        // en train de se réveiller debout : pas encore
+        assert!(look.rouse(&mut c, 103));
+        assert!(!look.jolt(&mut c, 104) && look.rest() == Rest::Waking);
+        // à force nulle : rien, et son dessin exactement celui d'avant
+        let (mut look, mut c) = here();
+        look.set_jolt_strength(0.0);
+        assert!(!look.can(Gesture::Jolt) && !look.jolt(&mut c, 100));
+        let plain = look.picture(&c);
+        assert!(plain.jolt.is_none() && !plain.glitched());
+        for strength in [-1.0, f32::NAN] {
+            look.set_jolt_strength(strength);
+            assert!(!look.jolt(&mut c, 100));
+        }
+    }
+
+    #[test]
+    fn an_error_jolts_her_at_most_once_in_ten_seconds_and_her_jolt_ends_or_gives_way() {
+        let mut look = moving();
+        let mut c = capri(&look);
+        entered(&mut look, &mut c, 100);
+        assert!(look.jolt(&mut c, 100));
+        // pendant le sien, aucun autre geste
+        assert_eq!(look.poke(&mut c, 101), None);
+        assert!(!look.cheer(&mut c, 101));
+        assert!(!look.jolt(&mut c, 101));
+        at(&mut look, &mut c, 100 + Gesture::Jolt.frames(), false, false);
+        assert_eq!(look.gesture(), None, "fini à son heure");
+        // moins de dix secondes après : rien ; puis de nouveau
+        assert!(!look.jolt(&mut c, 100 + JOLT_EVERY - 1));
+        assert!(look.gesture().is_none());
+        assert!(look.jolt(&mut c, 100 + JOLT_EVERY));
+        assert_eq!(JOLT_EVERY, 240);
+        // une prise le coupe tout de suite : plus rien ne se voit du glitch, avant même son pas
+        // suivant, puis elle pend
+        let frame = 100 + JOLT_EVERY + 3;
+        let picture = at(&mut look, &mut c, frame, false, false);
+        assert!(picture.jolt.is_some());
+        let cursor = picture.rect.min + picture.rect.size * 0.5;
+        assert!(look.hold(&mut c, &grab_at(cursor, frame as f64 / 24.0)));
+        assert!(look.picture(&c).jolt.is_none(), "tenue : plus de glitch, tout de suite");
+        at(&mut look, &mut c, frame, false, false);
+        assert_eq!(look.gesture(), None);
+        assert!(look.is_dangling(&c) && look.picture(&c).jolt.is_none());
+        // on lui parle : coupé, sa bouche tout de suite
+        let mut look = moving();
+        let mut c = capri(&look);
+        entered(&mut look, &mut c, 100);
+        assert!(look.jolt(&mut c, 100));
+        at(&mut look, &mut c, 103, false, false);
+        let talking = at(&mut look, &mut c, 104, true, false);
+        assert!(look.gesture().is_none() && talking.jolt.is_none() && talking.mouth.is_some());
+        // cachée pendant : coupé, elle s'efface de là
+        let mut look = moving();
+        let mut c = capri(&look);
+        entered(&mut look, &mut c, 100);
+        assert!(look.jolt(&mut c, 100));
+        at(&mut look, &mut c, 103, false, false);
+        look.vanish(&mut c, 103);
+        let leaving = at(&mut look, &mut c, 104, false, false);
+        assert!(look.gesture().is_none() && leaving.jolt.is_none() && look.is_hidden());
+        // elle change de place pendant : coupé, sa téléportation commence là
+        let mut look = moving();
+        let mut c = capri(&look);
+        entered(&mut look, &mut c, 100);
+        assert!(look.jolt(&mut c, 100));
+        at(&mut look, &mut c, 103, false, false);
+        assert!(look.travel(&mut c, 103, Way::Glitch));
+        let away = at(&mut look, &mut c, 104, false, false);
+        assert!(look.gesture().is_none() && away.jolt.is_none() && away.glitch.is_some());
+        // assise, son bord parti sous elle pendant : coupé, son départ de son bord
+        let mut look = moving();
+        let mut c = capri(&look);
+        land(&mut look, &mut c, 0);
+        let from = sheets::arriving().len() + 5;
+        at(&mut look, &mut c, from, false, false);
+        assert!(look.jolt(&mut c, from));
+        c.take_off();
+        let leaving = at(&mut look, &mut c, from + 1, false, false);
+        assert!(look.gesture().is_none() && leaving.jolt.is_none(), "{leaving:?}");
     }
 
     #[test]

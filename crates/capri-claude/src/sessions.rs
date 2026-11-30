@@ -155,6 +155,22 @@ impl Tracker {
         Some(Headline { text: truncate(&text, MAX_HEADLINE_CHARS), tone })
     }
 
+    /// Une session attend-elle l'utilisateur à l'instant `now_ms` : une permission à accorder, une
+    /// question (un outil qui l'interroge, un serveur MCP, un agent qui attend), ou Claude qui attend
+    /// la suite depuis un moment (`idle_prompt`) ; et pas sans nouvelles depuis `STALE_AFTER_MS` (une
+    /// interruption par Échap n'envoie rien). Les mêmes phases que le bandeau dit en attente : finie
+    /// dès que la session reprend (un outil, un nouveau prompt, la fin du tour ou de la session). Pour
+    /// que Capri reste près de l'utilisateur tant qu'il attend ; rien d'autre n'en est dit.
+    pub fn awaits_the_user(&self, now_ms: u64) -> bool {
+        self.sessions.iter().any(|session| {
+            let waiting = matches!(
+                session.phase,
+                Phase::Asking { .. } | Phase::NeedsPermission { .. } | Phase::IdlePrompt
+            );
+            waiting && now_ms.saturating_sub(session.seen_ms) < STALE_AFTER_MS
+        })
+    }
+
     /// Nombre de sessions suivies.
     pub fn len(&self) -> usize {
         self.sessions.len()
@@ -702,6 +718,160 @@ mod tests {
         assert_eq!(tracker.headline(600).unwrap().text, "portfolio · Claude lance : npm test");
         tracker.apply(&message("b", None, Event::SessionEnd { reason: None }), 700);
         assert_eq!(tracker.headline(800).unwrap().text, "Claude a fini");
+    }
+
+    #[test]
+    fn a_session_awaits_the_user_from_a_permission_or_a_question_until_it_moves_on() {
+        // une permission : jusqu'à la fin de l'outil
+        let mut s = Scenario::new();
+        assert!(!s.0.awaits_the_user(0));
+        s.at(0, Event::TurnStart);
+        s.at(1_000, start("Bash", "t1", Some("cargo publish")));
+        assert!(!s.0.awaits_the_user(1_100), "un outil ordinaire");
+        s.at(1_010, permission("Bash", None));
+        assert!(s.0.awaits_the_user(1_100));
+        // le rappel de Claude Code ne change rien
+        s.at(7_000, Event::Notification { notification_type: "permission_prompt".into(), message: None });
+        assert!(s.0.awaits_the_user(60_000));
+        s.at(70_000, end("Bash", "t1"));
+        assert!(!s.0.awaits_the_user(70_100), "accordée : l'outil a fini");
+        // refusée : Claude passe à autre chose
+        s.at(80_000, permission("Edit", None));
+        assert!(s.0.awaits_the_user(80_100));
+        s.at(90_000, start("Read", "t2", None));
+        assert!(!s.0.awaits_the_user(90_100));
+        // une question, un plan : jusqu'à la réponse
+        s.at(100_000, start("AskUserQuestion", "t3", None));
+        assert!(s.0.awaits_the_user(100_100));
+        s.at(110_000, end("AskUserQuestion", "t3"));
+        assert!(!s.0.awaits_the_user(110_100));
+        // Claude t'attend depuis un moment : jusqu'au prompt suivant (le bandeau, lui, se tait vite)
+        s.at(120_000, Event::TurnEnd { said: None });
+        assert!(!s.0.awaits_the_user(120_100), "la fin d'un tour n'attend personne");
+        s.at(180_000, Event::Notification { notification_type: "idle_prompt".into(), message: None });
+        assert!(s.0.awaits_the_user(180_000 + IDLE_PROMPT_FOR_MS + 1));
+        s.at(200_000, Event::TurnStart);
+        assert!(!s.0.awaits_the_user(200_100));
+        // une question d'un serveur MCP, un agent qui attend
+        for kind in ["elicitation_dialog", "elicitation_url_dialog", "agent_needs_input"] {
+            let mut s = Scenario::new();
+            s.at(0, Event::Notification { notification_type: kind.into(), message: None });
+            assert!(s.0.awaits_the_user(100), "{kind}");
+        }
+        // une interruption (Échap) n'envoie rien : sans nouvelles, l'attente finit par expirer
+        let mut s = Scenario::new();
+        s.at(0, permission("Bash", None));
+        assert!(s.0.awaits_the_user(STALE_AFTER_MS - 1));
+        assert!(!s.0.awaits_the_user(STALE_AFTER_MS));
+        // la fin de la session, une erreur d'API
+        let mut s = Scenario::new();
+        s.at(0, permission("Bash", None));
+        s.at(10, Event::SessionEnd { reason: None });
+        assert!(!s.0.awaits_the_user(20));
+        let mut s = Scenario::new();
+        s.at(0, permission("Bash", None));
+        s.at(10, Event::TurnFailed { error: None });
+        assert!(!s.0.awaits_the_user(20));
+    }
+
+    #[test]
+    fn with_several_sessions_one_waiting_is_enough_and_a_sub_agent_waits_for_the_user_too() {
+        let mut tracker = Tracker::new();
+        tracker.apply(&message("a", None, start("Bash", "t", None)), 0);
+        tracker.apply(&message("b", None, permission("Edit", None)), 10);
+        assert!(tracker.awaits_the_user(20));
+        tracker.apply(&message("a", None, Event::TurnEnd { said: None }), 30);
+        assert!(tracker.awaits_the_user(40), "la session b attend toujours");
+        tracker.apply(&message("b", None, end("Edit", "x")), 50);
+        assert!(!tracker.awaits_the_user(60));
+        // une permission demandée dans un sous-agent : c'est toujours l'utilisateur qui répond
+        let inside =
+            Message { agent: Some("Explore".into()), ..message("c", None, permission("Bash", None)) };
+        assert!(inside.waits_for_the_user());
+        tracker.apply(&inside, 70);
+        assert!(tracker.awaits_the_user(80));
+        // chaque message qui appelle l'utilisateur le laisse attendre
+        for event in [
+            permission("Bash", None),
+            start("AskUserQuestion", "q", None),
+            start("ExitPlanMode", "p", None),
+            Event::Notification { notification_type: "permission_prompt".into(), message: None },
+            Event::Notification { notification_type: "idle_prompt".into(), message: None },
+            Event::Notification { notification_type: "elicitation_dialog".into(), message: None },
+            Event::Notification { notification_type: "elicitation_url_dialog".into(), message: None },
+            Event::Notification { notification_type: "agent_needs_input".into(), message: None },
+        ] {
+            let sent = message("d", None, event.clone());
+            assert!(sent.waits_for_the_user(), "{event:?}");
+            let mut tracker = Tracker::new();
+            tracker.apply(&sent, 0);
+            assert!(tracker.awaits_the_user(1), "{event:?}");
+        }
+    }
+
+    /// Tout message qui appelle l'utilisateur (`Message::waits_for_the_user`) laisse sa session dans
+    /// une phase que `awaits_the_user` compte, quelle que soit la phase d'avant, dans la session
+    /// principale comme dans un sous-agent : sinon Capri, qui ne vient que si l'attente dure encore
+    /// (`capri_core::summon::WAITS_AT_LEAST`), ne viendrait jamais pour un appel de cette sorte. Les
+    /// messages essayés : chaque sorte d'événement, avec des outils et des catégories de chaque genre ;
+    /// ceux qui appellent sont triés par la règle même.
+    #[test]
+    fn every_message_that_calls_the_user_leaves_its_session_waiting_from_any_phase() {
+        let s = |text: &str| text.to_owned();
+        let mut candidates = vec![
+            Event::SessionStart { source: Some(s("startup")), model: None },
+            Event::TurnStart,
+            Event::TurnEnd { said: None },
+            Event::TurnFailed { error: Some(s("rate_limit")) },
+            Event::AgentStart { agent_type: Some(s("Explore")), agent_id: Some(s("a")) },
+            Event::AgentEnd { agent_type: Some(s("Explore")), agent_id: Some(s("a")) },
+            Event::SessionEnd { reason: None },
+        ];
+        for tool in ["Bash", "Edit", "AskUserQuestion", "ExitPlanMode", "mcp__github__search", ""] {
+            candidates.push(Event::ToolStart { tool: s(tool), id: Some(s("t")), summary: None });
+            candidates.push(Event::ToolEnd { tool: s(tool), id: Some(s("t")), duration_ms: None });
+            candidates.push(Event::ToolFailed {
+                tool: s(tool),
+                id: Some(s("t")),
+                error: None,
+                interrupted: false,
+                duration_ms: None,
+            });
+            candidates.push(Event::NeedsPermission { tool: s(tool), summary: Some(s("…")) });
+            candidates.push(Event::NeedsPermission { tool: s(tool), summary: None });
+        }
+        for kind in crate::protocol::WAITING_NOTIFICATIONS.iter().chain(&["auth_success", "autre_chose"]) {
+            candidates.push(Event::Notification { notification_type: s(kind), message: None });
+        }
+        // les phases d'avant : rien, et ce que chaque message laisse
+        let mut befores: Vec<Option<Event>> = vec![None];
+        befores.extend(candidates.iter().cloned().map(Some));
+        let mut calling = 0;
+        for event in &candidates {
+            for agent in [None, Some(s("Explore"))] {
+                let sent = Message { agent: agent.clone(), ..message("s", None, event.clone()) };
+                if !sent.waits_for_the_user() {
+                    continue;
+                }
+                calling += 1;
+                for before in &befores {
+                    let mut tracker = Tracker::new();
+                    if let Some(before) = before {
+                        tracker.apply(&message("s", None, before.clone()), 0);
+                    }
+                    tracker.apply(&sent, 1_000);
+                    // tout de suite, et encore bien après le délai de Capri
+                    for at in [1_000, 3_000, 60_000] {
+                        assert!(
+                            tracker.awaits_the_user(at),
+                            "{event:?} (agent {agent:?}) après {before:?}, à {at}"
+                        );
+                    }
+                }
+            }
+        }
+        // les permissions, les questions et les notifications qui attendent, dans les deux cas
+        assert_eq!(calling, 2 * (6 * 2 + 2 + crate::protocol::WAITING_NOTIFICATIONS.len()));
     }
 
     #[test]
