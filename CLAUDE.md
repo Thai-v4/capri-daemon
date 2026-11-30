@@ -110,8 +110,9 @@ Le 29 novembre 2026, avant de publier la 0.3.0, l'utilisateur demande plus de fl
 variété quand elle vit sa vie. Décidé avec lui, en sept lots, un après l'autre (ils touchent les
 mêmes fichiers). Le dixième : ses boucles montrent **tous les dessins de son artiste**, 24 par
 seconde au lieu de 12 (écrit et testé sans écran le 30 novembre 2026, relu à part puis corrigé ;
-pas regardé en mouvement ; le processeur et la durée réelle de chaque dessin pas mesurés dans la
-vraie app depuis que la boucle se cale sur chaque dessin, l'écran étant éteint ce soir-là). Le
+pas regardé en mouvement ; mesuré dans la vraie app le soir du 30, écran allumé, par la répétition
+des fenêtres : chaque dessin dure 41,7 ms à 2 ms près, et le processeur passe d'environ 2,6 % à
+5 % d'un cœur quand elle flotte). Le
 treizième (sans bord où s'asseoir ni côté de fenêtre, elle guette depuis un bord de l'écran ou
 va debout, au sort ; et elle est timide : la souris qui s'approche pendant qu'elle guette la
 fait se retirer et ressortir ailleurs) est écrit et testé sans écran le même jour, relu à part

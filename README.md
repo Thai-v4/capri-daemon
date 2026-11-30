@@ -129,9 +129,9 @@ Ces mesures datent d'avant ses planches (son dessin d'avant). Avec elles, flotta
 2,3 % aussi avec son dessin d'avant, mesuré de même). Posée, et pendant qu'on déplace sa fenêtre,
 pas remesuré avec ses planches : elle dessinait alors 12 dessins par seconde au repos, une seule
 case (deux quand elle parle debout), sans trait qui bout ni copie violette. Depuis le 30 novembre
-2026, ses boucles montrent leurs 60 dessins, 24 par seconde : flottante au repos, environ 4,9 %
-d'un cœur contre 3,6 % juste avant, mesuré écran allumé ; pas remesuré depuis que la boucle se
-cale sur chaque dessin.
+2026, ses boucles montrent leurs 60 dessins, 24 par seconde : flottante au repos, environ 5 %
+d'un cœur contre 2,6 % juste avant (mesuré le 30 novembre 2026, écran allumé, deux passages de
+chaque : 4,8 et 5,3 % après, 2,3 et 2,9 % avant).
 
 Posée au repos, elle ne coûte donc rien de plus que flottante. Pendant un déplacement, chaque image
 coûte : c'est le prix de 100 positions par seconde au lieu de 24, et seulement le temps du
@@ -624,16 +624,16 @@ qu'un sur deux, chacun tenu deux images.
   rythme sont les mêmes ; son sommeil garde sa cadence lente ; ses arrivées, ses départs et ses
   éclats restent à 12 dessins par seconde (15 dans le projet d'origine) ;
 - **régulière à l'écran** : la boucle se réveille à l'instant où son dessin change, pour que
-  chacun dure le même temps (5 rafraîchissements d'un écran à 120 Hz). Sans cela, ils duraient
-  33 puis 50 ms en alternance ;
+  chacun dure le même temps (5 rafraîchissements d'un écran à 120 Hz). Mesuré dans la vraie app :
+  228 dessins sur 238 durent 41,7 ms à 2 ms près, et aucun ne s'en écarte de plus de 4 ms ; sans
+  ce calage, 204 sur 238, avec des écarts de 25 à 58 ms ;
 - **ce que ça coûte** : 36 Mo de textures de plus au repos (122,2 Mo contre 85,9), environ 24 Mo
-  de plus dans la mémoire de l'app, et un processeur un peu plus sollicité quand elle ne fait
-  rien (environ 4,9 % d'un cœur contre 3,6 %, mesuré avant le calage sur chaque dessin).
+  de plus dans la mémoire de l'app, et un processeur deux fois plus sollicité quand elle ne fait
+  rien : environ 5 % d'un cœur contre 2,6 % (mesuré le 30 novembre 2026, écran allumé).
 
 Écrit et testé sans écran le 30 novembre 2026, relu à part puis corrigé (une copie inutile de
 35 Mo au lancement, 45 Mo gardés après s'être allongée, la cadence irrégulière) ; **pas encore
-regardé en mouvement**, et le processeur pas remesuré dans la vraie app : la liste est dans
-« État de validation ».
+regardé en mouvement** : la liste est dans « État de validation ».
 
 ### Elle guette depuis les bords de l'écran, et elle est timide
 
@@ -2608,8 +2608,9 @@ novembre 2026 ; rien n'a encore été vu en mouvement) :
 4. **quand elle s'endort** : le passage de 24 à 8 dessins par seconde ;
 5. **sa bouche debout** (12 par seconde) sur sa boucle (24) ;
 6. **dans le Moniteur d'activité** : sa mémoire et son processeur au repos, surtout assise ;
-7. **à mesurer écran allumé** : la durée réelle de chaque dessin et le processeur, par la
-   répétition des fenêtres (`CAPRI_PERCH_REHEARSAL=1`), qui les écrit maintenant.
+7. **mesuré le 30 novembre 2026, écran allumé**, par la répétition des fenêtres
+   (`CAPRI_PERCH_REHEARSAL=1`), qui les écrit maintenant : chaque dessin dure 41,7 ms à 2 ms
+   près, et le processeur passe d'environ 2,6 % à 5 % d'un cœur quand elle flotte.
 
 **Elle guette de derrière une fenêtre : à regarder à la main** (écrit et testé sans écran le 24
 novembre 2026 ; vu par l'utilisateur le même jour, « tout est bon », dans l'ensemble : aucun de
