@@ -98,6 +98,10 @@ pub const MOUTH_BOX: ((u32, u32), (u32, u32)) = ((58, 117), (74, 131));
 /// sous 160, opaque, au-dessus de son cou). Sa variante glitchée décale de côté des bandes de ces
 /// lignes-là, ses yeux compris (de la colonne 43 à la 93) : voir [`GLITCHY_EYE_MARGIN`].
 pub const EYES: ((u32, u32), (u32, u32)) = ((54, 109), (77, 120));
+/// Ses cheveux au-dessus de ses yeux : de (7, 22) à (110, 108) inclus, ce qui est dessiné (alpha
+/// au-dessus de 96) au-dessus de [`EYES`] dans sa boucle et son clignement. Autour d'eux, une caresse
+/// continue (`crate::caress::MARGIN`).
+pub const HAIR: ((u32, u32), (u32, u32)) = ((7, 22), (110, 108));
 /// Guettant, dans son clignement glitché ([`Strip::StandBlinkGlitch`]), la marge la plus faible de
 /// ses yeux à la coupe, sur le côté gauche d'une fenêtre puis sur le droit ([`Side::index`]) :
 /// le vert des lignes de [`EYES`], coin de pixel le plus près de la fenêtre, penché. Négative, une

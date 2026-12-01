@@ -92,6 +92,26 @@ pub const LOOP_HOLD: u32 = 1;
 /// chaque case de sa variante glitchée ([`Strip::PerchBlinkGlitch`]). Ses cases 1 à 6 ont les yeux
 /// fermés, 0 et 7 ouverts (regardé), dans les deux.
 pub const BLINK_FROM: u32 = 28;
+/// Ses yeux, dans une case étroite : le masque vert autour de son œil, de (124, 149) à (142, 172)
+/// inclus, dans chaque dessin de sa boucle, de son clignement et de sa parole (mesuré comme ceux de
+/// sa pose debout, `stand::EYES` : le vert, rouge sous 140, vert au-dessus de 150, bleu sous 190,
+/// opaque, autour de sa tête ; le vert de sa tenue, plus bas à gauche, n'en est pas). Au-dessus de
+/// leur haut, rien d'elle que ses cheveux : c'est là qu'on la caresse (`crate::caress`).
+pub const EYES: ((u32, u32), (u32, u32)) = ((124, 149), (142, 172));
+/// Ses cheveux au-dessus de ses yeux, dans une case étroite : de (37, 35) à (181, 148) inclus, ce qui
+/// est dessiné (alpha au-dessus de 96, comme le masque de clic) au-dessus de [`EYES`] dans sa boucle,
+/// son clignement et sa parole. Autour d'eux, une caresse continue (`crate::caress::MARGIN`).
+pub const HAIR: ((u32, u32), (u32, u32)) = ((37, 35), (181, 148));
+/// Le dessin de son clignement ([`Strip::PerchBlink`]) où ses yeux sont le plus fermés : le 4. Ses
+/// dessins 1 à 6 ont tous l'œil fermé, à un ou deux pixels près. Mesuré dans la boîte de ses yeux
+/// ([`EYES`]) : son œil, là où il se voit quand il est ouvert (aux dessins 0 et 7, ce qui n'est pas
+/// vert entre le premier et le dernier pixel vert de chaque ligne : 132 pixels), et combien en couvre
+/// sa paupière (le vert) : 121 aux dessins 1, 2, 4 et 5, 120 au 3, 119 au 6 (où des bandes de sa
+/// paupière se décalent déjà, comme un glitch, avant de se rouvrir), 17 et 22 aux dessins 0 et 7 ; à
+/// égalité, le plus immobile (ce qui change dans la boîte de lui à ses deux voisins : la paupière au
+/// repos) : 70 pixels au 4, 73 au 5, 140 au 2, 271 au 1. Caressée, elle ferme les yeux jusqu'à lui,
+/// et le tient ([`shutting`]).
+pub const CLOSEST: u32 = 4;
 
 /// Une planche.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -515,6 +535,23 @@ fn blinking(blink: Option<Strip>) -> Sheet<Cell> {
     })
 }
 
+/// Caressée, assise, elle ferme les yeux un moment : son clignement ([`Strip::PerchBlink`]) joué
+/// jusqu'à son dessin le plus fermé ([`CLOSEST`]), chacun tenu une image, comme dans sa boucle
+/// ([`LOOP_HOLD`]) ; celui-là tenu `hold` images ; puis le reste, qui les rouvre. Il commence sur le
+/// dessin de son clignement qui remplace le dessin 28 de sa boucle, et finit sur celui du 35 : sa
+/// boucle reprend au 36 ([`AFTER_BLINK`]). Rien d'autre que ses dessins, tenus.
+pub fn shutting(hold: u32) -> Sheet<Cell> {
+    let strip = Strip::PerchBlink;
+    let keys: Vec<(Cell, u32)> = (0..strip.count())
+        .map(|index| (Cell { strip, index }, if index == CLOSEST { hold } else { LOOP_HOLD }))
+        .collect();
+    Sheet::new(&keys)
+}
+
+/// Le dessin de sa boucle qui suit son clignement : le 36, assise comme allongée (leurs clignements,
+/// de huit dessins, remplacent tous deux les dessins 28 à 35 ; vérifié plus bas).
+pub const AFTER_BLINK: u32 = BLINK_FROM + 8;
+
 /// Elle parle, assise : la même boucle que [`sitting`], image pour image ; on peut passer de
 /// l'une à l'autre à n'importe quelle image sans saut.
 pub fn talking() -> Sheet<Cell> {
@@ -891,13 +928,42 @@ mod tests {
 
     #[test]
     fn every_cell_exists() {
-        for sheet in
-            [sitting(true), sitting_glitchy(), talking(), music(), arriving(), leaving(), glitching()]
-        {
+        for sheet in [
+            sitting(true),
+            sitting_glitchy(),
+            talking(),
+            music(),
+            arriving(),
+            leaving(),
+            glitching(),
+            shutting(24),
+        ] {
             for frame in 0..sheet.len() {
                 let cell = sheet.at(frame);
                 assert!(cell.index < cell.strip.count(), "{cell:?}");
             }
         }
+    }
+
+    /// Caressée, elle ferme les yeux : chacun des dessins de son clignement, dans l'ordre, une image
+    /// chacun, sauf le plus fermé, tenu ; jamais un autre dessin.
+    #[test]
+    fn caressed_she_closes_her_eyes_with_her_blink_and_holds_the_most_closed_drawing() {
+        let sheet = shutting(24);
+        assert_eq!(sheet.len(), u64::from(Strip::PerchBlink.count() - 1) + 24);
+        let played: Vec<Cell> = (0..sheet.len()).map(|frame| sheet.at(frame)).collect();
+        assert!(played.iter().all(|cell| cell.strip == Strip::PerchBlink));
+        let mut expected = Vec::new();
+        for index in 0..Strip::PerchBlink.count() {
+            let hold = if index == CLOSEST { 24 } else { LOOP_HOLD };
+            expected.extend(std::iter::repeat_n(Cell { strip: Strip::PerchBlink, index }, hold as usize));
+        }
+        assert_eq!(played, expected);
+        // ses yeux fermés : de ses dessins fermés, et sa boucle reprend après son clignement
+        assert!((1..=6).contains(&CLOSEST));
+        assert_eq!(AFTER_BLINK, BLINK_FROM + Strip::PerchBlink.count());
+        assert_eq!(AFTER_BLINK, lie::BLINK_FROM + lie::Strip::LieBlink.count());
+        // un seul dessin tenu : 0 ou 1 image compte pour une
+        assert_eq!(shutting(1).len(), u64::from(Strip::PerchBlink.count()));
     }
 }

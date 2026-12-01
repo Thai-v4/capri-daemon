@@ -36,6 +36,10 @@
 //! plusieurs vitesses, avec sa planche en l'air et avec son dessin d'avant ; lancée contre le bord
 //! gauche de l'écran, avant le lot puis avec son élan ; et les dix inclinaisons de son balancement.
 //!
+//! On la caresse (`caress_portraits`, le lot 15) : la zone de ses cheveux en jaune, debout, penchée
+//! en vol, assise, allongée ; sa réaction, debout (son sourire), assise et allongée (chacun des dessins
+//! joués de son clignement, le plus fermé tenu une seconde), et leurs visages agrandis.
+//!
 //! Ces images la montrent arrêtée image par image : son élan y est toujours rejoint
 //! (`Capri::settle_tilt`), comme elle le serait un instant plus tard ; en vol, penchée de tout ce que
 //! sa vitesse demande, et en flottant, de son balancement.
@@ -967,6 +971,458 @@ fn jolt_portraits() {
         let leaning = row(&mut scene, &mut c, Some(window), 960, &format!("guettant, {name}"));
         let (sheet, sheet_size) = contact(&leaning, size, leaning.len());
         save(&dir, &format!("erreur-guette-{name}.png"), &sheet, sheet_size);
+    }
+}
+
+/// La zone de ses cheveux (`Look::on_hair`, au pixel près, par le vrai code), en jaune à moitié par-dessus
+/// l'image rendue `image`, et la marge autour d'eux où une caresse continue (`Look::hair_spot`), en bleu,
+/// plus pâle ; rend combien de pixels couvrent ses cheveux.
+fn paint_hair(scene: &Scene, c: &Capri, image: &mut [u8]) -> usize {
+    use capri_core::caress::Spot;
+    let (w, h) = scene.size;
+    let mut painted = 0;
+    for y in 0..h {
+        for x in 0..w {
+            let p = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+            let look = &scene.figure.look;
+            let (mark, weight) = if look.on_hair(c, p) {
+                painted += 1;
+                (CURSOR_MARK, 2)
+            } else if matches!(look.hair_spot(c, p), Spot::Near { .. }) {
+                (TOP_MARK, 1)
+            } else {
+                continue;
+            };
+            let at = ((y * w + x) * 4) as usize;
+            for (channel, mark) in image[at..at + 3].iter_mut().zip(mark) {
+                *channel = ((u16::from(*channel) * (4 - weight) + u16::from(mark) * weight) / 4) as u8;
+            }
+        }
+    }
+    painted
+}
+
+/// Ses yeux fermés, caressée (assise ou allongée) à l'image `from` : sa boucle continue jusqu'à son
+/// dessin 27 (ses deux derniers dessins avant montrés), puis chacun des dessins joués de son clignement,
+/// une fois (le plus fermé est tenu une seconde), puis sa boucle reprise ; avant tout, elle quand on la
+/// caresse (`before`). Vérifie que chaque dessin joué est de son clignement, sur son bord. Rend les
+/// images, et celle de chaque dessin.
+fn eyes_shut_row(
+    scene: &mut Scene,
+    c: &mut Capri,
+    window: Rect,
+    from: u64,
+    before: Vec<u8>,
+) -> (Vec<Vec<u8>>, Vec<Picture>) {
+    let (gesture, start) = scene.figure.look.eyes_shut_due().expect("ses yeux fermés à venir");
+    assert!(gesture.shuts_her_eyes() && start >= from + 2, "{gesture:?} à {start}");
+    let (mut row, mut pictures) = (vec![before], Vec::new());
+    for frame in from..start {
+        let picture = step(scene, c, frame);
+        if frame + 2 >= start {
+            row.push(scene.render(Some(window), &[picture]));
+            pictures.push(picture);
+        }
+    }
+    let mut last = None;
+    for frame in start..start + gesture.frames() {
+        let picture = step(scene, c, frame);
+        let blink = match picture.drawing {
+            Drawing::Perch(cell) => cell.strip == sheets::Strip::PerchBlink,
+            Drawing::Lie(cell) => cell.strip == sheets::lie::Strip::LieBlink,
+            _ => false,
+        };
+        assert!(blink, "image {frame} : {picture:?}");
+        if last != Some(picture.drawing) {
+            last = Some(picture.drawing);
+            row.push(scene.render(Some(window), &[picture]));
+            pictures.push(picture);
+        }
+    }
+    for frame in [start + gesture.frames(), start + gesture.frames() + 1] {
+        let picture = step(scene, c, frame);
+        assert!(scene.figure.look.gesture().is_none(), "fini");
+        row.push(scene.render(Some(window), &[picture]));
+        pictures.push(picture);
+    }
+    (row, pictures)
+}
+
+/// On la caresse (le lot 15), par le vrai code (`Look::on_hair`, `Look::caress`) et la vraie carte
+/// graphique. La zone de ses cheveux, en jaune par-dessus elle : debout (`caresse-zone-debout.png`),
+/// penchée en vol, sans sa planche en l'air pour qu'on voie sa boucle debout penchée
+/// (`caresse-zone-penchee.png`), assise (`caresse-zone-assise.png`), allongée
+/// (`caresse-zone-allongee.png`), et en bleu pâle la marge autour d'eux où le geste continue. Sa
+/// réaction : debout, elle juste avant, son sourire (un dessin sur trois de ses deux tours), puis elle
+/// juste après (`caresse-debout.png`) ; assise et allongée, elle quand on la caresse, ses deux derniers
+/// dessins avant que ses yeux ne se ferment (26 et 27 de sa boucle), chacun des dessins joués de son
+/// clignement (le plus fermé, tenu une seconde, une seule fois), puis les deux premiers dessins de sa
+/// boucle reprise (`caresse-assise.png`,
+/// `caresse-allongee.png`), et leurs visages trois fois plus grands (`caresse-assise-visage.png`,
+/// `caresse-allongee-visage.png`).
+#[test]
+#[ignore = "écrit des images PNG dans CAPRI_PORTRAITS_DIR, avec les vraies planches et la vraie carte graphique"]
+fn caress_portraits() {
+    let _shared = together();
+    use capri_core::look::{EYES_SHUT, Gesture, Rest};
+
+    let dir = directory();
+    // debout : la zone de ses cheveux, puis son sourire
+    let size = (520, 820);
+    let mut scene = Scene::new(size, HEIGHT);
+    assert!(
+        scene.figure.look.has_stand() && scene.figure.look.moves().grin.is_some(),
+        "il faut ses planches"
+    );
+    let mut c = capri(&scene.figure, size, Vec2::new(300.0, 760.0));
+    let before = step(&mut scene, &mut c, 39);
+    let mut zone = scene.render(None, &[before]);
+    let painted = paint_hair(&scene, &c, &mut zone);
+    println!("debout : {painted} pixels de cheveux");
+    assert!(painted > 1000, "debout, ses cheveux : {painted}");
+    save(&dir, "caresse-zone-debout.png", &zone, size);
+    let mut row = vec![scene.render(None, &[before])];
+    assert_eq!(scene.figure.look.caress(&mut c, 40), Some(Gesture::Grin));
+    for frame in (40..40 + Gesture::Grin.frames()).step_by(3 * 4) {
+        let picture = step(&mut scene, &mut c, frame);
+        row.push(scene.render(None, &[picture]));
+    }
+    let after = step(&mut scene, &mut c, 40 + Gesture::Grin.frames());
+    row.push(scene.render(None, &[after]));
+    let (sheet, sheet_size) = contact(&row, size, row.len());
+    save(&dir, "caresse-debout.png", &sheet, sheet_size);
+
+    // penchée en vol : sa boucle debout (sans ses planches de vie), lancée vers la gauche
+    let sprite = assets::load_sprite().expect("son dessin d'avant");
+    let mut offscreen = Offscreen::new(size.0, size.1).expect("une carte graphique");
+    let figure = Figure::new(sprite, assets::stand::load(), assets::perch::load(), None, HEIGHT, |image| {
+        offscreen.add_image(image)
+    })
+    .expect("confiées");
+    let mut plain = |color: [u8; 4]| {
+        offscreen.add_image(SpriteImage { width: 1, height: 1, rgba: &color }).expect("une couleur")
+    };
+    let (desk, window, title) = (plain(DESK), plain(WINDOW), plain(TITLE));
+    let (feet_mark, top_mark, cursor_mark) = (plain(FEET_MARK), plain(TOP_MARK), plain(CURSOR_MARK));
+    let mut bare = Scene { offscreen, figure, desk, window, title, feet_mark, top_mark, cursor_mark, size };
+    let mut c = capri(&bare.figure, size, Vec2::new(300.0, 760.0));
+    // loin des bords, qui borneraient son inclinaison (comme `momentum_portraits`)
+    c.set_bounds(Rect::new(Vec2::new(-4000.0, -4000.0), Vec2::new(8900.0, 8900.0)));
+    step(&mut bare, &mut c, 10);
+    let held = c.position() + Vec2::new(90.0, 300.0);
+    let flying = flung(&mut bare, &mut c, held, Vec2::new(-6.0 * HEIGHT, -0.1 * HEIGHT), 11);
+    let tilt = flying.tilt.expect("penchée en vol");
+    assert!(matches!(flying.drawing, Drawing::Stand(_)), "{flying:?}");
+    println!("en vol : penchée de {:.1}°", tilt.angle.to_degrees());
+    let mut zone = bare.render(None, &[flying]);
+    let painted = paint_hair(&bare, &c, &mut zone);
+    assert!(painted > 1000, "penchée, ses cheveux : {painted}");
+    save(&dir, "caresse-zone-penchee.png", &zone, size);
+
+    // assise, sur une fenêtre : la zone, puis ses yeux fermés
+    let window = Rect::new(Vec2::new(20.0, 520.0), Vec2::new(480.0, 300.0));
+    let mut scene = Scene::new(size, HEIGHT);
+    assert!(scene.figure.look.has_perch(), "il faut ses planches assises");
+    let mut c = perched(&mut scene, window, Vec2::new(300.0, window.min.y), 0);
+    // au deuxième tour de sa boucle, où elle ne cligne pas : juste avant, ses yeux ouverts
+    let since = sheets::arriving().len() + 70;
+    let before = step(&mut scene, &mut c, since - 1);
+    let mut zone = scene.render(Some(window), &[before]);
+    let painted = paint_hair(&scene, &c, &mut zone);
+    println!("assise : {painted} pixels de cheveux");
+    assert!(painted > 1000, "assise, ses cheveux : {painted}");
+    save(&dir, "caresse-zone-assise.png", &zone, size);
+    let plain_before = scene.render(Some(window), &[before]);
+    assert_eq!(scene.figure.look.caress(&mut c, since), Some(Gesture::PerchEyesShut));
+    let (seated, _) = eyes_shut_row(&mut scene, &mut c, window, since, plain_before);
+    // caressée, ses deux derniers dessins avant, ses huit dessins, sa boucle reprise (deux dessins)
+    assert_eq!(seated.len(), 1 + 2 + sheets::Strip::PerchBlink.count() as usize + 2);
+    let (sheet, sheet_size) = contact(&seated, size, seated.len());
+    save(&dir, "caresse-assise.png", &sheet, sheet_size);
+    // son visage, trois fois plus grand
+    let big = (1300, 2200);
+    let mut zoomed = Scene::new(big, HEIGHT * 3.0);
+    let window = Rect::new(Vec2::new(40.0, 1400.0), Vec2::new(1220.0, 780.0));
+    let mut c = perched(&mut zoomed, window, Vec2::new(760.0, window.min.y), 0);
+    let before = step(&mut zoomed, &mut c, since - 1);
+    let plain_before = zoomed.render(Some(window), &[before]);
+    assert_eq!(zoomed.figure.look.caress(&mut c, since), Some(Gesture::PerchEyesShut));
+    let (images, pictures) = eyes_shut_row(&mut zoomed, &mut c, window, since, plain_before);
+    let face = (480, 360);
+    let center = |picture: &Picture| {
+        let ((x0, y0), (x1, y1)) = sheets::EYES;
+        let k = picture.rect.size.x / picture_cell_width(picture);
+        picture.rect.min
+            + Vec2::new((x0 + x1) as f32 / 2.0 + picture_shift(picture), (y0 + y1) as f32 / 2.0) * k
+    };
+    let at = |picture: &Picture| {
+        let center = center(picture);
+        ((center.x - face.0 as f32 / 2.0) as u32, (center.y - face.1 as f32 / 2.0) as u32)
+    };
+    let mut faces = vec![crop(&images[0], big.0, at(&before), face)];
+    for (image, picture) in images[1..].iter().zip(&pictures) {
+        faces.push(crop(image, big.0, at(picture), face));
+    }
+    let (sheet, sheet_size) = contact(&faces, face, faces.len());
+    save(&dir, "caresse-assise-visage.png", &sheet, sheet_size);
+
+    // allongée, sur son bord : la zone, puis ses yeux fermés
+    for (scale, name) in [(1.0, "caresse-allongee"), (3.0, "caresse-allongee-visage")] {
+        let size = if scale > 1.0 { (2400, 1400) } else { (900, 900) };
+        let mut scene = Scene::new(size, HEIGHT * scale);
+        scene.figure.offer_rests(crate::figure::Rests {
+            lying: assets::rest::lying(),
+            sleeping: assets::rest::sleeping(),
+        });
+        assert!(scene.figure.look.offered().lying, "il faut sa pose allongée");
+        scene.figure.look.set_room_to_lie(true);
+        let window = if scale > 1.0 {
+            Rect::new(Vec2::new(40.0, 700.0), Vec2::new(2320.0, 680.0))
+        } else {
+            Rect::new(Vec2::new(60.0, 480.0), Vec2::new(800.0, 420.0))
+        };
+        let seat = Vec2::new(if scale > 1.0 { 1800.0 } else { 640.0 }, window.min.y);
+        let mut c = perched(&mut scene, window, seat, 0);
+        let since = sheets::arriving().len() + 30;
+        step(&mut scene, &mut c, since);
+        assert!(!scene.figure.look.lie_down(&mut c, since), "pas encore chargée");
+        load_rests(&mut scene);
+        assert!(scene.figure.look.lie_down(&mut c, since));
+        let lain = since + Gesture::LieGlitch.frames() + 20;
+        let before = step(&mut scene, &mut c, lain - 1);
+        assert_eq!(scene.figure.look.rest(), Rest::Lying);
+        if scale == 1.0 {
+            let mut zone = scene.render(Some(window), &[before]);
+            let painted = paint_hair(&scene, &c, &mut zone);
+            println!("allongée : {painted} pixels de cheveux");
+            assert!(painted > 1000, "allongée, ses cheveux : {painted}");
+            save(&dir, "caresse-zone-allongee.png", &zone, size);
+        }
+        let plain_before = scene.render(Some(window), &[before]);
+        assert_eq!(scene.figure.look.caress(&mut c, lain), Some(Gesture::LieEyesShut));
+        let (images, pictures) = eyes_shut_row(&mut scene, &mut c, window, lain, plain_before);
+        assert_eq!(images.len(), 1 + 2 + sheets::lie::Strip::LieBlink.count() as usize + 2);
+        if scale == 1.0 {
+            let (sheet, sheet_size) = contact(&images, size, images.len());
+            save(&dir, &format!("{name}.png"), &sheet, sheet_size);
+        } else {
+            let face = (480, 360);
+            let at = |picture: &Picture| {
+                let ((x0, y0), (x1, y1)) = sheets::lie::EYES;
+                let k = picture.rect.size.x / picture_cell_width(picture);
+                let center = picture.rect.min
+                    + Vec2::new((x0 + x1) as f32 / 2.0 + picture_shift(picture), (y0 + y1) as f32 / 2.0) * k;
+                ((center.x - face.0 as f32 / 2.0) as u32, (center.y - face.1 as f32 / 2.0) as u32)
+            };
+            let mut faces = vec![crop(&images[0], size.0, at(&before), face)];
+            for (image, picture) in images[1..].iter().zip(&pictures) {
+                faces.push(crop(image, size.0, at(picture), face));
+            }
+            let (sheet, sheet_size) = contact(&faces, face, faces.len());
+            save(&dir, &format!("{name}.png"), &sheet, sheet_size);
+        }
+    }
+    println!("ses yeux fermés tenus {EYES_SHUT} images ({:.2} s)", f64::from(EYES_SHUT) / 24.0);
+}
+
+/// Une pose pour les va-et-vient sur ses vraies planches : debout, assise, allongée, à une taille
+/// (sa hauteur debout, en pixels d'un écran Retina), sur un écran de MacBook Pro.
+fn stroked(pose: usize, height: f32) -> (Scene, Capri) {
+    use capri_core::look::{Gesture, Rest};
+    let size = (3024, 1964);
+    let mut scene = Scene::new(size, height);
+    let window = Rect::new(Vec2::new(200.0, 1300.0), Vec2::new(2600.0, 600.0));
+    let seat = Vec2::new(1500.0, window.min.y);
+    let c = match pose {
+        0 => {
+            let mut c = capri(&scene.figure, size, Vec2::new(1500.0, 1500.0));
+            step(&mut scene, &mut c, 10);
+            c
+        }
+        1 => {
+            let mut c = perched(&mut scene, window, seat, 0);
+            step(&mut scene, &mut c, sheets::arriving().len() + 10);
+            c
+        }
+        _ => {
+            scene.figure.offer_rests(crate::figure::Rests { lying: assets::rest::lying(), sleeping: None });
+            scene.figure.look.set_room_to_lie(true);
+            let mut c = perched(&mut scene, window, seat, 0);
+            let since = sheets::arriving().len() + 10;
+            step(&mut scene, &mut c, since);
+            assert!(!scene.figure.look.lie_down(&mut c, since));
+            load_rests(&mut scene);
+            assert!(scene.figure.look.lie_down(&mut c, since));
+            step(&mut scene, &mut c, since + Gesture::LieGlitch.frames() + 2);
+            assert_eq!(scene.figure.look.rest(), Rest::Lying);
+            c
+        }
+    };
+    (scene, c)
+}
+
+/// Ses cheveux, mesurés par le vrai code (`Look::on_hair`) : leur milieu, leur demi-largeur à mi-hauteur
+/// de leur bande, et la hauteur de leur bande.
+fn hair_band(scene: &Scene, c: &Capri) -> (Vec2, f32, f32) {
+    let look = &scene.figure.look;
+    let rect = look.picture(c).rect;
+    let on = |x: f32, y: f32| look.on_hair(c, Vec2::new(x, y));
+    // sa bande, de haut en bas, là où ses cheveux sont les plus larges
+    let rows: Vec<f32> = (0..rect.size.y as i32).map(|dy| rect.min.y + dy as f32).collect();
+    let width_at = |y: f32| (0..rect.size.x as i32).filter(|&dx| on(rect.min.x + dx as f32, y)).count();
+    let hair_rows: Vec<f32> = rows.iter().copied().filter(|&y| width_at(y) > 0).collect();
+    let (top, bottom) = (hair_rows[0], hair_rows[hair_rows.len() - 1]);
+    let y = (top + bottom) / 2.0;
+    let xs: Vec<f32> =
+        (0..rect.size.x as i32).map(|dx| rect.min.x + dx as f32).filter(|&x| on(x, y)).collect();
+    let (left, right) = (xs[0], xs[xs.len() - 1]);
+    (Vec2::new((left + right) / 2.0, y), (right - left) / 2.0, bottom - top)
+}
+
+/// Un geste du curseur, échantillonné `hz` fois par seconde pendant `seconds`, à partir de l'image
+/// `from` : sa place à chaque instant (`path`). Elle vit pendant ce temps (son flottement, sa boucle).
+/// Rend l'instant où une caresse est reconnue, s'il y en a une (le vrai code de l'app).
+fn feel_path(
+    scene: &mut Scene,
+    c: &mut Capri,
+    from: u64,
+    hz: f64,
+    seconds: f64,
+    path: impl Fn(f64) -> Vec2,
+) -> Option<f64> {
+    let mut strokes = capri_core::caress::Strokes::new();
+    let start = from as f64 / 24.0;
+    let samples = (seconds * hz) as u32;
+    for i in 0..=samples {
+        let t = f64::from(i) / hz;
+        let now = start + t;
+        let frame = (now * 24.0) as u64;
+        c.step(1.0 / hz as f32, frame);
+        scene.figure.look.update(c, frame, false, false);
+        let look = &scene.figure.look;
+        let spot = look.hair_spot(c, path(t));
+        if strokes.step(now, spot, false, look.stature().height) {
+            return Some(t);
+        }
+    }
+    None
+}
+
+/// Des va-et-vient sur ses vraies planches, par le vrai code de l'app (`Look::hair_spot`,
+/// `capri_core::caress`), sans rien dessiner : dans ses trois poses, à 40 %, 100 % et 140 % de sa
+/// taille, la boucle lue 24, 60 et 120 fois par seconde. Une caresse au milieu de ses cheveux, de 0,15 à
+/// 1 s par passage, d'une demi à deux fois la demi-largeur de ses cheveux de chaque côté, avec une
+/// ondulation verticale (un quart de leur bande) : toujours reconnue. Lire des lignes de texte derrière
+/// elle (300 pt/s, toute la largeur de l'écran, lignes espacées de 20 pt), secouer la souris (±250 pt,
+/// 0,1 s par passage), la traverser deux ou trois fois de suite, un tremblement de ±3 px posé sur ses
+/// cheveux, un glissé lent, la contourner : jamais.
+#[test]
+#[ignore = "lit les vraies planches (CAPRI_ASSETS) et les confie à la vraie carte graphique"]
+fn caress_sweeps_on_her_real_sheets() {
+    let _shared = together();
+    use std::f64::consts::PI;
+    let poses = ["debout", "assise", "allongée"];
+    let (mut missed, mut false_positives, mut tried) = (Vec::new(), Vec::new(), 0);
+    for (pose, name) in poses.iter().enumerate() {
+        for scale in [0.4f32, 1.0, 1.4] {
+            let height = HEIGHT * scale;
+            let (mut scene, mut c) = stroked(pose, height);
+            let (center, half, band) = hair_band(&scene, &c);
+            let pt = height / 300.0; // pixels par point
+            println!(
+                "{name} à {scale} : ses cheveux, milieu {center:?}, demi-largeur {half} px, bande {band} px"
+            );
+            let mut frame = 400;
+            for hz in [24.0, 60.0, 120.0] {
+                for each in [0.15, 0.25, 0.5, 0.75, 1.0] {
+                    for times in [0.5f32, 1.0, 1.5, 2.0] {
+                        tried += 1;
+                        let amplitude = half * times;
+                        let found = feel_path(&mut scene, &mut c, frame, hz, each * 7.0, |t| {
+                            let x = (PI * t / each - PI / 2.0).sin() as f32;
+                            let y = (2.0 * PI * t / (each * 2.6)).sin() as f32;
+                            center + Vec2::new(amplitude * x, band / 4.0 * y)
+                        });
+                        frame += (each * 7.0 * 24.0) as u64 + 24 * 25;
+                        if found.is_none() {
+                            missed.push(format!("{name} {scale} {hz} Hz {each} s ×{times}"));
+                        }
+                    }
+                }
+                // ce qui ne doit jamais compter
+                let rect = scene.figure.look.picture(&c).rect;
+                let mut never = |what: &str, seconds: f64, path: &dyn Fn(f64) -> Vec2| {
+                    if feel_path(&mut scene, &mut c, frame, hz, seconds, path).is_some() {
+                        false_positives.push(format!("{name} {scale} {hz} Hz : {what}"));
+                    }
+                    frame += (seconds * 24.0) as u64 + 24 * 25;
+                };
+                // lire : des lignes sur toute la largeur de l'écran, l'une après l'autre en sens inverse
+                let (screen, speed, gap) = (3024.0f32, 300.0 * pt, 20.0 * pt);
+                let line_time = f64::from(screen / speed);
+                let lines = (band * 3.0 / gap).ceil() as i32 + 2;
+                let top = center.y - band * 1.5;
+                never("lire", line_time * f64::from(lines), &|t| {
+                    let line = (t / line_time).floor();
+                    let along = ((t - line * line_time) / line_time) as f32 * screen;
+                    let x = if (line as i64) % 2 == 0 { along } else { screen - along };
+                    Vec2::new(x, top + gap * line as f32)
+                });
+                // secouer la souris, à plusieurs phases
+                for phase in [0.0, 0.3, 0.7] {
+                    never("secouer", 3.0, &|t| {
+                        let x = (PI * (t + phase * 0.1) / 0.1).sin() as f32;
+                        center + Vec2::new(250.0 * pt * x, 0.0)
+                    });
+                }
+                // la traverser deux ou trois fois de suite, bien au-delà de ses cheveux
+                for (crossings, each) in [(2.0, 0.4), (3.0, 0.6), (3.0, 1.0)] {
+                    let reach = half + 0.6 * height;
+                    never("traverser", crossings * each, &|t| {
+                        let x = (PI * t / each - PI / 2.0).sin() as f32;
+                        center + Vec2::new(reach * x, 0.0)
+                    });
+                }
+                // trembler de ±3 px, posé sur ses cheveux
+                never("trembler", 5.0, &|t| {
+                    let x = if ((t * hz) as i64) % 2 == 0 { 3.0 } else { -3.0 };
+                    center + Vec2::new(x, 0.0)
+                });
+                // un glissé lent, d'un bout à l'autre
+                never("un glissé lent", 6.0, &|t| center + Vec2::new(-half * 3.0 + half * t as f32, 0.0));
+                // la contourner : un grand ovale autour d'elle
+                let middle = rect.min + rect.size * 0.5;
+                never("la contourner", 6.0, &|t| {
+                    let a = 2.0 * PI * t / 3.0;
+                    middle
+                        + Vec2::new(
+                            (rect.size.x * 0.5 + 40.0 * pt) * a.cos() as f32,
+                            (rect.size.y * 0.5 + 40.0 * pt) * a.sin() as f32,
+                        )
+                });
+            }
+        }
+    }
+    println!("{tried} caresses essayées, {} manquées : {missed:?}", missed.len());
+    println!("faux positifs : {false_positives:?}");
+    assert!(missed.is_empty() && false_positives.is_empty());
+}
+
+/// La largeur de la case de son dessin assis ou allongé, en pixels de ses planches.
+fn picture_cell_width(picture: &Picture) -> f32 {
+    match picture.drawing {
+        Drawing::Perch(cell) => cell.strip.cell().0 as f32,
+        Drawing::Lie(cell) => cell.strip.cell().0 as f32,
+        _ => picture.rect.size.x,
+    }
+}
+
+/// Dans une case large, son dessin est décalé de côté : de combien, en pixels de ses planches.
+fn picture_shift(picture: &Picture) -> f32 {
+    match picture.drawing {
+        Drawing::Perch(cell) if cell.strip.cell().0 == sheets::WIDE => sheets::WIDE_SHIFT as f32,
+        Drawing::Lie(cell) if cell.strip.cell().0 == sheets::lie::WIDE => sheets::lie::WIDE_SHIFT as f32,
+        _ => 0.0,
     }
 }
 

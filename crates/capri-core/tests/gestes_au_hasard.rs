@@ -87,6 +87,13 @@
 //!   point tenu reste sous le curseur, son corps ne bouge pas plus que se redresser ne l'impose, ni ne
 //!   sort plus de l'écran que de cela ; et, rien ne la bousculant pendant une seconde et quart, son
 //!   élan est retombé : son inclinaison est celle de son balancement ;
+//! - on la caresse (le lot 15 : des va-et-vient du curseur sur ses cheveux, tirés au hasard parmi ses
+//!   gestes, de toutes sortes : assez, trop peu de passages, un tremblement, un passage, coupés par
+//!   un appui ou une prise ; reconnus comme l'app, `Running::caress`) : elle ne réagit que libre,
+//!   éveillée, ni tenue, ni cachée, ni guettant, ni sur la musique assise, jamais deux gestes à la
+//!   fois, jamais plus d'une fois en vingt secondes, sa réaction finit toujours (ses yeux fermés :
+//!   seulement son clignement, sur son bord), endormie elle dort encore ; une prise pendant un
+//!   va-et-vient réussit toujours ;
 //! - la même graine donne la même vie.
 //!
 //! Sans écran ni bruit ; une trentaine de secondes en version de débogage (une vingtaine avant son
@@ -96,12 +103,13 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
 use capri_core::body::{GLIDE, Tilt, Tilting};
+use capri_core::caress::{self, Felt, Touch, Touched};
 use capri_core::input::{Hand, Let};
 use capri_core::intro::glitch::{AWAY, HIT};
 use capri_core::intro::{self, Act, After, End, Entry, Part, Play, Suite};
 use capri_core::look::{
-    Drawing, Gesture, JOLT_EVERY, LONGEST_GESTURE, LieMasks, Look, Moves, NapMasks, PerchMasks, Rest,
-    Unsettled, Wants, Wardrobe, Way,
+    CARESS_EVERY, Drawing, Gesture, JOLT_EVERY, LONGEST_GESTURE, LieMasks, Look, Moves, NapMasks, PerchMasks,
+    Rest, Unsettled, Wants, Wardrobe, Way,
 };
 use capri_core::perch::{self, LurkStature, Seen, Stature, Support};
 use capri_core::roam::{
@@ -598,6 +606,71 @@ struct Tally {
     flight_cut_most: f32,
     grabbed_tilted: usize,
     settled_checks: usize,
+    /// On la caresse (le lot 15) : des va-et-vient commencés ; des pas où le curseur était sur ses
+    /// cheveux ; des caresses reconnues, et ce qu'elle en a fait (elle sourit, ferme les yeux assise,
+    /// allongée ; rien, dont endormie) ; des prises pendant un va-et-vient.
+    strokings: usize,
+    hair_steps: usize,
+    caresses: usize,
+    caress_grins: usize,
+    caress_seated: usize,
+    caress_lying: usize,
+    caress_refused: usize,
+    caress_asleep: usize,
+    grabbed_stroking: usize,
+    /// L'état des boutons du système demandé (pendant un va-et-vient), dont pendant un glissé commencé
+    /// ailleurs ; les lignes du journal.
+    buttons_asked: usize,
+    dragged_elsewhere: usize,
+    journal_lines: usize,
+}
+
+/// Un va-et-vient du curseur sur ses cheveux (le lot 15), à partir de l'instant `from` : `passages`
+/// passages de `each` secondes, de `amplitude` de chaque côté du milieu de ses cheveux (suivi à chaque
+/// pas, là où elle est dessinée) ; `crossing` : un passage, puis le curseur s'en va.
+struct Stroking {
+    from: f64,
+    each: f64,
+    passages: u32,
+    amplitude: f32,
+    crossing: bool,
+}
+
+impl Stroking {
+    fn until(&self) -> f64 {
+        self.from + self.each * f64::from(self.passages)
+    }
+
+    /// Où est le curseur à l'instant `now`, de part et d'autre de `hair`.
+    fn at(&self, now: f64, hair: Vec2) -> Vec2 {
+        let phase = ((now - self.from) / self.each).max(0.0);
+        let k = phase.floor();
+        let f = (phase - k) as f32;
+        let s = if (k as u64).is_multiple_of(2) { -1.0 + 2.0 * f } else { 1.0 - 2.0 * f };
+        hair + Vec2::new(self.amplitude * s, 0.0)
+    }
+}
+
+/// Le milieu de ses cheveux, là où elle est dessinée (penchée comme elle) : au-dessus du haut de ses
+/// yeux dans son dessin (ses masques d'essai sont pleins : toute sa case) ; `None` sur un dessin sans
+/// yeux mesurés.
+fn hair_point(look: &Look, capri: &Capri) -> Option<Vec2> {
+    if look.is_gone() {
+        return None;
+    }
+    let picture = look.picture(capri);
+    let (u, line) = match picture.drawing {
+        Drawing::Stand(_) => (0.5, stand::EYES.0.1 as f32 / sheets::CELL_HEIGHT as f32),
+        Drawing::Perch(_) => (0.5, sheets::EYES.0.1 as f32 / sheets::CELL_HEIGHT as f32),
+        Drawing::Lie(_) => (0.35, lie::EYES.0.1 as f32 / lie::CELL_HEIGHT as f32),
+        _ => return None,
+    };
+    let p = picture.rect.min + Vec2::new(picture.rect.size.x * u, picture.rect.size.y * line * 0.5);
+    Some(match (picture.lean, picture.tilt) {
+        (Some(lean), _) => lean.turned(p),
+        (None, Some(tilt)) => tilt.turned(p),
+        (None, None) => p,
+    })
 }
 
 /// Une entrée est-elle possible avec ses planches ?
@@ -663,9 +736,15 @@ fn act_index(act: Act) -> usize {
     Act::ALL.iter().position(|&each| each == act).unwrap_or(0)
 }
 
-/// Une vie : `seed` pour ses gestes et sa vie. Rend une empreinte de ce qui s'est passé, ou ce
-/// qui n'a pas tenu.
-fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result<u64, String> {
+/// Une vie : `seed` pour ses gestes et sa vie ; `caresses` : on la caresse aussi (le lot 15 : des
+/// va-et-vient du curseur sur ses cheveux, mêlés à ses gestes ; sans eux, chaque vie est exactement
+/// celle d'avant le lot). Rend une empreinte de ce qui s'est passé, ou ce qui n'a pas tenu.
+fn live(
+    seed: u64,
+    dressed: (bool, bool, bool, u8),
+    caresses: bool,
+    tally: &mut Tally,
+) -> Result<u64, String> {
     let mut dice = Dice(Rng::new(seed.wrapping_mul(0x2545_f491_4f6c_dd1d) ^ 0x5eed));
     let mut look = Look::new(wardrobe(dressed), HEIGHTS[2]);
     let rests = dressed.3;
@@ -746,6 +825,16 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
     let mut waiting_since: Option<f64> = None;
     let mut last_come: Option<f64> = None;
     let mut last_jolt: Option<u64> = None;
+    // on la caresse : le va-et-vient en cours, sa reconnaissance (comme l'app), sa dernière réaction,
+    // un hasard à part pour ses va-et-vient, et un appui commencé pendant l'un d'eux
+    let mut stroking: Option<Stroking> = None;
+    let mut touch = Touch::new();
+    // un glissé commencé dans une autre app pendant le va-et-vient en cours (le système dit un bouton
+    // enfoncé ; l'app n'en sait rien d'elle-même)
+    let mut dragging_elsewhere = false;
+    let mut last_caress: Option<u64> = None;
+    let mut feel = Dice(Rng::new(seed ^ 0x00ca_7e55));
+    let mut pressed_stroking = false;
     let mut frame = 0u64;
     capri.step(0.0, frame);
     // une vie commence par la suite de l'intro : le film, quand ses images sont là (deux vies sur
@@ -1036,6 +1125,67 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
             desk.cursor = Some(on_screen(at));
             tally.approached += 1;
         }
+        // un va-et-vient du curseur sur ses cheveux (le lot 15), de toutes sortes : assez de passages,
+        // trop peu, un tremblement, un passage qui traverse ; un à la fois, pas pendant qu'on la tient
+        // ni pendant un appui
+        if caresses
+            && stroking.is_none()
+            && !calm
+            && !hidden
+            && pressing.is_none()
+            && !capri.is_held()
+            && look.is_here()
+            && hair_point(&look, &capri).is_some()
+            // (plus souvent sur son bord, où elle est moins souvent libre : la musique, ses éclats ;
+            // et plus encore allongée ou endormie, plus rares)
+            && feel.chance(match look.rest() {
+                Rest::Lying | Rest::Asleep { .. } => 3,
+                _ if look.is_seated(&capri) => 6,
+                _ => 30,
+            })
+        {
+            // des passages de 0,6 à 3 demi-tours de long de chaque côté : sur ses cheveux, ou au-delà, dans
+            // la marge autour d'eux
+            let turn = caress::TURN * look.stature().height;
+            let each = f64::from(feel.between(0.2, 1.0));
+            let (passages, amplitude, crossing) = match feel.below(6) {
+                0..=2 => (5 + feel.below(6) as u32, turn * feel.between(0.6, 3.0), false),
+                3 => (1 + feel.below(3) as u32, turn * feel.between(0.6, 3.0), false),
+                4 => (12, turn * feel.between(0.05, 0.4), false),
+                _ => (1, turn * feel.between(0.6, 3.0), true),
+            };
+            dragging_elsewhere = feel.chance(8);
+            stroking = Some(Stroking { from: now, each, passages, amplitude, crossing });
+            tally.strokings += 1;
+            story.push(format!("{frame} : un va-et-vient ({passages} passages, {amplitude} px)"));
+        }
+        if let Some(session) = &stroking {
+            if now >= session.until() || hidden || capri.is_held() {
+                // il traverse, puis s'en va
+                if session.crossing {
+                    desk.cursor = Some(Vec2::new(feel.between(0.0, 3024.0), feel.between(0.0, 1964.0)));
+                }
+                stroking = None;
+                dragging_elsewhere = false;
+            } else if let Some(hair) = hair_point(&look, &capri) {
+                desk.cursor = Some(on_screen(session.at(now, hair)));
+                // un appui pendant le va-et-vient : le plus souvent une prise (tenu plus longtemps qu'un
+                // clic), parfois un clic
+                if pressing.is_none()
+                    && feel.chance(25)
+                    && let Some(cursor) = desk.cursor
+                    && look.is_over(&capri, cursor)
+                {
+                    hand.press(cursor, now);
+                    touch.press();
+                    pressed_stroking = true;
+                    let held_for = if feel.chance(4) { 0.0 } else { 0.4 };
+                    pressing = Some((now + held_for, Vec2::ZERO));
+                    stroking = None;
+                    story.push(format!("{frame} : un appui pendant un va-et-vient"));
+                }
+            }
+        }
         // « S'asseoir sur les fenêtres » (`App::toggle_perch` : `perch_view::set_enabled`, puis
         // `roam_view::touched`)
         if !calm && dice.chance(500) {
@@ -1216,6 +1366,9 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
             let cursor = on_screen(shown.min + shown.size * 0.5);
             if look.is_over(&capri, cursor) {
                 hand.press(cursor, now);
+                // un appui sur elle (`handle_overlay`) : une caresse en cours ne compte plus
+                touch.press();
+                stroking = None;
                 desk.cursor = Some(cursor);
                 let drift = if dice.chance(3) { 12.0 } else { 1.0 };
                 let drift = Vec2::new(dice.between(-drift, drift), dice.between(-drift, drift));
@@ -1233,6 +1386,7 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
                 desk.cursor = desk.cursor.map(|c| on_screen(c + drift));
             } else {
                 pressing = None;
+                touch.press();
                 let held = capri.is_held();
                 let gesture = look.gesture();
                 match hand.release(desk.cursor, now, SLOP, held) {
@@ -1283,6 +1437,7 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
                                 &story,
                             );
                         }
+                        tally.grabbed_stroking += usize::from(caught && pressed_stroking);
                         if caught {
                             story.push(format!("{frame} : prise et lâchée au même passage"));
                             tilt_reset = true;
@@ -1306,6 +1461,7 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
                         }
                     }
                 }
+                pressed_stroking = false;
                 if capri.is_held() && !hand.is_letting_go() {
                     return fail(format!("image {frame} : relâchée, et toujours tenue"), &story);
                 }
@@ -1348,6 +1504,7 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
                     tally.stuck += 1;
                     story.push(format!("{frame} : relâchement perdu"));
                 } else {
+                    touch.press();
                     match hand.release(desk.cursor, now + 0.03, SLOP, true) {
                         Let::Go => capri.release(now + 0.03),
                         other => return fail(format!("image {frame} : lâchée, et {other:?}"), &story),
@@ -1451,6 +1608,8 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
             if over && !caught {
                 return fail(format!("image {frame} : le curseur sur elle, et pas prise"), &story);
             }
+            // un appui commencé pendant un va-et-vient, devenu une prise : elle est prise
+            tally.grabbed_stroking += usize::from(caught && std::mem::take(&mut pressed_stroking));
             if caught {
                 story.push(format!("{frame} : attrapée"));
                 tilt_reset = true;
@@ -1480,8 +1639,12 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
             let seen = look.visible(&capri);
             let at = seen.min + seen.size * 0.5;
             if look.is_over(&capri, at) {
+                touch.press();
                 let grab = capri_core::input::Grab { at, since: now, trail: Vec::new() };
                 let held = held_point(&look, &capri, &grab);
+                // (encore sur son côté : « S'asseoir sur les fenêtres » décochée entre deux pas l'en a
+                // peut-être déjà ôtée, debout, entière, avant que son pas ne le voie)
+                let on_her_side = capri.lurking().is_some();
                 if !look.hold(&mut capri, &grab) {
                     return fail(format!("image {frame} : sur elle en se retirant, et pas prise"), &story);
                 }
@@ -1490,7 +1653,7 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
                 {
                     return fail(format!("image {frame} : en se retirant, {what}"), &story);
                 }
-                if held.is_none() {
+                if held.is_none() && on_her_side {
                     return fail(format!("image {frame} : en se retirant, pas penchée"), &story);
                 }
                 last_out = None;
@@ -1701,6 +1864,105 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
                     format!("image {frame} : elle marche à reculons ({feet_before} → {feet})"),
                     &story,
                 );
+            }
+        }
+        // on la caresse (`Running::caress`, après son dessin, avant Claude Code) : le curseur de ce pas,
+        // sur ses cheveux ou non, un bouton enfoncé d'après la main
+        tally.hair_steps += usize::from(desk.cursor.is_some_and(|cursor| look.on_hair(&capri, cursor)));
+        let held_now = hand.is_pressing() || capri.is_held();
+        let (rest, gesture, seated) = (look.rest(), look.gesture(), look.is_seated(&capri));
+        let free = look.is_here()
+            && !carried(&capri)
+            && !talking
+            && !look.is_walking(&capri)
+            && capri.lurking().is_none()
+            && gesture.is_none();
+        // (l'état des boutons du système : jamais demandé hors d'un va-et-vient en cours)
+        let stroking_before = touch.stroking();
+        let mut consulted = false;
+        let touched = if caresses {
+            let buttons = || {
+                consulted = true;
+                dragging_elsewhere
+            };
+            touch.step(&mut look, &mut capri, desk.cursor, held_now, buttons, now, frame)
+        } else {
+            Touched { felt: Felt::Nothing, journal: None }
+        };
+        if consulted && !stroking_before {
+            return fail(format!("image {frame} : l'état des boutons demandé hors d'un va-et-vient"), &story);
+        }
+        tally.buttons_asked += usize::from(consulted);
+        tally.dragged_elsewhere += usize::from(consulted && dragging_elsewhere);
+        if dragging_elsewhere && touched.felt != Felt::Nothing {
+            return fail(format!("image {frame} : caressée pendant un glissé commencé ailleurs"), &story);
+        }
+        // le journal : quand elle commence vraiment à y répondre, sa réaction, sans un chiffre
+        if let Some(line) = touched.journal {
+            tally.journal_lines += 1;
+            let started = match look.gesture() {
+                Some(Gesture::Grin) => line == "caressée : elle sourit",
+                Some(Gesture::PerchEyesShut | Gesture::LieEyesShut) => {
+                    line == "caressée : elle ferme les yeux"
+                }
+                _ => false,
+            };
+            if !started || line.chars().any(|c| c.is_ascii_digit()) {
+                return fail(
+                    format!("image {frame} : « {line} » au journal, et {:?}", look.gesture()),
+                    &story,
+                );
+            }
+        }
+        let felt = touched.felt;
+        if felt != Felt::Nothing {
+            tally.caresses += 1;
+            match felt {
+                Felt::Answered(played) => {
+                    story.push(format!("{frame} : caressée, {}", played.describe()));
+                    // libre, éveillée, jamais deux fois en vingt secondes ; ce qu'elle joue selon sa pose
+                    let awake = matches!(rest, Rest::Awake | Rest::Lying);
+                    let often = last_caress.is_some_and(|at| frame < at + CARESS_EVERY);
+                    let fits = match played {
+                        Gesture::Grin => !seated && rest == Rest::Awake,
+                        Gesture::PerchEyesShut => seated && rest == Rest::Awake && !music_on,
+                        Gesture::LieEyesShut => rest == Rest::Lying,
+                        _ => false,
+                    };
+                    // debout, elle sourit tout de suite ; assise ou allongée, ses yeux se fermeront
+                    let promised = match played {
+                        Gesture::Grin => look.gesture() == Some(played),
+                        _ => look.eyes_shut_due().map(|(gesture, _)| gesture) == Some(played),
+                    };
+                    if !free || !awake || often || !fits || hidden || !promised {
+                        return fail(
+                            format!(
+                                "image {frame} : caressée, {played:?} (libre {free}, {rest:?}, assise {seated}, \
+                                 musique {music_on}, dernière {last_caress:?})"
+                            ),
+                            &story,
+                        );
+                    }
+                    match played {
+                        Gesture::Grin => tally.caress_grins += 1,
+                        Gesture::PerchEyesShut => tally.caress_seated += 1,
+                        _ => tally.caress_lying += 1,
+                    }
+                    last_caress = Some(frame);
+                }
+                Felt::Unanswered | Felt::Nothing => {
+                    tally.caress_refused += 1;
+                    if look.gesture() != gesture {
+                        return fail(format!("image {frame} : caressée sans réagir, et un geste"), &story);
+                    }
+                }
+            }
+            // endormie : elle dort encore
+            if matches!(rest, Rest::Asleep { .. }) {
+                tally.caress_asleep += 1;
+                if look.rest() != rest {
+                    return fail(format!("image {frame} : caressée, réveillée ({:?})", look.rest()), &story);
+                }
             }
         }
         let hovered = desk.cursor.is_some_and(|cursor| look.is_over(&capri, cursor));
@@ -2290,9 +2552,13 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
                     // place
                     let fair = match why {
                         // (déjà en chemin au même pas, si Claude Code l'a fait venir près du curseur)
+                        // (ou son bord parti sous elle allongée à ce pas, vu avant sa vie : « Changer de
+                        // place » au même pas l'a peut-être déjà posée ailleurs, d'un coup sans ses
+                        // planches de vie)
                         Unsettled::LedgeGone => {
-                            (!look.is_away() || look.is_traveling())
-                                && (capri.perched().is_none() || !look.is_seated(&capri))
+                            ((!look.is_away() || look.is_traveling())
+                                && (capri.perched().is_none() || !look.is_seated(&capri)))
+                                || (place_lost && lying_before)
                         }
                         Unsettled::NoRoom => !room,
                         Unsettled::Undressed => !look.dressed().lying,
@@ -2634,6 +2900,15 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
         }
         if look.gesture() == Some(Gesture::Jolt) && shown.jolt.is_none() {
             return fail(format!("image {frame} : elle encaisse, et rien ne se voit"), &story);
+        }
+        // caressée, ses yeux fermés : son clignement de sa pose, sur son bord, rien d'autre
+        let closing = match shown.drawing {
+            Drawing::Perch(cell) => cell.strip == sheets::Strip::PerchBlink,
+            Drawing::Lie(cell) => cell.strip == lie::Strip::LieBlink,
+            _ => false,
+        };
+        if look.gesture().is_some_and(Gesture::shuts_her_eyes) && !closing {
+            return fail(format!("image {frame} : les yeux fermés, et dessinée {shown:?}"), &story);
         }
         // tant qu'elle attend avec Claude Code
         tally.staying_steps += usize::from(matches!(roamer.venue(), Venue::Staying { .. }));
@@ -3278,7 +3553,7 @@ fn random_gestures_never_leave_her_stuck_hidden_or_off_her_edge() {
         let mut tally = Tally::default();
         let before = failures.len();
         for seed in 0..SEEDS {
-            if let Err(what) = live(seed, wardrobe, &mut tally) {
+            if let Err(what) = live(seed, wardrobe, false, &mut tally) {
                 failures.push(format!("graine {seed}, garde-robe {wardrobe:?} : {what}"));
             }
         }
@@ -3560,12 +3835,93 @@ fn random_gestures_never_leave_her_stuck_hidden_or_off_her_edge() {
     );
 }
 
+/// Combien de vies par garde-robe où on la caresse aussi.
+const CARESSED_SEEDS: u64 = 100;
+
+/// On la caresse (le lot 15), mêlé à tous ses gestes : les mêmes vérifications que plus haut, vie par
+/// vie, et ce que ses caresses ont exercé. (Les vies d'avant le lot restent celles d'avant, à l'identique,
+/// avec leurs seuils mesurés : celles-ci en sont d'autres.)
+#[test]
+fn random_caresses_among_her_gestures_never_break_a_rule() {
+    let mut failures = Vec::new();
+    let mut total = Tally::default();
+    for wardrobe in WARDROBES {
+        let mut tally = Tally::default();
+        let before = failures.len();
+        for seed in 0..CARESSED_SEEDS {
+            if let Err(what) = live(seed, wardrobe, true, &mut tally) {
+                failures.push(format!("graine {seed}, garde-robe {wardrobe:?}, caressée : {what}"));
+            }
+        }
+        println!(
+            "{wardrobe:?} : {} va-et-vient, {} pas sur ses cheveux, {} caresses ({} sourires, {} assise, {} allongée, {} sans réaction, dont {} endormie), {} prises pendant un va-et-vient ; son élan en vol près d'un bord : {}°",
+            tally.strokings,
+            tally.hair_steps,
+            tally.caresses,
+            tally.caress_grins,
+            tally.caress_seated,
+            tally.caress_lying,
+            tally.caress_refused,
+            tally.caress_asleep,
+            tally.grabbed_stroking,
+            tally.flight_cut_most
+        );
+        for failure in failures[before..].iter().take(4) {
+            println!("{failure}");
+        }
+        assert!(failures.is_empty(), "{} vies en échec ; voir plus haut", failures.len());
+        let (stand_sheets, perch_sheets, _, moves) = wardrobe;
+        let on = |bit: u8| moves & (1 << bit) != 0;
+        // ses cheveux : sur sa pose debout ou assise (son dessin d'avant n'a pas de cheveux mesurés) ;
+        // des caresses reconnues, la moitié environ pendant qu'on se parle (sans réaction)
+        if stand_sheets || perch_sheets {
+            assert!(
+                tally.strokings > 150
+                    && tally.hair_steps > 1500
+                    && tally.caresses > 15
+                    && tally.caress_refused > 5
+                    && tally.grabbed_stroking > 30,
+                "{wardrobe:?} : {tally:?}"
+            );
+        } else {
+            assert!(tally.strokings + tally.caresses == 0, "{wardrobe:?} : {tally:?}");
+        }
+        // chaque réaction, avec ses planches ; jamais sans : elle sourit debout (sa planche de sourire),
+        // ferme les yeux assise (sa pose assise), allongée (sa pose allongée)
+        let grins = stand_sheets && on(3);
+        let lying = perch_sheets && on(6);
+        assert!(!grins || tally.caress_grins > 30, "{wardrobe:?} : {tally:?}");
+        assert!(grins || tally.caress_grins == 0, "{wardrobe:?} : {tally:?}");
+        assert!(!perch_sheets || tally.caress_seated > 4, "{wardrobe:?} : {tally:?}");
+        assert!(perch_sheets || tally.caress_seated == 0, "{wardrobe:?} : {tally:?}");
+        assert!(!lying || tally.caress_lying > 0, "{wardrobe:?} : {tally:?}");
+        assert!(lying || tally.caress_lying == 0, "{wardrobe:?} : {tally:?}");
+        // l'état des boutons du système demandé pendant ses va-et-vient, dont pendant des glissés commencés
+        // ailleurs ; ses réactions au journal
+        if stand_sheets || perch_sheets {
+            assert!(
+                tally.buttons_asked > 1000 && tally.dragged_elsewhere > 50 && tally.journal_lines > 0,
+                "{wardrobe:?} : {tally:?}"
+            );
+        }
+        total.caress_lying += tally.caress_lying;
+        total.caress_asleep += tally.caress_asleep;
+        total.caresses += tally.caresses;
+        total.flight_cut_most = total.flight_cut_most.max(tally.flight_cut_most);
+    }
+    println!("en tout : {total:?}");
+    // allongée (11 le 1er décembre 2026), et endormie sans réaction (6), plus rares : en tout
+    assert!(total.caress_lying >= 8 && total.caress_asleep >= 4, "{total:?}");
+}
+
 #[test]
 fn the_same_seed_gives_the_same_life() {
     let mut tally = Tally::default();
     for seed in [3, 17] {
-        let first = live(seed, WARDROBES[0], &mut tally).expect("une vie");
-        assert_eq!(live(seed, WARDROBES[0], &mut tally), Ok(first), "graine {seed}");
+        for caresses in [false, true] {
+            let first = live(seed, WARDROBES[0], caresses, &mut tally).expect("une vie");
+            assert_eq!(live(seed, WARDROBES[0], caresses, &mut tally), Ok(first), "graine {seed}");
+        }
     }
-    assert_ne!(live(3, WARDROBES[0], &mut tally), live(17, WARDROBES[0], &mut tally));
+    assert_ne!(live(3, WARDROBES[0], false, &mut tally), live(17, WARDROBES[0], false, &mut tally));
 }

@@ -128,9 +128,12 @@ part puis corrigé, et passé une fois dans la vraie app par l'essai ignoré `cl
 de Claude Code. Le douzième (elle bouge avec son élan, sans aucun nouveau dessin : lancée, elle
 penche dans le sens de son vol, jusqu'à 10°, et se redresse en ralentissant ; en flottant, elle
 se balance de 0,8° au plus, en poses tenues) est écrit et testé sans écran le 1er décembre 2026,
-relu à part puis corrigé ; pas regardé en mouvement. À écrire ensuite, dans cet ordre : le
-quinzième (la caresser : un va-et-vient de la souris sur ses cheveux la fait sourire) ; le
-septième (se tourner des deux côtés), **en attente d'une décision** : mesuré le 30 novembre 2026, les planches retournées de
+relu à part puis corrigé ; pas regardé en mouvement. Le quinzième (la caresser : un
+va-et-vient de la souris sur ses cheveux, sans cliquer, la fait sourire debout, et fermer les
+yeux un moment assise ou allongée, avec les dessins de son clignement tenus plus longtemps) est
+écrit et testé sans écran le 1er décembre 2026, relu à part puis corrigé ; jamais essayé avec
+une vraie souris. Reste le septième (se tourner des deux côtés), **en attente d'une
+décision** : mesuré le 30 novembre 2026, les planches retournées de
 son artiste ne la montrent pas tournée (affichées telles quelles, elle regarde du même côté, les
 couleurs de ses membres échangées ; ce ne sont pas des miroirs de ses planches ordinaires), elles
 sont faites pour être affichées en miroir, ce que la règle « jamais retournée » interdit
@@ -390,6 +393,33 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   de clic et `Look::visible` suivent l'inclinaison ; prise penchée, elle se redresse autour du
   point tenu, sans saut. Un glitch (téléportation, erreur) se calcule sur son dessin penché,
   son balancement figé avec son tour.
+  Et `caress` : **la caresser** (le lot 15 ; l'idée vient de mochiiwuff/capri-desktop, rien de
+  son code). Le geste, reconnu en code pur (`Strokes`, horloge passée en paramètre) : `SWEEPS`
+  passages alternés (quatre : deux allers et retours) du curseur sur ses cheveux, aucun bouton
+  enfoncé, en `WITHIN` (4,5 s) du premier au dernier ; un passage finit par un demi-tour d'au
+  moins `TURN` et ne compte que s'il a parcouru ses cheveux d'au moins `TRAVEL` (rapportés à sa
+  hauteur debout). Où est le curseur (`Spot`, que donne `Look::hair_spot`) : sur ses cheveux
+  (ce qui l'attrape, au-dessus du haut de ses yeux, dans son dessin redressé : `stand::EYES`,
+  `sheets::EYES`, `lie::EYES` ; allongée, à gauche de sa hanche seulement), autour d'eux, à
+  côté et au-dessus, dans une marge (`MARGIN` autour des boîtes `stand::HAIR`, `sheets::HAIR`,
+  `lie::HAIR`, mesurées), où le geste continue et où le demi-tour peut se faire ; sous la ligne
+  de ses yeux, toléré `OFF_HAIR` ; au-delà de la marge, tout recommence tout de suite (lire
+  une ligne de texte derrière elle, secouer la souris ne la caressent pas). `Touch` porte le
+  tout pour la boucle (`press` : un appui sur elle annule ; `step`, qui rend `Touched` : ce
+  qu'elle a senti et la ligne du journal) et reçoit une fonction pour l'état des boutons du
+  système, appelée seulement pendant un va-et-vient (un glissé commencé dans une autre app ne
+  la caresse pas) ; `Running` et `gestes_au_hasard` appellent ce même code. Sa réaction
+  (`Look::caress`, `CARESS_EVERY` : une par vingt secondes au plus) : debout, son sourire ;
+  assise ou allongée, **ses yeux fermés** (`Gesture::PerchEyesShut`, `LieEyesShut` ;
+  `sheets::shutting`, `lie::shutting`, `CLOSEST` : le dessin le plus fermé de son clignement,
+  mesuré, tenu `EYES_SHUT`, une seconde). **Sans saut de dessin** : elle attend le prochain
+  passage de sa boucle par le dessin où son clignement commence (2,5 s au plus ; le tour
+  suivant si son clignement ordinaire est en cours), son clignement y prend la suite de sa
+  boucle, et sa boucle reprend au dessin d'après (`AFTER_BLINK`) ; le temps de sa boucle est
+  figé pendant la tenue, ses clignements ordinaires et le début de la musique décalés
+  d'autant. Ses yeux fermés à venir sont annulés par un autre geste, une prise, lui parler, la
+  musique, la cacher, s'allonger ou se rasseoir ; la ligne du journal ne s'écrit que quand
+  ils se ferment vraiment (`Look::take_reacted`).
   Et `music` : de la musique joue-t-elle, d'après l'état que les lecteurs connus ont annoncé
   (`PlayerState`, lu de la seule valeur de `STATE_KEY` : trois valeurs exactes, tout le reste vaut
   « ne joue pas ») ; sans délai (une lecture compte tout de suite, une pause l'arrête tout de
@@ -1285,7 +1315,11 @@ une fausse commande `security` placée en tête du `PATH`.
   que droite, `visible` contient son dessin penché, son masque suit l'inclinaison, une prise
   réussit toujours et ne déplace son corps que de ce que le redressement impose, droite dès le
   premier pas en marche, endormie debout, en apparaissant ou en s'effaçant, et son élan
-  toujours retombé après une seconde et quart de calme). Et
+  toujours retombé après une seconde et quart de calme ; et, dans 1 000 vies de plus où on la
+  caresse, glissés commencés ailleurs compris : jamais deux gestes à la fois, sa réaction
+  finit toujours, jamais endormie, tenue, cachée ni quand elle guette, jamais plus d'une par
+  période, une prise pendant un va-et-vient réussit toujours, et un seuil pour chaque
+  réaction). Et
   `cargo test -p capri-core --test rythme` après tout changement de la durée d'un trajet, de
   `look` ou de `roam` : pour des graines fixes, ses places et la durée de chacune de ses haltes
   sont celles d'avant le lot 11 (les instants, eux, ont bougé avec la durée des trajets : une
@@ -1325,10 +1359,30 @@ une fausse commande `security` placée en tête du `PATH`.
   `CAPRI_ASSETS=… cargo test -p capri-app --test claude_l_appelle -- --ignored` (la vraie app,
   ses quatre lieux d'essai, de faux événements par son canal : elle encaisse, elle répond à
   l'appel, et aucun des faux textes n'est dans sa sortie ni dans son journal ; elle apparaît à
-  l'écran une trentaine de secondes et peut se téléporter près du vrai curseur). **Son repos** : tranquille (ni clic, ni prise, ni conversation ;
+  l'écran une trentaine de secondes et peut se téléporter près du vrai curseur). **La
+  caresser** (le lot 15) : un va-et-vient du curseur sur ses cheveux, sans cliquer, la fait
+  sourire debout, et fermer les yeux un moment assise ou allongée. **Aucune permission, aucun
+  réveil de la boucle ni lecture du curseur de plus** : seulement la position que chaque pas
+  lit déjà, et l'état des boutons du système (`desk::mouse_down`, sans permission, que
+  `perch_view` lisait déjà) pendant un va-et-vient seulement. Un clic ou une prise l'emporte
+  et annule. Rien tenue, en vol, pendant qu'on se parle, cachée, en chemin, en glissade,
+  pendant une intro, tant que son bonjour attend, quand elle guette, ni assise sur la
+  musique ; **endormie, une caresse ne la réveille pas**. Pour sa vie, elle compte comme un
+  clic bref (on s'est occupé d'elle), sans réveiller. Une réaction par `CARESS_EVERY` au
+  plus. Le journal n'en dit qu'une ligne quand elle réagit (« caressée : elle sourit »,
+  « caressée : elle ferme les yeux »), jamais une position du curseur. Ses seuils sont des
+  constantes nommées ; après tout changement de la reconnaissance ou de la zone de ses
+  cheveux, sur ses vraies planches :
+  `CAPRI_ASSETS=… CAPRI_PORTRAITS_DIR=… cargo test --release -p capri-app caress -- --ignored`
+  (540 caresses reconnues dans ses trois poses, à trois tailles et trois cadences, aucun des
+  faux positifs essayés, et ses portraits) ; ses yeux fermés sans saut de dessin sont vérifiés
+  par un essai ordinaire d'`assets.rs`, qui se saute sans les images. Limites connues : ses yeux se
+  ferment jusqu'à 2,5 s après la caresse ; un curseur qui zigzague dans une colonne étroite
+  au-dessus d'elle peut la caresser ; jamais essayé avec une vraie souris ni un trackpad.
+  **Son repos** : tranquille (ni clic, ni prise, ni caresse, ni conversation ;
   et, assise, pas de musique : debout, la musique ne change rien, comme toujours), elle s'allonge
   puis s'endort ; s'occuper d'elle la réveille (un clic, une prise, lui parler, Claude Code qui
-  attend une réponse) ; tant qu'elle se repose, elle ne part pas d'elle-même, et « Changer de
+  attend une réponse ; pas une caresse) ; tant qu'elle se repose, elle ne part pas d'elle-même, et « Changer de
   place » la réveille et la fait partir ; jamais plus de `LIE_LONGEST` (une heure) allongée
   d'affilée ; rassise ou réveillée, elle reste là une attente ordinaire. Endormie, elle doit
   coûter moins qu'éveillée (8 dessins par seconde allongée, 6 debout, contre 24). Elle ne

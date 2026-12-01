@@ -98,6 +98,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use banner_view::BannerView;
+use capri_core::caress::Touch;
 use capri_core::input::{CLICK_SLOP, Hand, Let};
 use capri_core::intro::{self, Cut, End, Entry, Missing, Part, Play, Suite};
 use capri_core::look::{Gesture, Look, Picture};
@@ -307,6 +308,9 @@ struct Running {
     /// Le geste qu'elle jouait au pas précédent, et depuis quand, pour n'écrire au journal que
     /// ceux qui commencent.
     gesture: Option<(Gesture, u64)>,
+    /// Une caresse en train de se faire : le curseur en va-et-vient sur ses cheveux, sans bouton
+    /// (`capri_core::caress::Touch`), vu de la seule lecture du curseur que fait chaque pas.
+    touch: Touch,
 }
 
 /// Une intro en cours : sa suite (le film, puis l'entrée ; au lancement, son bonjour l'attend), et
@@ -590,6 +594,7 @@ impl App {
             unsaved_scale: None,
             hand: Hand::new(),
             gesture: None,
+            touch: Touch::new(),
         };
         if let Some(entry) = opening {
             running.begin_intro(entry, true);
@@ -619,6 +624,8 @@ impl App {
                     r.banner.rescaled();
                 }
                 OverlayEvent::Pressed { button, ctrl } => {
+                    // un appui sur elle : une caresse en cours ne compte plus
+                    r.touch.press();
                     // le curseur le plus frais, même si aucun mouvement n'est arrivé depuis
                     r.read_cursor();
                     let on_her = r.cursor.filter(|&c| r.is_over(c));
@@ -642,6 +649,7 @@ impl App {
                     }
                 }
                 OverlayEvent::Released { button } => {
+                    r.touch.press();
                     if button == MouseButton::Left {
                         r.read_cursor();
                         let (now, slop, held) = (r.seconds(), r.click_slop(), r.capri.is_held());
@@ -1459,6 +1467,23 @@ impl Running {
         }
     }
 
+    /// Un pas de la caresse, à l'instant `now` (`capri_core::caress::Touch`) : le curseur lu au début
+    /// de ce pas (aucune lecture de plus), un bouton enfoncé d'après ses propres événements (un appui sur
+    /// elle, une prise), et l'état des boutons du système (`desk::mouse_down`, sans permission), que
+    /// `Touch` ne demande que pendant un va-et-vient, le curseur autour de ses cheveux : un glissé
+    /// commencé dans une autre app ne la caresse pas. Le journal ne dit que sa réaction, jamais où était
+    /// le curseur.
+    fn caress(&mut self, now: f64) {
+        let own = self.hand.is_pressing() || self.capri.is_held();
+        let (look, capri) = (&mut self.figure.look, &mut self.capri);
+        let buttons = capri_platform::desk::mouse_down;
+        let touched = self.touch.step(look, capri, self.cursor, own, buttons, now, self.frame);
+        if let Some(line) = touched.journal {
+            log::info!("{line}");
+            self.overlay.request_redraw();
+        }
+    }
+
     /// Le curseur est-il sur elle (au pixel près, d'après la pose dessinée, avec une petite
     /// marge) ?
     fn is_over(&self, cursor: Vec2) -> bool {
@@ -1564,6 +1589,9 @@ impl Running {
         {
             self.entry_over(End::Played { shown: 0 });
         }
+        // on la caresse : le curseur de ce pas en va-et-vient sur ses cheveux (avant Claude Code :
+        // c'est un geste de l'utilisateur, comme un clic)
+        self.caress(seconds);
         // Claude Code : une commande a échoué, elle encaisse ; il a fini son tour, elle sourit ; il
         // attend une réponse, endormie, elle se réveille (`claude::react`), et sa vie la fait venir
         let calls =

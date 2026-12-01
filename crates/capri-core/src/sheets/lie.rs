@@ -104,6 +104,22 @@ pub const SHOULDER: u32 = 137;
 /// Le clignement remplace, dans la boucle, les dessins 28 à 35 (comptés depuis 0). Mesuré : chaque
 /// case du clignement est la plus proche de ces dessins-là, dans l'ordre.
 pub const BLINK_FROM: u32 = 28;
+/// Ses yeux, dans une case étroite : le masque vert autour de son œil, de (123, 81) à (145, 100)
+/// inclus, dans chaque dessin de sa boucle, de son clignement et de sa parole (mesuré comme assise,
+/// `super::EYES`, autour de sa tête). Au-dessus de leur haut, ses cheveux (pleins des colonnes 9 à 191,
+/// leur halo jusqu'à la 194), et, à droite de sa hanche ([`HIP`]), seulement le halo de son genou replié
+/// (alpha sous 16, deux lignes) : c'est à gauche de sa hanche, au-dessus de ses yeux, qu'on la caresse
+/// (`crate::caress`).
+pub const EYES: ((u32, u32), (u32, u32)) = ((123, 81), (145, 100));
+/// Ses cheveux au-dessus de ses yeux, dans une case étroite : de (9, 5) à (191, 80) inclus, ce qui est
+/// dessiné (alpha au-dessus de 96) au-dessus de [`EYES`] et à gauche de sa hanche ([`HIP`]) dans sa
+/// boucle, son clignement et sa parole. Autour d'eux, une caresse continue (`crate::caress::MARGIN`).
+pub const HAIR: ((u32, u32), (u32, u32)) = ((9, 5), (191, 80));
+/// Le dessin de son clignement ([`Strip::LieBlink`]) où ses yeux sont le plus fermés : le 6. Ses
+/// dessins 1 à 6 ont tous l'œil fermé, à un pixel près ; mesuré comme assise (`super::CLOSEST`) : sa
+/// paupière couvre 103 des 112 pixels de son œil au dessin 6, 102 aux dessins 1 à 5, 6 et 4 aux
+/// dessins 0 et 7. Caressée, elle ferme les yeux jusqu'à lui, et le tient ([`shutting`]).
+pub const CLOSEST: u32 = 6;
 /// Son sommeil : un dessin sur tant, chacun tenu autant d'images (voir le module).
 pub const SLEEP_STEP: u32 = 3;
 pub const SLEEP_HOLD: u32 = 3;
@@ -259,6 +275,18 @@ pub fn talking() -> Sheet<Cell> {
     looped(Strip::LieTalk, Strip::LieTalk.step(), LOOP_HOLD, None)
 }
 
+/// Caressée, allongée, elle ferme les yeux un moment : son clignement ([`Strip::LieBlink`]) joué
+/// jusqu'à son dessin le plus fermé ([`CLOSEST`]), chacun tenu une image comme dans sa boucle
+/// ([`LOOP_HOLD`]), celui-là tenu `hold` images, puis le reste, qui les rouvre ; sa boucle reprend
+/// ensuite au dessin 36 (`super::AFTER_BLINK`). Comme assise (`super::shutting`).
+pub fn shutting(hold: u32) -> Sheet<Cell> {
+    let strip = Strip::LieBlink;
+    let keys: Vec<(Cell, u32)> = (0..strip.count())
+        .map(|index| (Cell { strip, index }, if index == CLOSEST { hold } else { LOOP_HOLD }))
+        .collect();
+    Sheet::new(&keys)
+}
+
 /// Elle dort, allongée : un dessin sur trois, tenu trois images (60 images, 2,5 s par tour).
 pub fn sleeping() -> Sheet<Cell> {
     looped(Strip::LieSleep, SLEEP_STEP, SLEEP_HOLD, None)
@@ -405,5 +433,25 @@ mod tests {
         // tout tient dans la case ; son torse, de l'épaule à la hanche, à gauche du point posé
         const { assert!(TOP < SEAT_Y && SEAT_Y < BOTTOM && BOTTOM <= CELL_HEIGHT && SPAN.1 <= NARROW) };
         const { assert!((SHOULDER as f32) < HIP && HIP < SEAT_X && SEAT_X < SPAN.1 as f32) };
+    }
+
+    /// Caressée, elle ferme les yeux : chacun des dessins de son clignement, dans l'ordre, une image
+    /// chacun, sauf le plus fermé, tenu ; jamais un autre dessin ; ses yeux dans sa case, sous le haut
+    /// de ses cheveux.
+    #[test]
+    fn caressed_she_closes_her_eyes_with_her_blink_and_holds_the_most_closed_drawing() {
+        let sheet = shutting(24);
+        assert_eq!(sheet.len(), u64::from(Strip::LieBlink.count() - 1) + 24);
+        let mut expected = Vec::new();
+        for index in 0..Strip::LieBlink.count() {
+            let hold = if index == CLOSEST { 24 } else { LOOP_HOLD };
+            expected.extend(std::iter::repeat_n(Cell { strip: Strip::LieBlink, index }, hold as usize));
+        }
+        let played: Vec<Cell> = (0..sheet.len()).map(|frame| sheet.at(frame)).collect();
+        assert_eq!(played, expected);
+        assert!((1..=6).contains(&CLOSEST));
+        let ((x0, y0), (x1, y1)) = EYES;
+        const { assert!(TOP < EYES.0.1 && EYES.1.1 < SEAT_Y && EYES.1.0 < NARROW) };
+        assert!(x0 < x1 && y0 < y1);
     }
 }

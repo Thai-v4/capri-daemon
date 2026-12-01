@@ -126,6 +126,18 @@
 //! glissade, pendant une intro ou tant que son bonjour attend, ni endormie (une erreur ne la réveille
 //! pas). Sa force a sa constante (`glitch::JOLT_STRENGTH`) ; à zéro, rien ne se joue.
 //!
+//! **On la caresse** ([`Look::caress`], le lot 15 ; le va-et-vient, `crate::caress` le reconnaît, sur
+//! ses cheveux, [`Look::on_hair`]) : debout, elle sourit (son sourire, [`Gesture::Grin`]) ; assise ou
+//! allongée, où elle n'a pas de sourire, elle ferme les yeux un moment ([`Gesture::PerchEyesShut`],
+//! [`Gesture::LieEyesShut`]) : son clignement de cette pose, joué jusqu'à son dessin le plus fermé
+//! (`sheets::CLOSEST`, `lie::CLOSEST`, mesurés), tenu [`EYES_SHUT`], puis rouvert, par une coupe
+//! franche depuis sa boucle ; sa boucle reprend au dessin qui suit son clignement
+//! (`sheets::AFTER_BLINK`), là où il finit. Seulement ses dessins, tenus. Un de ses gestes : un à la
+//! fois, coupé par une prise ou quand on se parle ; jamais plus d'un par [`CARESS_EVERY`] ; jamais
+//! endormie (une caresse ne la réveille pas), guettant, tant que son bonjour attend, ni assise sur la
+//! musique (elle s'y balance déjà les yeux fermés). Une caresse compte toujours pour sa vie comme un
+//! clic ([`Look::take_attention`]), même sans réaction.
+//!
 //! **Tenue ou lancée** : avec sa planche en l'air ([`life::dangling`]), elle pend, tenue par sa
 //! mèche ([`life::GRIP`]), et garde ce dessin en vol ; sans, sa boucle debout écrasée et étirée,
 //! comme avant. La prise ([`Look::hold`]) ne la fait pas sauter : son corps ne bouge pas quand on
@@ -242,6 +254,16 @@ pub const CHEER_EVERY: u64 = 60 * 24;
 /// dix secondes (les échecs viennent souvent en rafale, une commande relancée après l'autre).
 pub const JOLT_EVERY: u64 = 10 * 24;
 
+/// Caressée, elle ne réagit pas plus d'une fois en tant d'images : vingt secondes. Qu'une caresse
+/// reste un plaisir, pas un jouet qu'on fait sourire en boucle (un va-et-vient demande déjà une ou
+/// deux secondes, voir `crate::caress`).
+pub const CARESS_EVERY: u64 = 20 * 24;
+
+/// Caressée, assise ou allongée, ses yeux restent fermés tant d'images sur le dessin le plus fermé de
+/// son clignement : une seconde (son clignement ordinaire les ferme un quart de seconde). Assez pour
+/// qu'on voie qu'elle savoure, pas assez pour qu'on la croie endormie.
+pub const EYES_SHUT: u32 = 24;
+
 /// Un geste : une suite jouée une fois par-dessus sa boucle (voir le module).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Gesture {
@@ -256,26 +278,44 @@ pub enum Gesture {
     /// Une commande de Claude Code a échoué : elle encaisse, un glitch passe sur son dessin du moment
     /// ([`Look::jolt`], `glitch::HIT`), dans toutes ses poses éveillées, sans rien arrêter dessous.
     Jolt,
+    /// Assise, caressée ([`Look::caress`]) : elle ferme les yeux un moment ([`sheets::shutting`]).
+    PerchEyesShut,
+    /// Allongée, caressée : de même ([`lie::shutting`]).
+    LieEyesShut,
 }
 
 impl Gesture {
-    pub const ALL: [Gesture; 5] =
-        [Gesture::Rise, Gesture::Grin, Gesture::PerchGlitch, Gesture::LieGlitch, Gesture::Jolt];
+    pub const ALL: [Gesture; 7] = [
+        Gesture::Rise,
+        Gesture::Grin,
+        Gesture::PerchGlitch,
+        Gesture::LieGlitch,
+        Gesture::Jolt,
+        Gesture::PerchEyesShut,
+        Gesture::LieEyesShut,
+    ];
 
     /// Combien d'images il dure, joué jusqu'au bout.
     pub fn frames(self) -> u64 {
+        // ses yeux fermés : chaque dessin de son clignement une image, le plus fermé [`EYES_SHUT`]
+        let shut = |count: u32| u64::from((count - 1) * sheets::LOOP_HOLD + EYES_SHUT);
         match self {
             Gesture::Rise => u64::from(life::Strip::Glitch.count() * life::Strip::Glitch.hold()),
             Gesture::Grin => life::grin_frames(),
             Gesture::PerchGlitch => u64::from(sheets::Strip::PerchGlitch.count() * sheets::HOLD),
             Gesture::LieGlitch => u64::from(lie::Strip::LieGlitch.count() * sheets::HOLD),
             Gesture::Jolt => glitch::HIT.frames(),
+            Gesture::PerchEyesShut => shut(sheets::Strip::PerchBlink.count()),
+            Gesture::LieEyesShut => shut(lie::Strip::LieBlink.count()),
         }
     }
 
     /// Se joue-t-il sur son bord (assise ou allongée) ? Son tour ne s'arrête pas alors.
     pub fn seated(self) -> bool {
-        matches!(self, Gesture::PerchGlitch | Gesture::LieGlitch)
+        matches!(
+            self,
+            Gesture::PerchGlitch | Gesture::LieGlitch | Gesture::PerchEyesShut | Gesture::LieEyesShut
+        )
     }
 
     /// Se joue-t-il par-dessus son dessin du moment, sans le remplacer ni l'arrêter (un glitch
@@ -293,7 +333,15 @@ impl Gesture {
             Gesture::PerchGlitch => "un éclat, assise",
             Gesture::LieGlitch => "un éclat, allongée",
             Gesture::Jolt => "elle encaisse une erreur",
+            Gesture::PerchEyesShut => "elle ferme les yeux, assise",
+            Gesture::LieEyesShut => "elle ferme les yeux, allongée",
         }
+    }
+
+    /// Ses yeux fermés, caressée (assise ou allongée) : sa boucle reprend ensuite après son clignement
+    /// (`sheets::AFTER_BLINK`), là où son clignement finit.
+    pub fn shuts_her_eyes(self) -> bool {
+        matches!(self, Gesture::PerchEyesShut | Gesture::LieEyesShut)
     }
 }
 
@@ -360,6 +408,27 @@ pub struct LieMasks {
 pub struct NapMasks {
     pub sleep: AlphaMask,
     pub wake: AlphaMask,
+}
+
+/// Ses yeux fermés à venir, caressée ([`Look::caress`]) : lesquels (assise ou allongée), à quelle image
+/// (celle où sa boucle passe par le dessin où son clignement commence, [`sheets::BLINK_FROM`]), et le
+/// début de sa boucle alors (s'il change, ils n'ont plus lieu).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ShutDue {
+    gesture: Gesture,
+    start: u64,
+    since: u64,
+}
+
+/// La prochaine image, à partir de `frame`, où sa boucle (au dessin 0 à l'image `since`, chaque dessin
+/// tenu une image) passe par le dessin où son clignement commence ([`sheets::BLINK_FROM`]), assise
+/// comme allongée ; si son clignement ordinaire est déjà en cours, au tour suivant.
+fn next_blink_start(since: u64, frame: u64) -> u64 {
+    let from = u64::from(sheets::BLINK_FROM);
+    let at = frame.max(since);
+    let f = at - since;
+    let r = f % TOUR;
+    if r <= from { at + (from - r) } else { at + (TOUR - r) + from }
 }
 
 /// Où en est son repos.
@@ -785,6 +854,7 @@ struct Sheets {
     arriving: Sheet<sheets::Cell>,
     leaving: Sheet<sheets::Cell>,
     perch_glitch: Sheet<sheets::Cell>,
+    perch_shut: Sheet<sheets::Cell>,
     life_arriving: Sheet<life::Cell>,
     life_leaving: Sheet<life::Cell>,
     walk: Sheet<life::Cell>,
@@ -797,6 +867,7 @@ struct Sheets {
     lying_asleep: Sheet<lie::Cell>,
     lying_glitch: Sheet<lie::Cell>,
     lying_leave: Sheet<lie::Cell>,
+    lying_shut: Sheet<lie::Cell>,
     nap: Sheet<life::Cell>,
     wake: Sheet<life::Cell>,
 }
@@ -901,6 +972,13 @@ pub struct Look {
     cheered: Option<u64>,
     /// La dernière fois qu'elle a encaissé une erreur de Claude Code.
     jolted: Option<u64>,
+    /// La dernière fois qu'on l'a caressée et qu'elle y a répondu ([`Look::caress`]).
+    caressed: Option<u64>,
+    /// Ce qu'elle a commencé à jouer pour une caresse, pas encore relevé ([`Look::take_reacted`]).
+    reacted: Option<Gesture>,
+    /// Caressée assise ou allongée, ses yeux se fermeront au prochain passage de sa boucle par le
+    /// dessin où son clignement commence ([`Look::caress`]).
+    shut_due: Option<ShutDue>,
     /// Comment a fini la dernière intro jouée par elle, pas encore relevé ([`Look::take_performed`]).
     performed: Option<End>,
     /// Son bonjour attend d'être dit : pas de geste d'elle-même ([`Look::set_greeting_due`]).
@@ -954,6 +1032,9 @@ impl Look {
             walking: None,
             cheered: None,
             jolted: None,
+            caressed: None,
+            reacted: None,
+            shut_due: None,
             performed: None,
             greeting_due: false,
             offered: Wants::default(),
@@ -981,6 +1062,7 @@ impl Look {
                 arriving: sheets::arriving(),
                 leaving: sheets::leaving(),
                 perch_glitch: sheets::glitching(),
+                perch_shut: sheets::shutting(EYES_SHUT),
                 life_arriving: life::arriving(),
                 life_leaving: life::leaving(),
                 walk: life::walking(),
@@ -993,6 +1075,7 @@ impl Look {
                 lying_asleep: lie::sleeping(),
                 lying_glitch: lie::glitching(),
                 lying_leave: lie::leaving(),
+                lying_shut: lie::shutting(EYES_SHUT),
                 nap: life::sleeping(),
                 wake: life::waking(),
             },
@@ -1767,6 +1850,9 @@ impl Look {
             Gesture::LieGlitch => self.has_perch() && self.lie.is_some(),
             // aucune planche : un glitch calculé sur son dessin du moment, s'il a une force
             Gesture::Jolt => self.jolt > 0.0,
+            // son clignement, qui fait partie de sa pose assise, ou allongée
+            Gesture::PerchEyesShut => self.has_perch(),
+            Gesture::LieEyesShut => self.has_perch() && self.lie.is_some(),
         }
     }
 
@@ -1843,8 +1929,8 @@ impl Look {
     /// debout, son tour s'arrête le temps du geste.
     fn begin(&mut self, capri: &mut Capri, gesture: Gesture, frame: u64) -> bool {
         let posed = match gesture {
-            Gesture::PerchGlitch => self.is_sitting(capri),
-            Gesture::LieGlitch => self.is_lying(capri),
+            Gesture::PerchGlitch | Gesture::PerchEyesShut => self.is_sitting(capri),
+            Gesture::LieGlitch | Gesture::LieEyesShut => self.is_lying(capri),
             Gesture::Rise | Gesture::Grin => self.standing_still(capri),
             Gesture::Jolt => self.awake(capri),
         };
@@ -2119,6 +2205,104 @@ impl Look {
     /// `frame` (sa vie le lui fait faire de temps en temps, voir `roam`). Rend `true` s'il se joue.
     pub fn fidget(&mut self, capri: &mut Capri, frame: u64) -> bool {
         !self.greeting_due && !self.music && !self.grooving && self.begin(capri, Gesture::PerchGlitch, frame)
+    }
+
+    /// On la caresse, à l'image `frame` : le curseur est allé et venu sur ses cheveux, sans bouton
+    /// enfoncé (`crate::caress::Strokes` le reconnaît, [`Look::on_hair`] dit où sont ses cheveux).
+    /// Compte toujours comme une attention, comme un clic ([`Look::take_attention`]), mais ne la
+    /// réveille jamais. Elle réagit seulement libre (là, aucun geste en cours, on ne se parle pas, ni
+    /// tenue ni lancée, ni en marche), éveillée, son bonjour dit s'il y en avait un, et pas plus d'une
+    /// fois par [`CARESS_EVERY`] : debout, elle sourit ([`Gesture::Grin`]) ; assise, sans musique,
+    /// elle ferme les yeux un moment ([`Gesture::PerchEyesShut`]) ; allongée, de même
+    /// ([`Gesture::LieEyesShut`]). Rien endormie (elle dort), cachée, en chemin, en glissade, guettant
+    /// (elle n'y a pas de geste), pendant une intro. Rend le geste joué.
+    pub fn caress(&mut self, capri: &mut Capri, frame: u64) -> Option<Gesture> {
+        self.frame = self.frame.max(frame);
+        // on s'occupe d'elle, comme un clic : sa vie le voit (`roam`), mais elle ne se réveille pas
+        self.attended = true;
+        if self.greeting_due || self.caressed.is_some_and(|at| frame < at.saturating_add(CARESS_EVERY)) {
+            return None;
+        }
+        let gesture = if self.is_lying(capri) {
+            Gesture::LieEyesShut
+        } else if self.is_sitting(capri) {
+            // en musique, elle se balance déjà les yeux fermés
+            if self.music || self.grooving {
+                return None;
+            }
+            Gesture::PerchEyesShut
+        } else {
+            Gesture::Grin
+        };
+        if !gesture.shuts_her_eyes() {
+            let played = self.begin(capri, gesture, frame);
+            if played {
+                self.caressed = Some(frame);
+                self.reacted = Some(gesture);
+            }
+            return played.then_some(gesture);
+        }
+        // assise ou allongée : ses yeux se fermeront sans saut de dessin, au prochain passage de sa
+        // boucle par le début de son clignement (2,5 s au plus) ; la caresse compte dès maintenant
+        let since = self.loop_since(gesture)?;
+        if !self.can(gesture) || !self.free(capri) || self.shut_due.is_some() {
+            return None;
+        }
+        self.shut_due = Some(ShutDue { gesture, start: next_blink_start(since, frame), since });
+        self.caressed = Some(frame);
+        Some(gesture)
+    }
+
+    /// Le début de sa boucle (son dessin 0), assise pour `Gesture::PerchEyesShut`, allongée pour
+    /// `Gesture::LieEyesShut` : `None` si elle n'y est pas.
+    fn loop_since(&self, gesture: Gesture) -> Option<u64> {
+        match (gesture, self.seat, self.repose) {
+            (Gesture::PerchEyesShut, Seat::Sitting { since }, Repose::Awake) => Some(since),
+            (Gesture::LieEyesShut, Seat::Sitting { .. }, Repose::Lying { since }) => Some(since),
+            _ => None,
+        }
+    }
+
+    /// Ses yeux fermés à venir (caressée) : lesquels, et à quelle image.
+    pub fn eyes_shut_due(&self) -> Option<(Gesture, u64)> {
+        self.shut_due.map(|due| (due.gesture, due.start))
+    }
+
+    /// Un pas de ses yeux fermés à venir, dans `update` : ils commencent à leur image, sans saut ; ou
+    /// ils n'ont plus lieu, si quelque chose l'en empêche d'ici là (un autre geste, une prise, on se
+    /// parle, cachée ou en chemin, elle s'allonge ou se rassoit, la musique, assise).
+    fn shut_step(&mut self, capri: &mut Capri, frame: u64, talking: bool) {
+        let Some(due) = self.shut_due else { return };
+        let posed = match due.gesture {
+            Gesture::PerchEyesShut => self.is_sitting(capri) && !self.music && !self.grooving,
+            _ => self.is_lying(capri),
+        };
+        let kept = posed
+            && self.loop_since(due.gesture) == Some(due.since)
+            && self.act.is_none()
+            && !talking
+            && self.free(capri)
+            && self.can(due.gesture);
+        if !kept {
+            self.shut_due = None;
+            return;
+        }
+        if frame >= due.start.saturating_add(due.gesture.frames()) {
+            // son image passée depuis longtemps (pas de pas entre-temps) : au prochain passage
+            self.shut_due = Some(ShutDue { start: next_blink_start(due.since, frame), ..due });
+        } else if frame >= due.start {
+            // à son image (ou juste après : il est déjà où il en serait), sans saut
+            self.shut_due = None;
+            if self.begin(capri, due.gesture, due.start) {
+                self.reacted = Some(due.gesture);
+            }
+        }
+    }
+
+    /// Ce qu'elle a commencé à jouer pour une caresse depuis le dernier appel, s'il y a quelque chose :
+    /// la ligne du journal (`crate::caress::journal`). Rendu une seule fois.
+    pub fn take_reacted(&mut self) -> Option<Gesture> {
+        self.reacted.take()
     }
 
     /// Sa vitesse de marche, en pixels par seconde, si elle sait marcher (sa planche est là).
@@ -2481,16 +2665,30 @@ impl Look {
             let sitting = matches!(self.seat, Seat::Sitting { .. });
             let lying = sitting && matches!(self.repose, Repose::Lying { .. });
             let posed = match gesture {
-                Gesture::PerchGlitch => sitting && self.repose == Repose::Awake,
-                Gesture::LieGlitch => lying,
+                Gesture::PerchGlitch | Gesture::PerchEyesShut => sitting && self.repose == Repose::Awake,
+                Gesture::LieGlitch | Gesture::LieEyesShut => lying,
                 Gesture::Rise | Gesture::Grin => matches!(self.seat, Seat::Standing),
                 Gesture::Jolt => self.awake(capri),
             };
             let cut = carried || talking || self.conversing || !self.is_here() || !posed;
             if cut || frame >= end {
                 self.act = None;
+                // ses yeux rouverts, sa boucle reprend au dessin qui suit son clignement, là où il
+                // finit : elle était figée le temps de la tenue (`EYES_SHUT`), et reprend dans le même
+                // tour, sans saut (coupés plus tôt, une coupe franche vers ce dessin)
+                let blink = u64::from(sheets::AFTER_BLINK - sheets::BLINK_FROM);
+                let reopened =
+                    |loop_since: u64| (loop_since + (end.min(frame) - since)).saturating_sub(blink);
                 if gesture.overlays() {
                     // rien ne s'était arrêté dessous : sa boucle, son tour continuent
+                } else if let (Gesture::LieEyesShut, true, Repose::Lying { since: loop_since }) =
+                    (gesture, lying, self.repose)
+                {
+                    self.repose = Repose::Lying { since: reopened(loop_since) };
+                } else if let (Gesture::PerchEyesShut, Seat::Sitting { since: loop_since }, Repose::Awake) =
+                    (gesture, self.seat, self.repose)
+                {
+                    self.seat = Seat::Sitting { since: reopened(loop_since) };
                 } else if gesture == Gesture::LieGlitch && lying {
                     // sa boucle allongée repart de son dessin 0, sur lequel l'éclat finit
                     self.repose = Repose::Lying { since: end.min(frame) };
@@ -2506,6 +2704,7 @@ impl Look {
         if released && capri.stance() == Stance::Floating && self.act.is_none() {
             self.begin(capri, Gesture::Rise, frame);
         }
+        self.shut_step(capri, frame, talking);
     }
 
     /// Les images d'animation où son dessin peut changer, pour que la boucle se réveille au repos
@@ -2594,6 +2793,10 @@ impl Look {
                         let cell = at_most(&self.sheets.perch_glitch, frame.saturating_sub(start));
                         return self.seated(at, cell);
                     }
+                    if let Some((Gesture::PerchEyesShut, start)) = self.act {
+                        let cell = at_most(&self.sheets.perch_shut, frame.saturating_sub(start));
+                        return self.seated(at, cell);
+                    }
                     let f = frame.saturating_sub(since);
                     let sheet = if self.talking {
                         &self.sheets.talking
@@ -2638,6 +2841,11 @@ impl Look {
                 if let Some((Gesture::LieGlitch, start)) = self.act {
                     return Some(
                         self.lain(at, at_most(&self.sheets.lying_glitch, frame.saturating_sub(start))),
+                    );
+                }
+                if let Some((Gesture::LieEyesShut, start)) = self.act {
+                    return Some(
+                        self.lain(at, at_most(&self.sheets.lying_shut, frame.saturating_sub(start))),
                     );
                 }
                 let f = frame.saturating_sub(since);
@@ -2706,6 +2914,97 @@ impl Look {
             (None, None) => cursor,
         };
         picture.rect.to_unit(cursor).is_some_and(|uv| mask.hit(uv))
+    }
+
+    /// Où est le curseur en `cursor`, pour une caresse (`crate::caress`) : sur ses cheveux
+    /// ([`Look::on_hair`]) ; autour d'eux (à côté, à leur hauteur, ou au-dessus, dans
+    /// `crate::caress::MARGIN` de sa hauteur autour de la boîte de ses cheveux : [`stand::HAIR`],
+    /// [`sheets::HAIR`], [`lie::HAIR`]) ; sous la ligne de ses yeux, dans la même largeur ; ou au-delà.
+    /// Dans son dessin redressé, comme ses cheveux. Seulement là ; sans cheveux mesurés (son dessin
+    /// d'avant, ses planches de vie, ses bandes), toujours au-delà.
+    pub fn hair_spot(&self, capri: &Capri, cursor: Vec2) -> crate::caress::Spot {
+        use crate::caress::{MARGIN, Spot};
+        if !self.is_here() {
+            return Spot::Away;
+        }
+        let picture = self.picture(capri);
+        let (hair, (width, height), shift) = match picture.drawing {
+            Drawing::Stand(_) => (stand::HAIR, (stand::CELL_WIDTH, sheets::CELL_HEIGHT), 0),
+            Drawing::Perch(cell) => {
+                let shift = if cell.strip.cell().0 == sheets::WIDE { sheets::WIDE_SHIFT } else { 0 };
+                (sheets::HAIR, cell.strip.cell(), shift)
+            }
+            Drawing::Lie(cell) => {
+                let shift = if cell.strip.cell().0 == lie::WIDE { lie::WIDE_SHIFT } else { 0 };
+                (lie::HAIR, cell.strip.cell(), shift)
+            }
+            Drawing::Cutout | Drawing::Life(_) | Drawing::Gather(_) => return Spot::Away,
+        };
+        let upright = match (picture.lean, picture.tilt) {
+            (Some(lean), _) => lean.upright(cursor),
+            (None, Some(tilt)) => tilt.upright(cursor),
+            (None, None) => cursor,
+        };
+        // en pixels de sa case, dans chaque sens (tenue ou lancée, son image est étirée)
+        let (kx, ky) = (picture.rect.size.x / width as f32, picture.rect.size.y / height as f32);
+        if !(kx > 0.0 && ky > 0.0) {
+            return Spot::Away;
+        }
+        let at = upright - picture.rect.min;
+        let at = Vec2::new(at.x / kx, at.y / ky);
+        let (margin_x, margin_y) = (MARGIN * self.height / kx, MARGIN * self.height / ky);
+        let ((x0, y0), (x1, y1)) = hair;
+        let (x0, x1) = ((x0 + shift) as f32 - margin_x, (x1 + shift + 1) as f32 + margin_x);
+        let line = (y1 + 1) as f32;
+        if at.x < x0 || at.x > x1 {
+            return Spot::Away;
+        }
+        if at.y >= line {
+            return Spot::Below;
+        }
+        if at.y < y0 as f32 - margin_y {
+            return Spot::Away;
+        }
+        // ses cheveux à cette hauteur, de gauche à droite, à l'écran (dans son dessin redressé)
+        let band = (at.y >= y0 as f32).then(|| {
+            let left = picture.rect.min.x + (x0 + margin_x) * kx;
+            (left, picture.rect.min.x + (x1 - margin_x) * kx)
+        });
+        Spot::Near { x: upright.x, band }
+    }
+
+    /// Le curseur en `cursor` est-il sur ses cheveux ? Sur ce qui se voit d'elle ([`Look::is_over`]), et,
+    /// dans son dessin du moment redressé (penchée par son élan, ou guettant : la zone suit son dessin),
+    /// au-dessus du haut de ses yeux : debout [`stand::EYES`], assise [`sheets::EYES`], allongée
+    /// [`lie::EYES`] (au-dessus d'eux, rien d'elle que ses cheveux, mesuré) ; allongée, à gauche de sa
+    /// hanche ([`lie::HIP`]) : son genou replié, à droite, arrive à un pixel de la ligne de ses yeux, et
+    /// la marge de son masque de clic l'y ferait toucher. Seulement là ([`Look::is_here`]) ; jamais sur
+    /// son dessin d'avant, ses planches de vie (ses yeux n'y sont pas mesurés, et un geste s'y joue déjà,
+    /// ou elle y dort) ni ses bandes d'une intro.
+    pub fn on_hair(&self, capri: &Capri, cursor: Vec2) -> bool {
+        if !self.is_here() || !self.is_over(capri, cursor) {
+            return false;
+        }
+        let picture = self.picture(capri);
+        let upright = match (picture.lean, picture.tilt) {
+            (Some(lean), _) => lean.upright(cursor),
+            (None, Some(tilt)) => tilt.upright(cursor),
+            (None, None) => cursor,
+        };
+        let Some(uv) = picture.rect.to_unit(upright) else { return false };
+        match picture.drawing {
+            Drawing::Stand(_) => uv.y * (sheets::CELL_HEIGHT as f32) < stand::EYES.0.1 as f32,
+            // ses cases larges ont la même hauteur que les étroites, le même dessin décalé de côté
+            Drawing::Perch(_) => uv.y * (sheets::CELL_HEIGHT as f32) < sheets::EYES.0.1 as f32,
+            Drawing::Lie(cell) => {
+                let (width, shift) = match cell.strip.cell().0 {
+                    lie::WIDE => (lie::WIDE as f32, lie::WIDE_SHIFT as f32),
+                    narrow => (narrow as f32, 0.0),
+                };
+                uv.y * (lie::CELL_HEIGHT as f32) < lie::EYES.0.1 as f32 && uv.x * width - shift < lie::HIP
+            }
+            Drawing::Cutout | Drawing::Life(_) | Drawing::Gather(_) => false,
+        }
     }
 
     /// Ce qu'elle occupe à l'écran, sans son flottement ni ses gestes : de quoi placer son
@@ -2870,8 +3169,13 @@ impl Look {
             match gesture {
                 Gesture::Rise => return self.alive(capri, at_most(&self.sheets.rise, f)),
                 Gesture::Grin => return self.alive(capri, self.sheets.grin.at(f)),
-                // une erreur : sa boucle telle quelle, le glitch passe dessus (`Look::picture`)
-                Gesture::PerchGlitch | Gesture::LieGlitch | Gesture::Jolt => {}
+                // une erreur : sa boucle telle quelle, le glitch passe dessus (`Look::picture`) ; ses
+                // gestes sur son bord ne se dessinent pas debout
+                Gesture::PerchGlitch
+                | Gesture::LieGlitch
+                | Gesture::Jolt
+                | Gesture::PerchEyesShut
+                | Gesture::LieEyesShut => {}
             }
         }
         // endormie debout, ou en train de se réveiller (ses planches là)
@@ -6730,6 +7034,10 @@ mod tests {
         assert_eq!(Gesture::PerchGlitch.frames(), sheets::glitching().len());
         assert_eq!(Gesture::LieGlitch.frames(), lie::glitching().len());
         assert_eq!(Gesture::Grin.frames(), life::grinning().len() * life::GRIN_TOURS);
+        assert_eq!(Gesture::PerchEyesShut.frames(), sheets::shutting(EYES_SHUT).len());
+        assert_eq!(Gesture::LieEyesShut.frames(), lie::shutting(EYES_SHUT).len());
+        // ses yeux fermés : un peu plus d'une seconde et quart en tout
+        assert_eq!(Gesture::PerchEyesShut.frames(), 7 + 24);
     }
 
     // --- son élan (le lot 12) ---
@@ -7757,5 +8065,622 @@ mod tests {
     fn at_each_change_at_rest_as_many_pressed_steps_and_redraws_as_before_her_lean() {
         let before = [(0, 106), (168, 255), (0, 30), (0, 107), (151, 299)];
         assert_eq!(cadence_at_changes(), before, "apparue, en marche, endormie, réveillée, après une intro");
+    }
+
+    // --- on la caresse (le lot 15) ---
+
+    /// Assise sur `EDGE` avec ses gestes, sa boucle en cours à l'image rendue.
+    fn seated_with_moves() -> (Look, Capri, u64) {
+        let mut look = moving();
+        let mut c = capri(&look);
+        land(&mut look, &mut c, 0);
+        let frame = sheets::arriving().len() + 10;
+        at(&mut look, &mut c, frame, false, false);
+        assert!(look.is_sitting(&c));
+        (look, c, frame)
+    }
+
+    /// Ses yeux fermés, dessin par dessin, de l'image `from` : ceux de `sheet` sur son bord ; puis sa
+    /// boucle (`loop_strip`) reprend au dessin qui suit son clignement.
+    fn eyes_shut_then_her_loop<C: Copy + PartialEq + std::fmt::Debug>(
+        look: &mut Look,
+        c: &mut Capri,
+        from: u64,
+        sheet: &crate::anim::Sheet<C>,
+        cell: impl Fn(Drawing) -> Option<C>,
+        after: Drawing,
+        after_next: Drawing,
+    ) {
+        let gesture = look.gesture().expect("ses yeux fermés");
+        assert!(gesture.shuts_her_eyes());
+        assert_eq!(gesture.frames(), sheet.len());
+        for frame in from..from + gesture.frames() {
+            let picture = at(look, c, frame, false, false);
+            assert_eq!(cell(picture.drawing), Some(sheet.at(frame - from)), "image {frame}");
+            assert!((ledge_point(&picture) - EDGE).length() <= 1.0, "sur son bord : {picture:?}");
+            assert_eq!(look.gesture(), Some(gesture));
+            // jamais deux gestes à la fois
+            assert_eq!(look.poke(c, frame), None);
+            assert!(!look.jolt(c, frame) && !look.fidget(c, frame) && !look.cheer(c, frame));
+        }
+        let end = from + gesture.frames();
+        assert_eq!(at(look, c, end, false, false).drawing, after);
+        assert_eq!(look.gesture(), None);
+        assert_eq!(at(look, c, end + 1, false, false).drawing, after_next);
+    }
+
+    /// Caressée assise ou allongée à l'image `frame` : ses yeux se fermeront à l'image où sa boucle passe
+    /// par le début de son clignement ; d'ici là, sa boucle continue, et la dernière image avant est son
+    /// dessin 27. Rend l'image où ils commencent.
+    fn until_her_eyes_close(look: &mut Look, c: &mut Capri, frame: u64, gesture: Gesture) -> u64 {
+        let (due, start) = look.eyes_shut_due().expect("ses yeux fermés à venir");
+        assert_eq!(due, gesture);
+        assert!(start >= frame && start < frame + 2 * TOUR, "{frame} → {start}");
+        assert_eq!(look.take_reacted(), None, "pas encore");
+        for f in frame..start {
+            let picture = at(look, c, f, false, false);
+            assert_eq!(look.gesture(), None, "image {f}");
+            let index = match picture.drawing {
+                Drawing::Perch(cell) if cell.strip == Strip::Perch => cell.index,
+                Drawing::Lie(cell) if cell.strip == lie::Strip::Lie => cell.index,
+                Drawing::Perch(cell) => cell.index + sheets::BLINK_FROM,
+                Drawing::Lie(cell) => cell.index + lie::BLINK_FROM,
+                other => panic!("image {f} : {other:?}"),
+            };
+            if f + 1 == start {
+                assert_eq!(index, sheets::BLINK_FROM - 1, "juste avant, son dessin 27");
+            }
+        }
+        at(look, c, start, false, false);
+        assert_eq!(look.gesture(), Some(gesture));
+        assert_eq!(look.take_reacted(), Some(gesture), "le journal le dit quand ils se ferment");
+        start
+    }
+
+    #[test]
+    fn caressed_standing_she_grins_seated_and_lying_she_closes_her_eyes_then_her_loop_goes_on() {
+        // debout : son sourire, comme un clic ; son tour arrêté, puis repris là où il était
+        let mut look = moving();
+        let mut c = capri(&look);
+        let before = entered(&mut look, &mut c, 100);
+        let tour = c.tour();
+        look.take_attention();
+        assert_eq!(look.caress(&mut c, 100), Some(Gesture::Grin));
+        assert_eq!(look.take_reacted(), Some(Gesture::Grin));
+        assert!(look.take_attention(), "une caresse compte comme un clic pour sa vie");
+        for frame in 100..100 + Gesture::Grin.frames() {
+            let picture = at(&mut look, &mut c, frame, false, false);
+            assert_eq!(life_of(&picture), Some((life::Strip::Grin, ((frame - 100) % 48) as u32 / 3)));
+        }
+        let after = at(&mut look, &mut c, 196, false, false);
+        assert!(matches!(after.drawing, Drawing::Stand(_)) && after.rect == before.rect);
+        assert_eq!(c.tour(), tour, "son tour repris là où il était");
+
+        // assise : au prochain passage de sa boucle par son dessin 28, son clignement, jusqu'au plus
+        // fermé, tenu une seconde, puis rouvert ; sa boucle reprend au dessin 36
+        let (mut look, mut c, frame) = seated_with_moves();
+        look.take_attention();
+        assert_eq!(look.caress(&mut c, frame), Some(Gesture::PerchEyesShut));
+        assert!(look.take_attention(), "comptée dès la caresse");
+        let start = until_her_eyes_close(&mut look, &mut c, frame, Gesture::PerchEyesShut);
+        let perch = |drawing| match drawing {
+            Drawing::Perch(cell) => Some(cell),
+            _ => None,
+        };
+        let resumed = |index| Drawing::Perch(sheets::Cell { strip: Strip::Perch, index });
+        let sheet = sheets::shutting(EYES_SHUT);
+        let (after, next) = (resumed(sheets::AFTER_BLINK), resumed(sheets::AFTER_BLINK + 1));
+        // son tour (celui de son corps, son flottement et sa boucle debout) continue pendant ce temps :
+        // ses yeux fermés, un geste sur son bord, ne l'arrêtent pas (assise, il ne se voit pas)
+        let body = c.tour();
+        eyes_shut_then_her_loop(&mut look, &mut c, start, &sheet, perch, after, next);
+        let end = start + Gesture::PerchEyesShut.frames();
+        assert_eq!(c.tour(), body + (end + 1 - start), "son tour a continué");
+        // le plus fermé de ses dessins tenu une seconde, d'un seul tenant
+        let held: Vec<u64> = (0..sheet.len())
+            .filter(|&f| sheet.at(f) == sheets::Cell { strip: Strip::PerchBlink, index: sheets::CLOSEST })
+            .collect();
+        assert_eq!(held.len(), EYES_SHUT as usize);
+        assert!(held.windows(2).all(|pair| pair[1] == pair[0] + 1));
+        // sa boucle, figée le temps de la tenue, reprend dans le même tour : son dessin 0 un tour après
+        let turned = end + u64::from(sheets::Strip::Perch.count() - sheets::AFTER_BLINK);
+        assert_eq!(at(&mut look, &mut c, turned, false, false).drawing, resumed(0));
+        assert!(c.perched().is_some());
+
+        // allongée : de même, avec son clignement allongé
+        let (mut look, mut c, frame) = lying();
+        assert_eq!(look.caress(&mut c, frame), Some(Gesture::LieEyesShut));
+        let start = until_her_eyes_close(&mut look, &mut c, frame, Gesture::LieEyesShut);
+        let lain = |drawing| match drawing {
+            Drawing::Lie(cell) => Some(cell),
+            _ => None,
+        };
+        let resumed = |index| Drawing::Lie(lie::Cell { strip: lie::Strip::Lie, index });
+        let sheet = lie::shutting(EYES_SHUT);
+        let (after, next) = (resumed(sheets::AFTER_BLINK), resumed(sheets::AFTER_BLINK + 1));
+        eyes_shut_then_her_loop(&mut look, &mut c, start, &sheet, lain, after, next);
+        assert_eq!(look.rest(), Rest::Lying);
+    }
+
+    #[test]
+    fn caressed_during_her_ordinary_blink_she_finishes_it_and_closes_her_eyes_on_the_next_tour() {
+        // assise, au milieu de son clignement ordinaire (un tour où elle cligne) : il continue tel quel
+        // (jamais rouvert une image), et ses yeux se ferment au tour suivant
+        let (mut look, mut c, frame) = seated_with_moves();
+        let Seat::Sitting { since } = look.seat else { panic!("assise") };
+        let blinking = (0..8u64).find(|&tour| blinks(tour) && !blinks_glitchy(tour)).unwrap();
+        let mid = since + blinking * TOUR + u64::from(sheets::BLINK_FROM) + 3;
+        assert!(mid > frame);
+        at(&mut look, &mut c, mid, false, false);
+        assert_eq!(look.caress(&mut c, mid), Some(Gesture::PerchEyesShut));
+        let (_, start) = look.eyes_shut_due().unwrap();
+        assert_eq!(start, since + (blinking + 1) * TOUR + u64::from(sheets::BLINK_FROM));
+        for f in mid..mid + 5 {
+            let picture = at(&mut look, &mut c, f, false, false);
+            let blink = (f - since - blinking * TOUR) as u32 - sheets::BLINK_FROM;
+            assert_eq!(
+                picture.drawing,
+                Drawing::Perch(sheets::Cell { strip: Strip::PerchBlink, index: blink })
+            );
+        }
+        until_her_eyes_close(&mut look, &mut c, mid + 5, Gesture::PerchEyesShut);
+        // allongée, de même
+        let (mut look, mut c, frame) = lying();
+        let Repose::Lying { since } = look.repose else { panic!("allongée") };
+        let mid = since + blinking * TOUR + u64::from(lie::BLINK_FROM) + 2;
+        assert!(mid > frame);
+        at(&mut look, &mut c, mid, false, false);
+        assert_eq!(look.caress(&mut c, mid), Some(Gesture::LieEyesShut));
+        let (_, start) = look.eyes_shut_due().unwrap();
+        assert_eq!(start, since + (blinking + 1) * TOUR + u64::from(lie::BLINK_FROM));
+    }
+
+    #[test]
+    fn her_closed_eyes_to_come_are_given_up_for_anything_else_but_still_count() {
+        // ce qui les annule : lui parler, on se parle, une prise, un autre geste, la musique, la cacher,
+        // s'allonger ; puis rien ne se ferme, et le journal ne dit rien ; la caresse a compté
+        type Event = fn(&mut Look, &mut Capri, u64);
+        let cases: [(&str, Event); 7] = [
+            ("elle parle", |look, c, f| {
+                at(look, c, f, true, false);
+            }),
+            ("on se parle", |look, _, _| look.set_conversing(true)),
+            ("une prise", |look, c, f| {
+                hold(look, c, f);
+            }),
+            ("un clic", |look, c, f| assert_eq!(look.poke(c, f), Some(Gesture::PerchGlitch))),
+            ("la musique", |look, c, f| {
+                at(look, c, f, false, true);
+            }),
+            ("cachée", |look, c, f| look.vanish(c, f)),
+            ("elle s'allonge", |look, c, f| {
+                look.dress_lying(Some(lie_masks()));
+                assert!(look.lie_down(c, f));
+            }),
+        ];
+        for (what, event) in cases {
+            let (mut look, mut c, frame) = seated_to_rest();
+            look.wardrobe.moves = every_move(true);
+            look.take_attention();
+            assert_eq!(look.caress(&mut c, frame), Some(Gesture::PerchEyesShut), "{what}");
+            assert!(look.take_attention(), "{what}");
+            let (_, start) = look.eyes_shut_due().unwrap();
+            event(&mut look, &mut c, frame + 1);
+            for f in frame + 2..start + 40 {
+                at(&mut look, &mut c, f, false, false);
+                assert!(look.gesture() != Some(Gesture::PerchEyesShut), "{what}, image {f}");
+            }
+            assert_eq!((look.eyes_shut_due(), look.take_reacted()), (None, None), "{what}");
+            // et pas avant vingt secondes de nouveau
+            look.set_conversing(false);
+            assert_eq!(look.caress(&mut c, start + 40), None, "{what}");
+        }
+        // allongée, elle se rassoit : de même
+        let (mut look, mut c, frame) = lying();
+        assert_eq!(look.caress(&mut c, frame), Some(Gesture::LieEyesShut));
+        let (_, start) = look.eyes_shut_due().unwrap();
+        assert!(look.sit_up(&mut c, frame + 1));
+        for f in frame + 2..start + 40 {
+            at(&mut look, &mut c, f, false, false);
+            assert!(look.gesture() != Some(Gesture::LieEyesShut), "image {f}");
+        }
+        assert_eq!(look.eyes_shut_due(), None);
+    }
+
+    #[test]
+    fn after_her_closed_eyes_her_tours_go_on_and_her_ordinary_blinks_keep_their_tours() {
+        // caressée au deuxième tour de sa boucle : ses yeux se ferment à ce tour, et ses clignements
+        // ordinaires suivent ensuite les tours de `BLINKS` comme si de rien n'était (sa boucle n'a été
+        // que figée le temps de la tenue)
+        let (mut look, mut c, _) = seated_with_moves();
+        let Seat::Sitting { since } = look.seat else { panic!("assise") };
+        let (tour, late) = (1, since + TOUR + 10);
+        at(&mut look, &mut c, late, false, false);
+        assert_eq!(look.caress(&mut c, late), Some(Gesture::PerchEyesShut));
+        let start = until_her_eyes_close(&mut look, &mut c, late, Gesture::PerchEyesShut);
+        let end = start + Gesture::PerchEyesShut.frames();
+        let held = u64::from(EYES_SHUT) - 1;
+        for next in tour + 1..tour + 5 {
+            let blink = since + held + next * TOUR + u64::from(sheets::BLINK_FROM) + 3;
+            let picture = at(&mut look, &mut c, blink.max(end), false, false);
+            let blinking = matches!(picture.drawing, Drawing::Perch(cell) if cell.strip != Strip::Perch);
+            assert_eq!(blinking, blinks(next), "tour {next}");
+        }
+    }
+
+    #[test]
+    fn caressed_late_in_her_tour_with_music_starting_she_takes_it_only_at_the_start_of_a_tour() {
+        // assise, caressée tard dans son tour (son dessin 40), et la musique qui commence aussitôt : sa
+        // boucle de musique ne commence jamais ailleurs qu'à son dessin 0
+        let (mut look, mut c, _) = seated_with_moves();
+        let Seat::Sitting { since } = look.seat else { panic!("assise") };
+        let late = since + 2 * TOUR + 40;
+        at(&mut look, &mut c, late, false, false);
+        look.caress(&mut c, late);
+        let mut first = None;
+        for f in late + 1..late + 4 * TOUR {
+            let picture = at(&mut look, &mut c, f, false, true);
+            if let Drawing::Perch(cell) = picture.drawing
+                && cell.strip == Strip::PerchMusic
+                && first.is_none()
+            {
+                first = Some(cell.index);
+            }
+        }
+        assert_eq!(first, Some(0), "sa boucle de musique commence à son dessin 0");
+    }
+
+    #[test]
+    fn music_starting_while_her_eyes_are_shut_is_taken_only_at_the_start_of_a_tour() {
+        let (mut look, mut c, frame) = seated_with_moves();
+        assert_eq!(look.caress(&mut c, frame), Some(Gesture::PerchEyesShut));
+        let start = until_her_eyes_close(&mut look, &mut c, frame, Gesture::PerchEyesShut);
+        let end = start + Gesture::PerchEyesShut.frames();
+        // la musique commence pendant qu'elle a les yeux fermés
+        for f in start + 1..end {
+            let picture = at(&mut look, &mut c, f, false, true);
+            assert!(matches!(picture.drawing, Drawing::Perch(cell) if cell.strip == Strip::PerchBlink));
+        }
+        // rouverts : sa boucle, sans la musique, jusqu'au début de son tour suivant
+        let still = |index| Drawing::Perch(sheets::Cell { strip: Strip::Perch, index });
+        assert_eq!(at(&mut look, &mut c, end, false, true).drawing, still(sheets::AFTER_BLINK));
+        let next = end + u64::from(sheets::Strip::Perch.count() - sheets::AFTER_BLINK);
+        for f in end + 1..next {
+            let picture = at(&mut look, &mut c, f, false, true);
+            assert!(
+                matches!(picture.drawing, Drawing::Perch(cell) if cell.strip == Strip::Perch),
+                "image {f}"
+            );
+        }
+        let music = at(&mut look, &mut c, next, false, true);
+        assert_eq!(music.drawing, Drawing::Perch(sheets::Cell { strip: Strip::PerchMusic, index: 0 }));
+    }
+
+    #[test]
+    fn a_caress_never_wakes_her_and_counts_for_her_life_like_a_click() {
+        // allongée, endormie : rien ne se joue, elle dort encore ; un clic, lui, la réveille
+        let (mut look, mut c, frame) = lying();
+        assert!(look.doze(&mut c, frame));
+        at(&mut look, &mut c, frame + 10, false, false);
+        look.take_attention();
+        assert_eq!(look.caress(&mut c, frame + 10), None);
+        assert!(look.take_attention());
+        let asleep = at(&mut look, &mut c, frame + 11, false, false);
+        assert_eq!(look.rest(), Rest::Asleep { lying: true });
+        assert!(matches!(asleep.drawing, Drawing::Lie(cell) if cell.strip == lie::Strip::LieSleep));
+        assert_eq!(look.gesture(), None);
+        assert_eq!(look.poke(&mut c, frame + 12), None);
+        assert_eq!(look.rest(), Rest::Lying, "un clic la réveille");
+
+        // debout, endormie : de même
+        let mut look = moving();
+        look.offer(Wants { lying: false, sleeping: true });
+        look.dress_sleeping(Some(nap_masks()));
+        let mut c = capri(&look);
+        entered(&mut look, &mut c, 100);
+        assert!(look.doze(&mut c, 100));
+        at(&mut look, &mut c, 110, false, false);
+        let tour = c.tour();
+        assert_eq!(look.caress(&mut c, 110), None);
+        for frame in 111..140 {
+            let picture = at(&mut look, &mut c, frame, false, false);
+            assert!(matches!(picture.drawing, Drawing::Life(cell) if cell.strip == life::Strip::Sleep));
+        }
+        assert_eq!((look.rest(), c.tour()), (Rest::Asleep { lying: false }, tour), "elle dort encore");
+        // sa caresse refusée endormie ne compte pas dans son attente : réveillée, une caresse la fait
+        // sourire tout de suite
+        assert!(look.rouse(&mut c, 140));
+        at(&mut look, &mut c, 140 + life::waking().len(), false, false);
+        assert_eq!(look.rest(), Rest::Awake);
+        assert_eq!(look.caress(&mut c, 140 + life::waking().len()), Some(Gesture::Grin));
+    }
+
+    #[test]
+    fn a_caress_plays_only_when_she_is_free_and_at_most_once_in_twenty_seconds() {
+        let mut look = moving();
+        let mut c = capri(&look);
+        entered(&mut look, &mut c, 100);
+        // on se parle (elle parle, on lui parle, le champ de saisie), son bonjour attend : rien, et ce
+        // n'est pas compté dans son attente ; c'est une attention quand même
+        at(&mut look, &mut c, 101, true, false);
+        assert_eq!(look.caress(&mut c, 101), None);
+        at(&mut look, &mut c, 102, false, false);
+        look.set_conversing(true);
+        assert_eq!(look.caress(&mut c, 102), None);
+        look.set_conversing(false);
+        look.set_greeting_due(true);
+        look.take_attention();
+        assert_eq!(look.caress(&mut c, 102), None);
+        assert!(look.take_attention());
+        look.set_greeting_due(false);
+        // pendant un autre geste : rien
+        assert_eq!(look.poke(&mut c, 103), Some(Gesture::Grin));
+        assert_eq!(look.caress(&mut c, 104), None);
+        at(&mut look, &mut c, 103 + Gesture::Grin.frames(), false, false);
+        assert_eq!(look.gesture(), None);
+        // libre : elle sourit ; puis plus rien pendant vingt secondes, même libre
+        let first = 200;
+        at(&mut look, &mut c, first, false, false);
+        assert_eq!(look.caress(&mut c, first), Some(Gesture::Grin));
+        at(&mut look, &mut c, first + Gesture::Grin.frames(), false, false);
+        for frame in [first + Gesture::Grin.frames(), first + CARESS_EVERY - 1] {
+            at(&mut look, &mut c, frame, false, false);
+            assert_eq!(look.caress(&mut c, frame), None, "image {frame}");
+            assert_eq!(look.gesture(), None);
+        }
+        at(&mut look, &mut c, first + CARESS_EVERY, false, false);
+        assert_eq!(look.caress(&mut c, first + CARESS_EVERY), Some(Gesture::Grin));
+        // un clic, Claude Code qui finit son tour : ils n'y comptent pas
+        let later = first + CARESS_EVERY + 200;
+        at(&mut look, &mut c, later, false, false);
+        assert_eq!(look.poke(&mut c, later), Some(Gesture::Grin));
+
+        // tenue : rien
+        let mut look = moving();
+        let mut c = capri(&look);
+        entered(&mut look, &mut c, 100);
+        hold(&mut look, &mut c, 101);
+        assert_eq!(look.caress(&mut c, 101), None);
+        // en marche : rien
+        let mut look = moving();
+        let mut c = capri(&look);
+        entered(&mut look, &mut c, 100);
+        let to = c.feet().x - 300.0;
+        assert!(look.walk(&mut c, 100, to));
+        at(&mut look, &mut c, 101, false, false);
+        assert_eq!(look.caress(&mut c, 101), None);
+        // cachée, en train de s'effacer, en chemin, en train d'apparaître : rien
+        let mut look = moving();
+        let mut c = capri(&look);
+        entered(&mut look, &mut c, 100);
+        look.vanish(&mut c, 100);
+        assert_eq!(look.caress(&mut c, 101), None);
+        let mut look = moving();
+        let mut c = capri(&look);
+        entered(&mut look, &mut c, 100);
+        assert!(look.travel(&mut c, 100, Way::Glitch));
+        assert_eq!(look.caress(&mut c, 101), None);
+        let mut look = moving();
+        let mut c = capri(&look);
+        c.step(0.0, 0);
+        look.enter(&mut c, 0);
+        at(&mut look, &mut c, 5, false, false);
+        assert_eq!(look.caress(&mut c, 5), None);
+        // pendant une intro qu'elle joue : rien
+        let mut look = moving();
+        let mut c = capri(&look);
+        c.step(0.0, 0);
+        assert!(look.perform(&mut c, Act::Fall, 0));
+        at(&mut look, &mut c, 3, false, false);
+        assert_eq!(look.caress(&mut c, 3), None);
+        // guettant : rien (elle n'y a pas de geste ; sa timidité y décide)
+        let mut look = moving();
+        let mut c = capri(&look);
+        let frame = to_a_side(&mut look, &mut c, Side::Right);
+        let mut frame = frame;
+        while c.is_gliding() || !look.is_here() {
+            frame += 1;
+            glide(&mut look, &mut c, frame);
+        }
+        assert_eq!(look.caress(&mut c, frame), None);
+        assert_eq!(look.gesture(), None);
+
+        // assise sur la musique, elle se balance déjà les yeux fermés : rien ; la musique finie, oui
+        let (mut look, mut c, frame) = seated_with_moves();
+        at(&mut look, &mut c, frame, false, true);
+        assert_eq!(look.caress(&mut c, frame), None, "la musique, pas encore prise");
+        let groove = frame + TOUR;
+        at(&mut look, &mut c, groove, false, true);
+        assert!(look.is_grooving());
+        assert_eq!(look.caress(&mut c, groove), None);
+        // la musique finie, elle la quitte au tour suivant de sa boucle : alors seulement
+        at(&mut look, &mut c, groove + 1, false, false);
+        assert_eq!(look.caress(&mut c, groove + 1), None, "elle se balance encore");
+        let after = groove + TOUR;
+        at(&mut look, &mut c, after, false, false);
+        assert!(!look.is_grooving());
+        assert_eq!(look.caress(&mut c, after), Some(Gesture::PerchEyesShut));
+        // sans ses planches assises (debout sur le bord) : elle sourit
+        let mut wardrobe = wardrobe(true, false, true);
+        wardrobe.moves = every_move(true);
+        let mut look = Look::new(wardrobe, HEIGHT);
+        let mut c = capri(&look);
+        land(&mut look, &mut c, 0);
+        at(&mut look, &mut c, 100, false, false);
+        assert_eq!(look.caress(&mut c, 100), Some(Gesture::Grin));
+        // sans sa planche de sourire, debout : rien
+        let mut look = dressed(true, true);
+        let mut c = capri(&look);
+        entered(&mut look, &mut c, 100);
+        assert_eq!(look.caress(&mut c, 100), None);
+    }
+
+    #[test]
+    fn a_grab_or_talking_cuts_her_closed_eyes_and_the_loop_goes_on_from_after_her_blink() {
+        // on lui parle pendant qu'elle a les yeux fermés : sa boucle parlante, au dessin 36
+        let (mut look, mut c, frame) = seated_with_moves();
+        assert_eq!(look.caress(&mut c, frame), Some(Gesture::PerchEyesShut));
+        let start = until_her_eyes_close(&mut look, &mut c, frame, Gesture::PerchEyesShut);
+        at(&mut look, &mut c, start + 10, false, false);
+        let talk = at(&mut look, &mut c, start + 11, true, false);
+        assert_eq!(look.gesture(), None);
+        let index = sheets::AFTER_BLINK;
+        assert_eq!(talk.drawing, Drawing::Perch(sheets::Cell { strip: Strip::PerchTalk, index }));
+        // une prise : debout tout de suite, elle pend
+        let (mut look, mut c, frame) = seated_with_moves();
+        assert_eq!(look.caress(&mut c, frame), Some(Gesture::PerchEyesShut));
+        let start = until_her_eyes_close(&mut look, &mut c, frame, Gesture::PerchEyesShut);
+        at(&mut look, &mut c, start + 5, false, false);
+        hold(&mut look, &mut c, start + 6);
+        assert_eq!(look.gesture(), None);
+        assert!(look.is_dangling(&c) && !look.is_seated(&c));
+        // allongée, de même : on lui parle, sa parole allongée au dessin 36
+        let (mut look, mut c, frame) = lying();
+        assert_eq!(look.caress(&mut c, frame), Some(Gesture::LieEyesShut));
+        let start = until_her_eyes_close(&mut look, &mut c, frame, Gesture::LieEyesShut);
+        at(&mut look, &mut c, start + 12, false, false);
+        let talk = at(&mut look, &mut c, start + 13, true, false);
+        assert_eq!(talk.drawing, Drawing::Lie(lie::Cell { strip: lie::Strip::LieTalk, index }));
+        assert_eq!((look.gesture(), look.rest()), (None, Rest::Lying));
+    }
+
+    /// Le point de son dessin `picture` à (`u`, `v`) de sa case, à l'écran (penché s'il penche).
+    fn on_drawing(picture: &Picture, u: f32, v: f32) -> Vec2 {
+        let p = picture.rect.min + Vec2::new(picture.rect.size.x * u, picture.rect.size.y * v);
+        match (picture.lean, picture.tilt) {
+            (Some(lean), _) => lean.turned(p),
+            (None, Some(tilt)) => tilt.turned(p),
+            (None, None) => p,
+        }
+    }
+
+    #[test]
+    fn her_hair_is_what_shows_of_her_above_her_eyes_and_follows_her_drawing() {
+        // debout : au-dessus de ses yeux, oui ; ses yeux, son visage, son corps, non ; à côté, non
+        let mut look = moving();
+        let mut c = capri(&look);
+        let standing = entered(&mut look, &mut c, 100);
+        let line = stand::EYES.0.1 as f32 / sheets::CELL_HEIGHT as f32;
+        assert!(look.on_hair(&c, on_drawing(&standing, 0.5, line * 0.5)));
+        assert!(look.on_hair(&c, on_drawing(&standing, 0.5, line - 0.005)));
+        assert!(!look.on_hair(&c, on_drawing(&standing, 0.5, line + 0.005)));
+        assert!(!look.on_hair(&c, on_drawing(&standing, 0.5, 0.7)));
+        assert!(!look.on_hair(&c, standing.rect.min - Vec2::new(20.0, 20.0)));
+        // lancée, penchée par son élan (sa boucle debout, sans sa planche en l'air) : la zone suit son
+        // dessin penché
+        let mut look = dressed(true, true);
+        let mut c = built(&look);
+        entered(&mut look, &mut c, 100);
+        let cursor = c.position() + Vec2::new(60.0, 200.0);
+        assert!(look.hold(&mut c, &grab_at(cursor, 0.0)));
+        c.drag_to(cursor + Vec2::new(-15.0, 0.0), 0.01);
+        c.release(0.01);
+        tick(&mut look, &mut c, 101);
+        // son élan rejoint, comme un instant plus tard
+        c.settle_tilt();
+        let flying = look.picture(&c);
+        assert!(carried(&c) && matches!(flying.drawing, Drawing::Stand(_)), "{flying:?}");
+        let tilt = flying.tilt.expect("penchée en vol");
+        assert!(tilt.angle.abs() > 2f32.to_radians(), "{tilt:?}");
+        let mut differ = 0;
+        for i in 0..20 {
+            for j in 0..20 {
+                let p = flying.rect.min
+                    + Vec2::new(flying.rect.size.x * i as f32 / 20.0, flying.rect.size.y * j as f32 / 40.0);
+                let expected = look.is_over(&c, p)
+                    && flying.rect.to_unit(tilt.upright(p)).is_some_and(|uv| uv.y < line)
+                    && matches!(flying.drawing, Drawing::Stand(_));
+                assert_eq!(look.on_hair(&c, p), expected, "{p:?}");
+                differ += usize::from(flying.rect.to_unit(p).is_some_and(|uv| uv.y < line) != expected);
+            }
+        }
+        assert!(differ > 0, "penchée, sa zone n'est pas celle de son dessin droit");
+        // lancée, son image étirée : où le curseur est pour une caresse suit la même ligne de ses yeux
+        for u in [0.2, 0.5, 0.8] {
+            let (above, below) = (on_drawing(&flying, u, line - 0.01), on_drawing(&flying, u, line + 0.01));
+            assert!(matches!(look.hair_spot(&c, above), crate::caress::Spot::Near { .. }), "{u}");
+            assert_eq!(look.hair_spot(&c, below), crate::caress::Spot::Below, "{u}");
+        }
+        // de part et d'autre de sa hanche, juste au-dessus et juste au-dessous de la ligne de ses yeux
+        // penchée (à l'écran, elle monte d'un côté et descend de l'autre de plus que cet écart)
+        for u in [0.05, 0.95] {
+            let (above, below) = (on_drawing(&flying, u, line - 0.01), on_drawing(&flying, u, line + 0.01));
+            assert!(look.on_hair(&c, above) && !look.on_hair(&c, below), "{u} : {above:?} {below:?}");
+        }
+
+        // assise : au-dessus de ses yeux, sur elle (son masque), oui
+        let (look, c, _) = seated_with_moves();
+        let seated = look.picture(&c);
+        let line = sheets::EYES.0.1 as f32 / sheets::CELL_HEIGHT as f32;
+        // son masque d'essai : plein de (10, 40) à (150, 370) dans sa case de 196 × 384
+        let (u, top) = (80.0 / sheets::NARROW as f32, 45.0 / sheets::CELL_HEIGHT as f32);
+        assert!(look.on_hair(&c, on_drawing(&seated, u, top)));
+        assert!(look.on_hair(&c, on_drawing(&seated, u, line - 0.005)));
+        assert!(!look.on_hair(&c, on_drawing(&seated, u, line + 0.005)));
+        assert!(
+            !look.on_hair(&c, on_drawing(&seated, 180.0 / sheets::NARROW as f32, top)),
+            "hors de son masque"
+        );
+        // allongée : de même, au-dessus de ses yeux allongée
+        let (look, c, _) = lying();
+        let lain = look.picture(&c);
+        let line = lie::EYES.0.1 as f32 / lie::CELL_HEIGHT as f32;
+        assert!(look.on_hair(&c, on_drawing(&lain, 0.3, line * 0.5)));
+        assert!(!look.on_hair(&c, on_drawing(&lain, 0.3, line + 0.01)));
+        // à droite de sa hanche, ses jambes : jamais, même au-dessus de la ligne de ses yeux
+        let hip = lie::HIP / lie::NARROW as f32;
+        assert!(look.on_hair(&c, on_drawing(&lain, hip - 0.01, line * 0.5)));
+        assert!(!look.on_hair(&c, on_drawing(&lain, hip + 0.01, line * 0.5)));
+
+        // guettant : seulement ce qui se voit d'elle, redressé
+        let mut look = moving();
+        let mut c = capri(&look);
+        let mut frame = to_a_side(&mut look, &mut c, Side::Right);
+        while c.is_gliding() || !look.is_here() {
+            frame += 1;
+            glide(&mut look, &mut c, frame);
+        }
+        let lurking = look.picture(&c);
+        let lean = lurking.lean.expect("penchée");
+        let line = stand::EYES.0.1 as f32 / sheets::CELL_HEIGHT as f32;
+        let hair = on_drawing(&lurking, 0.5, line * 0.4);
+        assert_eq!(look.on_hair(&c, hair), lean.shows(hair) && look.is_over(&c, hair));
+        assert!(look.on_hair(&c, hair), "sa tête dépasse : {hair:?}");
+        assert!(!look.on_hair(&c, on_drawing(&lurking, 0.5, line + 0.05)));
+
+        // son dessin d'avant, ses planches de vie, et quand elle n'est pas là : jamais
+        let mut look = dressed(false, false);
+        let mut c = capri(&look);
+        let cutout = entered(&mut look, &mut c, 100);
+        assert!(!look.on_hair(&c, on_drawing(&cutout, 0.5, 0.1)));
+        let mut look = moving();
+        let mut c = capri(&look);
+        entered(&mut look, &mut c, 100);
+        assert_eq!(look.poke(&mut c, 100), Some(Gesture::Grin));
+        let grin = at(&mut look, &mut c, 101, false, false);
+        assert!(!look.on_hair(&c, on_drawing(&grin, 0.5, 0.15)));
+        let mut look = moving();
+        let mut c = capri(&look);
+        c.step(0.0, 0);
+        look.enter(&mut c, 0);
+        let appearing = at(&mut look, &mut c, 5, false, false);
+        assert!(!look.on_hair(&c, on_drawing(&appearing, 0.5, 0.15)));
+        // en train de se refaire là où elle va, dans un glitch, sur son dessin debout figé : on peut
+        // l'attraper, mais elle n'est pas encore là
+        let mut look = moving();
+        let mut c = capri(&look);
+        entered(&mut look, &mut c, 100);
+        assert!(look.travel(&mut c, 100, Way::Glitch));
+        let mut frame = 100;
+        while !look.is_between() {
+            frame += 1;
+            at(&mut look, &mut c, frame, false, false);
+        }
+        look.arrive(&mut c, frame);
+        let coming = at(&mut look, &mut c, frame + 1, false, false);
+        assert!(matches!(coming.drawing, Drawing::Stand(_)) && coming.glitch.is_some(), "{coming:?}");
+        let hair = on_drawing(&coming, 0.5, 0.15);
+        assert!(look.is_over(&c, hair) && !look.is_here());
+        assert!(!look.on_hair(&c, hair));
     }
 }

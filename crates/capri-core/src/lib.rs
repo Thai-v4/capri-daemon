@@ -22,6 +22,8 @@
 //! images, quelle image montrer à chaque image, où (tout l'écran), quand elle est finie et ce qui
 //! la coupe (`capri-app` décode ses images une à une) ; pour une intro qu'elle joue elle-même
 //! ([`intro::act`]), ce que font son corps et son dessin, que [`look`] joue.
+//! [`caress`] reconnaît une caresse (le curseur en va-et-vient sur ses cheveux, sans bouton) ;
+//! [`look`] dit où sont ses cheveux et ce qu'elle en fait.
 //! [`pace`] dit quand la boucle se réveille : ses dessins restent à 24 i/s, mais sa position suit
 //! le curseur ou sa fenêtre à la cadence de l'écran.
 //! [`scale`] dit sa taille, choisie par l'utilisateur : une échelle rapportée à sa hauteur debout,
@@ -38,6 +40,7 @@ pub mod anim;
 pub mod banner;
 pub mod body;
 pub mod bundle;
+pub mod caress;
 pub mod codesign;
 pub mod form;
 pub mod geom;

@@ -708,6 +708,144 @@ mod tests {
     /// 2026 sur les vraies planches.
     const SEEN_ALPHA: u8 = 24;
 
+    /// Le vert autour de ses yeux, dans ses poses assise et allongée (comme `life::EYES` le mesure :
+    /// rouge sous 140, vert au-dessus de 150, bleu sous 190, opaque).
+    fn eye_green(p: &[u8]) -> bool {
+        p[3] > 200 && p[1] > 150 && p[0] < 140 && p[2] < 190
+    }
+
+    /// Une case (RGBA, `width` px de large) : la boîte du vert de ses yeux dans `region` (colonnes,
+    /// lignes), ajoutée à `found`.
+    fn eye_box(
+        found: Option<((u32, u32), (u32, u32))>,
+        pixels: &[u8],
+        width: u32,
+        region: (std::ops::Range<u32>, std::ops::Range<u32>),
+    ) -> Option<((u32, u32), (u32, u32))> {
+        let mut found = found;
+        for y in region.1 {
+            for x in region.0.clone() {
+                let at = ((y * width + x) * 4) as usize;
+                if eye_green(&pixels[at..at + 4]) {
+                    found = Some(match found {
+                        None => ((x, y), (x, y)),
+                        Some(((x0, y0), (x1, y1))) => ((x0.min(x), y0.min(y)), (x1.max(x), y1.max(y))),
+                    });
+                }
+            }
+        }
+        found
+    }
+
+    /// Son œil, dans la boîte `eyes` de ses yeux, ses yeux ouverts (`open`, les dessins 0 et 7 de son
+    /// clignement) : ligne par ligne, ce qui n'est pas vert entre le premier et le dernier pixel vert
+    /// (son iris, le blanc, le noir autour), dans l'un ou l'autre.
+    fn eye_opening(
+        open: [&[u8]; 2],
+        width: u32,
+        ((x0, y0), (x1, y1)): ((u32, u32), (u32, u32)),
+    ) -> Vec<(u32, u32)> {
+        let mut opening = Vec::new();
+        for pixels in open {
+            let green = |x: u32, y: u32| eye_green(&pixels[((y * width + x) * 4) as usize..][..4]);
+            for y in y0..=y1 {
+                let row: Vec<u32> = (x0..=x1).filter(|&x| green(x, y)).collect();
+                if let (Some(&a), Some(&b)) = (row.first(), row.last()) {
+                    opening.extend((a..=b).filter(|&x| !green(x, y)).map(|x| (x, y)));
+                }
+            }
+        }
+        opening.sort_unstable();
+        opening.dedup();
+        opening
+    }
+
+    /// Combien de son œil (`opening`) sa paupière couvre (le vert) dans ce dessin.
+    fn lid_covers(pixels: &[u8], width: u32, opening: &[(u32, u32)]) -> usize {
+        opening.iter().filter(|&&(x, y)| eye_green(&pixels[((y * width + x) * 4) as usize..][..4])).count()
+    }
+
+    /// Combien de pixels de la boîte `eyes` changent (de plus de 60 sur leurs quatre canaux) d'un dessin
+    /// à l'autre.
+    fn eye_changes(a: &[u8], b: &[u8], width: u32, ((x0, y0), (x1, y1)): ((u32, u32), (u32, u32))) -> usize {
+        (y0..=y1)
+            .flat_map(|y| (x0..=x1).map(move |x| ((y * width + x) * 4) as usize))
+            .filter(|&at| {
+                (0..4).map(|k| (i32::from(a[at + k]) - i32::from(b[at + k])).abs()).sum::<i32>() > 60
+            })
+            .count()
+    }
+
+    /// Le plus fermé des huit dessins d'un clignement (`cells`, ses pixels) : celui où sa paupière couvre
+    /// le plus de son œil ([`eye_opening`], [`lid_covers`]) ; à égalité, le plus immobile (ce qui change
+    /// le moins de lui à ses deux voisins : la paupière au repos, pas en train de se fermer ni de se
+    /// rouvrir). Ses dessins 1 à 6 couvrent presque tout son œil, 0 et 7 presque rien. Rend la
+    /// couverture et l'immobilité de chacun, ou ce qui ne va pas.
+    fn closest_of(
+        cells: &[Vec<u8>],
+        width: u32,
+        eyes: ((u32, u32), (u32, u32)),
+        closest: u32,
+    ) -> Result<(Vec<usize>, Vec<usize>), String> {
+        let opening = eye_opening([&cells[0], &cells[7]], width, eyes);
+        let covers: Vec<usize> = cells.iter().map(|cell| lid_covers(cell, width, &opening)).collect();
+        let still: Vec<usize> = (0..8)
+            .map(|i| match i {
+                1..=6 => {
+                    eye_changes(&cells[i], &cells[i - 1], width, eyes)
+                        + eye_changes(&cells[i], &cells[i + 1], width, eyes)
+                }
+                _ => usize::MAX,
+            })
+            .collect();
+        let most = covers.iter().copied().max().unwrap_or(0);
+        let tied: Vec<usize> = (0..8).filter(|&i| covers[i] == most).collect();
+        let steadiest = tied.iter().copied().map(|i| still[i]).min().unwrap_or(usize::MAX);
+        let chosen: Vec<usize> = tied.into_iter().filter(|&i| still[i] == steadiest).collect();
+        let shut = covers[1..=6].iter().all(|&c| c * 10 >= opening.len() * 8);
+        let open = covers[0] * 4 < opening.len() && covers[7] * 4 < opening.len();
+        if chosen != [closest as usize] || !shut || !open {
+            return Err(format!(
+                "son œil de {} pixels, couvert {covers:?}, immobile {still:?}",
+                opening.len()
+            ));
+        }
+        Ok((covers, still))
+    }
+
+    /// La boîte de ce qui est dessiné (alpha au-dessus de 96, comme son masque de clic) au-dessus de la
+    /// ligne `line` et à gauche de la colonne `right`, ajoutée à `found` : ses cheveux au-dessus de ses
+    /// yeux.
+    fn hair_box(
+        found: Option<((u32, u32), (u32, u32))>,
+        pixels: &[u8],
+        width: u32,
+        line: u32,
+        right: u32,
+    ) -> Option<((u32, u32), (u32, u32))> {
+        let mut found = found;
+        for y in 0..line {
+            for x in 0..width.min(right) {
+                if pixels[((y * width + x) * 4 + 3) as usize] > 96 {
+                    found = Some(match found {
+                        None => ((x, y), (x, y)),
+                        Some(((x0, y0), (x1, y1))) => ((x0.min(x), y0.min(y)), (x1.max(x), y1.max(y))),
+                    });
+                }
+            }
+        }
+        found
+    }
+
+    /// Les pixels verts (le vert de ses yeux ou de sa tenue) au-dessus de la ligne `line` : aucun, là où
+    /// il n'y a que ses cheveux.
+    fn green_above(pixels: &[u8], width: u32, line: u32) -> usize {
+        (0..line)
+            .flat_map(|y| (0..width).map(move |x| ((y * width + x) * 4) as usize))
+            .filter(|&at| eye_green(&pixels[at..at + 4]))
+            .count()
+    }
+
     /// Chacun de ses dessins qui peuvent pencher, sur les vraies images (`CAPRI_ASSETS`) : chaque case
     /// de sa boucle, de ses clignements (la variante glitchée comprise) et de sa bouche, de sa planche
     /// en l'air, de celle où elle se relève, de son sourire, et son dessin d'avant. Chaque pixel qui se
@@ -925,6 +1063,180 @@ mod tests {
         assert!(masks.narrow.hit(uv(rest.0 + 10, seat - 2)), "sa main sur le bord");
         assert!(!masks.narrow.hit(uv(2, 10)), "le coin de la case");
         assert!((0.1..0.6).contains(&masks.narrow.coverage()), "{}", masks.narrow.coverage());
+
+        // ses yeux (le lot 15) : le vert autour de son œil, autour de sa tête (le vert de sa tenue, plus
+        // bas à gauche, n'en est pas) ; dans sa boucle, son clignement et sa parole, exactement la boîte
+        // mesurée ; au-dessus de leur haut, rien de vert : ses cheveux seulement, là où on la caresse
+        let cell =
+            |strip: Strip, index: u32| sheets::cell_pixels(strip, &sheets.get(strip).rgba, index).unwrap();
+        let (mut eyes, mut hair) = (None, None);
+        for strip in [Strip::Perch, Strip::PerchBlink, Strip::PerchTalk] {
+            for index in 0..strip.count() {
+                let pixels = cell(strip, index);
+                eyes = eye_box(eyes, &pixels, sheets::NARROW, (115..143, 146..177));
+                hair = hair_box(hair, &pixels, sheets::NARROW, sheets::EYES.0.1, sheets::NARROW);
+                let above = green_above(&pixels, sheets::NARROW, sheets::EYES.0.1);
+                assert_eq!(above, 0, "{strip:?} {index} : du vert au-dessus de ses yeux");
+            }
+        }
+        assert_eq!(eyes, Some(sheets::EYES), "ses yeux");
+        assert_eq!(hair, Some(sheets::HAIR), "ses cheveux au-dessus de ses yeux");
+        // le plus fermé de son clignement : sa paupière couvre le plus de son œil, et elle est au repos
+        let blink: Vec<Vec<u8>> = (0..8).map(|index| cell(Strip::PerchBlink, index)).collect();
+        let (covers, still) = closest_of(&blink, sheets::NARROW, sheets::EYES, sheets::CLOSEST)
+            .unwrap_or_else(|what| panic!("son clignement assise : {what}"));
+        assert_eq!(covers, [17, 121, 121, 120, 121, 121, 119, 22], "mesuré le 1er décembre 2026");
+        assert_eq!(&still[1..=6], [271, 140, 149, 70, 73, 304], "mesuré le 1er décembre 2026");
+    }
+
+    /// Combien de pixels changent d'un dessin à l'autre (une composante RGBA qui diffère).
+    fn changed(a: &[u8], b: &[u8]) -> usize {
+        a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0).filter(|(p, q)| p != q).count()
+    }
+
+    /// Ses dessins assis ou allongés, image par image, de l'image `from` à `to` : posée sur un bord,
+    /// avec ses planches allongées (`lying` : elle s'y allonge d'abord), caressée à l'image `caress`
+    /// (s'il y en a une). Le vrai code de son dessin (`Look`), des masques d'essai.
+    fn seated_drawings(
+        lying: bool,
+        caress: Option<u64>,
+        from: u64,
+        to: u64,
+    ) -> Vec<capri_core::look::Drawing> {
+        use capri_core::look::{LieMasks, Look, Moves, PerchMasks, Wants, Wardrobe};
+        use capri_core::perch::{Perch, Spot};
+        use capri_core::sheets::{lie, stand};
+        use capri_core::{AlphaMask, Capri, Rect, Vec2};
+        let full = |w: u32, h: u32| AlphaMask::from_rgba(w, h, &vec![255; (w * h * 4) as usize], 96, 0);
+        let wardrobe = Wardrobe {
+            cutout: full(220, 420),
+            stand: Some(full(stand::CELL_WIDTH, sheets::CELL_HEIGHT)),
+            perch: Some(PerchMasks {
+                narrow: full(sheets::NARROW, sheets::CELL_HEIGHT),
+                wide: full(sheets::WIDE, sheets::CELL_HEIGHT),
+            }),
+            life: None,
+            moves: Moves { perch_glitch: true, ..Moves::default() },
+        };
+        let mut look = Look::new(wardrobe, 600.0);
+        look.offer(Wants { lying: true, sleeping: false });
+        look.set_room_to_lie(true);
+        look.dress_lying(Some(LieMasks {
+            narrow: full(lie::NARROW, lie::CELL_HEIGHT),
+            wide: full(lie::WIDE, lie::CELL_HEIGHT),
+        }));
+        let screen = Rect::new(Vec2::ZERO, Vec2::new(3024.0, 1964.0));
+        let mut c = Capri::new(look.standing_size(), screen, Vec2::new(1000.0, 800.0));
+        c.set_feet(look.standing_feet());
+        c.step(0.0, 0);
+        c.land(Perch {
+            spot: Spot { window: 7, along: 400.0, left: 600.0, width: 1600.0 },
+            feet: Vec2::new(1000.0, 1200.0),
+        });
+        let at = |look: &mut Look, c: &mut Capri, frame: u64| {
+            c.step(0.0, frame);
+            look.update(c, frame, false, false);
+            look.picture(c).drawing
+        };
+        at(&mut look, &mut c, 0);
+        if lying {
+            at(&mut look, &mut c, 40);
+            assert!(look.lie_down(&mut c, 40));
+            at(&mut look, &mut c, 70);
+        }
+        let mut drawings = Vec::new();
+        for frame in from..to {
+            if Some(frame) == caress {
+                look.caress(&mut c, frame);
+            }
+            drawings.push(at(&mut look, &mut c, frame));
+        }
+        drawings
+    }
+
+    /// Le lot 15, sur les vraies planches : caressée assise ou allongée à n'importe quelle image de sa
+    /// boucle, ses yeux se ferment sans saut de dessin. D'une image à la suivante, son dessin ne change
+    /// jamais plus de pixels que le plus grand écart de deux dessins voisins de sa boucle telle qu'elle
+    /// se montre sans caresse (huit tours, ses clignements ordinaires compris), à `JUMP_MARGIN` près.
+    /// Et jamais ses yeux ne se rouvrent une image au milieu d'un clignement : fermés, ouverts, fermés.
+    #[test]
+    fn caressed_her_eyes_close_without_a_jump_on_the_real_sheets() {
+        use capri_core::look::Drawing;
+        use capri_core::sheets::lie;
+        /// Combien de fois le plus grand écart ordinaire un pas de ses yeux fermés peut changer : aucune
+        /// marge, ce sont les mêmes passages d'un dessin à l'autre que son clignement ordinaire.
+        const JUMP_MARGIN: f64 = 1.0;
+        let Some(dir) = super::assets_dir() else { return };
+        if !Strip::SET.iter().all(|strip| dir.join(sheets::DIR).join(strip.file()).is_file())
+            || !lie::Strip::ALL.iter().all(|strip| dir.join(lie::DIR).join(strip.file()).is_file())
+        {
+            return;
+        }
+        let perch = perch::load_from(&dir).expect("les vraies planches");
+        let lie_strip =
+            |strip: lie::Strip| image::open(dir.join(lie::DIR).join(strip.file())).unwrap().into_rgba8();
+        let lies: Vec<(lie::Strip, image::RgbaImage)> =
+            [lie::Strip::Lie, lie::Strip::LieBlink, lie::Strip::LieTalk].map(|s| (s, lie_strip(s))).into();
+        let pixels = |drawing: Drawing| -> Vec<u8> {
+            match drawing {
+                Drawing::Perch(cell) => {
+                    sheets::cell_pixels(cell.strip, &perch.get(cell.strip).rgba, cell.index).unwrap()
+                }
+                Drawing::Lie(cell) => {
+                    let (_, image) = lies.iter().find(|(strip, _)| *strip == cell.strip).expect("sa planche");
+                    let (w, h) = cell.strip.cell();
+                    image::imageops::crop_imm(image, cell.index * w, 0, w, h).to_image().into_raw()
+                }
+                other => panic!("{other:?}"),
+            }
+        };
+        let open = |drawing: Drawing| match drawing {
+            Drawing::Perch(cell) if cell.strip == Strip::PerchBlink => cell.index == 0 || cell.index == 7,
+            Drawing::Lie(cell) if cell.strip == lie::Strip::LieBlink => cell.index == 0 || cell.index == 7,
+            _ => true,
+        };
+        let biggest = |drawings: &[Drawing]| {
+            drawings
+                .windows(2)
+                .filter(|pair| pair[0] != pair[1])
+                .map(|pair| changed(&pixels(pair[0]), &pixels(pair[1])))
+                .max()
+                .unwrap_or(0)
+        };
+        for (lying, name) in [(false, "assise"), (true, "allongée")] {
+            // (à partir d'une image qui suit déjà sa boucle, la caresse à l'image 0 comprise)
+            let start = 200;
+            let ordinary = biggest(&seated_drawings(lying, None, start, start + 8 * 60));
+            let mut worst = (0, 0);
+            for offset in 0..60 {
+                let drawings =
+                    seated_drawings(lying, Some(start + offset), start - 1, start + offset + 3 * 60);
+                // de l'image d'avant la caresse : le passage de sa boucle à ses yeux fermés compris
+                let most = biggest(&drawings[offset as usize..]);
+                if most > worst.0 {
+                    worst = (most, offset);
+                }
+                // jamais fermés, ouverts une ou deux images, puis fermés de nouveau
+                let shut = |d: Drawing| !open(d);
+                for (i, w) in drawings.windows(3).enumerate() {
+                    let reopened = shut(w[0]) && !shut(w[1]) && shut(w[2]);
+                    assert!(
+                        !reopened,
+                        "{name}, caressée à {offset} : ses yeux rouverts une image à {}",
+                        i + 1
+                    );
+                }
+            }
+            println!(
+                "{name} : écart ordinaire le plus grand {ordinary} pixels, caressée {} (à l'image {} de sa boucle)",
+                worst.0, worst.1
+            );
+            assert!(
+                worst.0 as f64 <= ordinary as f64 * JUMP_MARGIN,
+                "{name} : {} contre {ordinary}",
+                worst.0
+            );
+        }
     }
 
     /// Où elle cherche ses images : l'ordre, puis de vrais dossiers.
@@ -1412,6 +1724,18 @@ mod tests {
                 }
             }
             assert_eq!(eyes, stand::EYES, "ses yeux");
+            // (le lot 15) au-dessus du haut de ses yeux, rien de vert (ni ses yeux ni sa tenue) : ses
+            // cheveux seulement, là où on la caresse
+            let mut hair = None;
+            for strip in [Strip::Stand, Strip::StandBlink] {
+                for index in 0..strip.count() {
+                    let above = super::green_above(&cell(strip, index), CELL_WIDTH, stand::EYES.0.1);
+                    assert_eq!(above, 0, "{strip:?} {index} : du vert au-dessus de ses yeux");
+                    hair =
+                        super::hair_box(hair, &cell(strip, index), CELL_WIDTH, stand::EYES.0.1, CELL_WIDTH);
+                }
+            }
+            assert_eq!(hair, Some(stand::HAIR), "ses cheveux au-dessus de ses yeux");
 
             // guettant, sur ses vrais dessins
             use capri_core::Vec2;
@@ -2208,6 +2532,41 @@ mod tests {
             // ses yeux, à la même place dans sa boucle et son sommeil (le haut de son visage)
             let (ex, ey) = eyes(&cell(&lying, lie::NARROW, 0), (110, 70, 150, 105));
             assert!((ex - 133.5).abs() < 1.0 && (ey - 89.2).abs() < 1.0, "({ex}, {ey})");
+            // (le lot 15) le vert autour de son œil : dans sa boucle, son clignement et sa parole,
+            // exactement la boîte mesurée ; au-dessus de leur haut, rien de vert (ses jambes, à droite,
+            // ne montent pas si haut) : ses cheveux seulement, là où on la caresse
+            let (mut found, mut hair) = (None, None);
+            for (strip, image) in
+                [(lie::Strip::Lie, &lying), (lie::Strip::LieBlink, &blink), (lie::Strip::LieTalk, &talk)]
+            {
+                for index in 0..strip.count() {
+                    let drawing = cell(image, lie::NARROW, index);
+                    let right = lie::HIP as u32;
+                    hair = super::hair_box(hair, drawing.as_raw(), lie::NARROW, lie::EYES.0.1, right);
+                    found = super::eye_box(found, drawing.as_raw(), lie::NARROW, (110..150, 70..105));
+                    let above = super::green_above(drawing.as_raw(), lie::NARROW, lie::EYES.0.1);
+                    assert_eq!(above, 0, "{strip:?} {index} : du vert au-dessus de ses yeux");
+                    // au-dessus de ses yeux : ses cheveux (et leur halo), jusqu'à la colonne 194 ; à droite
+                    // de sa hanche, rien que le halo de son genou replié (alpha sous 16, aux lignes 79 et
+                    // 80 : il commence à la ligne de ses yeux), que sa zone laisse de côté
+                    for (x, y, p) in
+                        drawing.enumerate_pixels().filter(|(_, y, p)| *y < lie::EYES.0.1 && p[3] > 0)
+                    {
+                        let hair = x <= 194;
+                        let knee = x as f32 > lie::HIP && p[3] < 16;
+                        assert!(hair || knee, "{strip:?} {index} : ({x}, {y}), alpha {}", p[3]);
+                    }
+                }
+            }
+            assert_eq!(found, Some(lie::EYES), "ses yeux");
+            assert_eq!(hair, Some(lie::HAIR), "ses cheveux au-dessus de ses yeux, à gauche de sa hanche");
+            // le plus fermé de son clignement
+            let cells: Vec<Vec<u8>> =
+                (0..8).map(|index| cell(&blink, lie::NARROW, index).into_raw()).collect();
+            let (covers, still) = super::closest_of(&cells, lie::NARROW, lie::EYES, lie::CLOSEST)
+                .unwrap_or_else(|what| panic!("son clignement allongée : {what}"));
+            assert_eq!(covers, [6, 102, 102, 102, 102, 102, 103, 4], "mesuré le 1er décembre 2026");
+            assert_eq!(&still[1..=6], [115, 3, 5, 7, 8, 120], "mesuré le 1er décembre 2026");
         }
 
         #[test]

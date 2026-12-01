@@ -1079,9 +1079,14 @@ impl Roamer {
             events.push(Event::Fidgeted);
         }
         // son repos est suivi à chaque pas ; il ne commence ni ne finit que si rien d'autre ne
-        // s'est passé à ce pas
+        // s'est passé à ce pas. Son repos arrêté sans qu'on s'occupe d'elle (`Event::Unsettled`) l'a
+        // été par son dessin, avant ce pas : il se dit en premier
         let quiet = events.is_empty();
-        events.extend(self.rests(look, capri, busy, now, frame, quiet));
+        match self.rests(look, capri, busy, now, frame, quiet) {
+            Some(event @ Event::Unsettled { .. }) => events.insert(0, event),
+            Some(event) => events.push(event),
+            None => {}
+        }
         events
     }
 
@@ -1386,9 +1391,12 @@ impl Roamer {
         let was_perched = std::mem::replace(&mut self.was_perched, perched);
         let was_lurking = std::mem::replace(&mut self.was_lurking, lurking);
         let left = (was_perched && !perched) || (was_lurking && !lurking);
+        // une intro qu'elle joue l'a ôtée de son bord ou de son côté (« Voir une intro ») : ce n'est pas
+        // un bord perdu ; revenue à sa place, l'intro finie, elle attend comme d'habitude
+        // (`Roamer::came_back`)
         if was_carried && !carried {
             self.roam.stay(now, Stay::ByHand);
-        } else if left && !carried && !look.is_traveling() {
+        } else if left && !carried && !look.is_traveling() && !look.is_performing() {
             self.roam.stay(now, Stay::Lost);
             // son côté parti sous elle : elle se choisit vite une autre place, debout ou sur un
             // autre côté compris, sans l'attente d'après une arrivée
@@ -2470,6 +2478,32 @@ mod tests {
             assert_eq!(events[1], Event::Arrived { seated: false, lurking: false, lost: false });
         }
         assert_eq!(desk.reads, 0);
+    }
+
+    #[test]
+    fn leaving_her_edge_for_an_intro_is_not_a_lost_edge() {
+        let (mut roamer, mut look, mut capri) = launched(4, true);
+        let mut desk = world();
+        run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), 1..40);
+        let bench = perch::benches(&desk.windows, SCREEN, sitting())[0];
+        capri.set_on(bench.at(bench.lo));
+        run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), 40..41);
+        assert!(capri.perched().is_some());
+        // « Voir une intro » : elle s'efface de son bord, puis la joue (le film ne fait pas de pas de sa vie)
+        assert!(look.bow_out(&mut capri, 41).is_ok());
+        let mut frame = 41;
+        while !look.is_offstage() {
+            frame += 1;
+            run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), frame..frame + 1);
+            assert!(frame < 200, "effacée");
+        }
+        let before = roamer.next();
+        let now = frame as f64 / 24.0;
+        assert!(before > now + LOST.max, "{before}");
+        assert!(look.perform(&mut capri, crate::intro::Act::Gather, frame + 1));
+        assert!(capri.perched().is_none(), "l'intro l'a ôtée de son bord");
+        run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), frame + 1..frame + 3);
+        assert_eq!(roamer.next(), before, "pas un bord perdu");
     }
 
     #[test]
@@ -4344,6 +4378,53 @@ mod tests {
             assert_eq!(look.rest(), Rest::Awake, "{gone}");
             assert_eq!(capri.perched().is_some(), gone == "place", "{gone}");
         }
+    }
+
+    #[test]
+    fn her_edge_gone_while_she_lies_and_asked_to_move_in_the_same_step_is_said_in_order() {
+        // allongée ; sa fenêtre fermée sous elle, et « Changer de place » au même pas : ce qui est arrivé
+        // d'abord (plus allongée, son bord parti) se dit d'abord, puis son départ
+        let (mut roamer, mut look, mut capri) = resting(4, true, false);
+        let mut desk = long_desk();
+        let never = |_: f64| false;
+        let mut frame = 1;
+        while look.rest() != Rest::Lying || look.gesture().is_some() {
+            lived(
+                &mut roamer,
+                &mut look,
+                &mut capri,
+                &mut desk,
+                Busy::default(),
+                false,
+                frame..frame + 4,
+                4,
+                &never,
+            );
+            frame += 4;
+            assert!(frame < 24 * 3600, "jamais allongée");
+        }
+        let window = capri.perched().expect("posée").window;
+        desk.windows.retain(|seen| seen.id != window);
+        desk.windows.push(seen(42, rect(200.0, 1500.0, 1600.0, 400.0)));
+        roamer.ask();
+        let events: Vec<Event> = lived(
+            &mut roamer,
+            &mut look,
+            &mut capri,
+            &mut desk,
+            Busy::default(),
+            false,
+            frame..frame + 1,
+            1,
+            &never,
+        )
+        .into_iter()
+        .map(|(_, event)| event)
+        .collect();
+        let unsettled = events.iter().position(|event| matches!(event, Event::Unsettled { .. }));
+        let leaves = events.iter().position(|event| matches!(event, Event::Leaves { .. }));
+        assert!(unsettled.is_some() && leaves.is_some(), "{events:?}");
+        assert!(unsettled < leaves, "{events:?}");
     }
 
     #[test]

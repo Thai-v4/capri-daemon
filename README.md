@@ -800,6 +800,37 @@ son balancement réveillait la boucle une demi-seconde à chaque fois qu'elle s'
 réveillait), images fixes rendues et regardées ; **pas encore regardé en mouvement** : la liste
 est dans « État de validation ».
 
+### La caresser
+
+Le quinzième lot, demandé le 30 novembre 2026 (une idée de mochiiwuff/capri-desktop,
+réécrite). Aucune image nouvelle.
+
+- **Le geste** : passe la souris en va-et-vient sur ses cheveux, sans cliquer. Deux allers et
+  retours suffisent, lents ou rapides (jusqu'à une seconde par passage) ; tu peux déborder de
+  ses cheveux sur les côtés et au-dessus, pas sous ses yeux ;
+- **debout, elle sourit** ;
+- **assise ou allongée, elle ferme les yeux un moment** : les dessins de son clignement, le
+  plus fermé tenu une seconde. Sans saut : elle attend le moment de sa boucle où son
+  clignement commence, deux secondes et demie au plus après ta caresse ;
+- **une fois toutes les vingt secondes au plus**, pour que cela reste un plaisir ;
+- **ce qui ne la caresse pas** : traverser ses cheveux, s'y arrêter, trembler, lire une ligne
+  de texte derrière elle, secouer la souris pour la retrouver, ou un glissé commencé dans une
+  autre app ;
+- **un clic ou une prise** pendant le geste se fait comme d'habitude, et l'annule ;
+- **endormie, une caresse ne la réveille pas.** Rien non plus quand elle guette, tenue,
+  cachée, pendant qu'on se parle, ni assise sur la musique ;
+- **aucune permission** : seulement la position du curseur qu'elle lit déjà. Son journal dit
+  « caressée : elle sourit » ou « caressée : elle ferme les yeux », jamais où était le curseur.
+
+Les seuils du geste sont des constantes (`capri_core::caress` : `SWEEPS`, `TURN`, `TRAVEL`,
+`MARGIN`, `WITHIN`).
+
+Écrit et testé sans écran le 1er décembre 2026, relu à part puis corrigé (une caresse qui
+débordait un peu de ses cheveux n'était presque jamais reconnue ; un glissé commencé dans une
+autre app comptait ; ses yeux se fermaient par un saut de tout son dessin), images fixes
+rendues et regardées ; **jamais essayé avec une vraie souris ni un trackpad** : la liste est
+dans « État de validation ».
+
 ### Son rythme : ce qu'elle fait d'elle-même, et quand
 
 Tout ce qui suit, elle le fait sans qu'on le lui demande. Les durées sont tirées au sort entre
@@ -852,6 +883,7 @@ la fenêtre en 0,6 s (`body::GLIDE`).
 | son clignement à glitch | le dernier des quatre, une fois toutes les 20 s | `look::GLITCHY_BLINK` |
 | assise, un éclat de glitch | 1 à 4 minutes après le précédent | `FIDGET` |
 | elle sourit quand Claude Code finit son tour | une fois par minute au plus, jamais pendant qu'on se parle | `look::CHEER_EVERY` |
+| caressée, elle sourit (debout) ou ferme les yeux (assise, allongée) | une fois toutes les vingt secondes au plus, jamais endormie | `look::CARESS_EVERY` |
 | un gros glitch quand une commande de Claude Code échoue | une fois toutes les dix secondes au plus, jamais endormie | `look::JOLT_EVERY` |
 | elle vient à côté du curseur quand Claude Code attend ta réponse | si l'attente dure deux secondes ; une fois par minute au plus ; elle reste cinq minutes au plus | `summon::WAITS_AT_LEAST`, `COME_EVERY`, `WAIT_LONGEST` |
 | assise, elle se balance | tant qu'un lecteur connu (Spotify, Musique) annonce qu'il joue | « Se balancer sur la musique » |
@@ -868,7 +900,8 @@ la fenêtre en 0,6 s (`body::GLIDE`).
 | allongée d'affilée | jamais plus d'une heure | `LIE_LONGEST` |
 
 Un clic, une prise, lui parler, ou Claude Code qui attend ta réponse la réveillent (et, si son
-attente dure, elle vient alors près du curseur). Elle ne se repose pas quand elle guette.
+attente dure, elle vient alors près du curseur). Une caresse ne la réveille pas. Elle ne se
+repose pas quand elle guette.
 
 ## Jalon 4 : lui parler
 
@@ -1876,9 +1909,9 @@ Règle : tout ce qui peut être testé sans écran va dans `capri-core`, `capri-
 
 Vérifié automatiquement :
 
-- formatage, `clippy -D warnings` et 995 tests sur **macOS Apple Silicon** (le 1er décembre 2026 ;
-  994 en version optimisée, un essai de la répétition de la musique n'existant qu'en version de
-  débogage ; plus 38 qui ne
+- formatage, `clippy -D warnings` et 1 027 tests sur **macOS Apple Silicon** (le 1er décembre 2026 ;
+  1 026 en version optimisée, un essai de la répétition de la musique n'existant qu'en version de
+  débogage ; plus 40 qui ne
   tournent qu'à la main : ils écrivent des images ou dessinent sur la vraie carte graphique,
   lisent un vrai `settings.json`, touchent au vrai trousseau, créent de vraies voix et un vrai
   moteur audio, sans bruit, lisent la vraie liste des fenêtres, guettent une annonce d'essai
@@ -2710,6 +2743,25 @@ d'après son journal, et aucun de ces points n'a été confirmé un par un). Il 
 11. **« La faire taire » pendant l'intro** : l'intro continue, et elle ne dit pas bonjour ensuite ;
 12. **les dix phrases de bonjour** : dire si le ton lui va, et lesquelles retirer.
 
+**La caresser : à essayer avec une vraie souris et un trackpad** (écrit et testé sans écran le
+1er décembre 2026 ; jamais essayé à la main) :
+
+1. **deux allers et retours sur ses cheveux**, sans cliquer : debout elle sourit ; assise ou
+   allongée elle ferme les yeux une seconde, au plus deux secondes et demie après, puis sa
+   boucle reprend sans saut ;
+2. **le geste est-il naturel à trouver ?** Lent, rapide, en débordant de ses cheveux, sur une
+   petite Capri (40 %) et une grande (140 %) ;
+3. **rien** quand on traverse ses cheveux, qu'on s'y arrête, qu'on passe sous ses yeux, qu'on
+   lit un texte derrière elle ou qu'on secoue la souris ; rien dans les vingt secondes qui
+   suivent une réaction ;
+4. **un glissé commencé dans une autre app** (sélectionner du texte, dessiner) qui passe sur
+   ses cheveux : rien ;
+5. **un clic ou une prise** pendant un va-et-vient : comme d'habitude ;
+6. **endormie**, elle ne se réveille pas ; quand elle guette, rien (elle se dérobe, comme
+   avant) ; assise sur la musique, rien ;
+7. **à juger** : ses yeux fermés une seconde se lisent-ils comme un plaisir ? Le délai avant
+   qu'ils se ferment gêne-t-il ?
+
 **Son élan : à regarder à la main** (écrit et testé sans écran le 1er décembre 2026 ; rien n'a
 encore été vu en mouvement) :
 
@@ -3160,7 +3212,8 @@ Points à surveiller :
    à regarder en mouvement) ; ~~se téléporter dans un glitch~~ (de même, le même jour) ; ~~venir
    te chercher quand Claude Code attend, et encaisser ses erreurs~~ (de même, le même jour ; pas
    encore essayé dans une vraie session de Claude Code) ; ~~bouger avec son élan~~ (écrit et
-   testé sans écran le 1er décembre 2026 ; reste à regarder en mouvement) ; la caresser ;
+   testé sans écran le 1er décembre 2026 ; reste à regarder en mouvement) ; ~~la caresser~~
+   (de même, le même jour ; reste à essayer avec une vraie souris) ;
    se tourner des deux côtés (en attente d'une décision : les planches retournées de son artiste
    sont faites pour être affichées en miroir, ce que ce projet s'interdit aujourd'hui).
 
