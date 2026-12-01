@@ -219,7 +219,9 @@ hasard : à la même image, le même dessin.
   l'artiste ne flotte pas), dont le tour dure aussi 2,5 s : elle est au plus bas quand ses cheveux
   retombent. Elle cligne des yeux quatre fois toutes les 20 s, toujours aux mêmes tours (espacées de
   5 s, 2,5 s, 5 s puis 7,5 s). **Tenue ou lancée** : la même boucle, écrasée à l'impact et étirée
-  dans le sens de sa course, comme avant.
+  dans le sens de sa course, comme avant ; depuis le douzième lot, lancée, elle penche aussi
+  dans le sens de son vol, et en flottant elle se balance un peu (voir « Elle bouge avec son
+  élan »).
 - **Elle parle** : sa bouche, une des cinq formes de l'artiste, change 12 fois par seconde,
   posée sur son visage. « Parler », c'est : si sa réponse se dit à voix haute, tant que sa voix
   parle (pas avant le premier son, ni après le dernier, même si sa bulle reste) ; sinon, tant que
@@ -762,6 +764,42 @@ pendant qu'elle venait ; et le délai de deux secondes, ajouté alors), images f
 passées une fois dans la vraie app avec de faux événements ; **ni regardé en mouvement, ni
 essayé dans une vraie session de Claude Code** : la liste est dans « État de validation ».
 
+### Elle bouge avec son élan
+
+Le douzième lot, demandé le 29 novembre 2026. Aucun nouveau dessin : tout est calculé à
+l'affichage, sur ses dessins du moment.
+
+- **Lancée, elle penche dans le sens de son vol** : sa tête du côté où elle va, de plus en plus
+  avec sa vitesse, 10° au plus. Elle se redresse à mesure qu'elle ralentit, et elle est droite
+  quand elle s'arrête. À un rebond, elle bascule de l'autre côté en douceur, jamais d'un coup ;
+- **en flottant, elle se balance** : 0,8° au plus de chaque côté, en dix poses tenues, au rythme
+  de son flottement (penchée d'un côté en descendant, de l'autre en remontant). Ce sont des
+  poses, pas un glissement : son balancement commence et cesse d'un coup, quand son dessin
+  change ;
+- **tout penche ensemble** : sa boucle, son clignement, sa bouche, et son dessin d'avant avec
+  sa copie violette ; elle tourne autour de sa hanche ;
+- **près d'un bord de l'écran, elle penche moins** : penchée, aucune partie d'elle ne sort plus
+  de l'écran que droite. En vol, elle s'y prépare un peu avant d'y arriver ;
+- **sa course ne change pas** : elle vole et rebondit exactement comme avant ;
+- **les clics** : seul ce qui se voit d'elle les attrape, penchée ou non. La prendre la
+  redresse autour du point que tu tiens, sans saut ;
+- **elle reste droite** tenue, assise, allongée, endormie, en marche, en apparaissant et en
+  s'effaçant ; quand elle guette, sa pose ne change pas ;
+- **au repos, pas un réveil ni un dessin de plus** qu'avant : son balancement ne change qu'aux
+  instants où son dessin change déjà.
+
+Trois constantes règlent le tout (`body::TILT_PER_SPEED`, `TILT_MOST`, `SWAY_DEGREES`) ; à
+zéro, elle est exactement comme avant.
+
+Limites connues : lancée fort vers un bord proche, elle penche peu (elle se redresse d'avance) ;
+une marche commencée juste après un vol coupe net ce qui restait de son élan.
+
+Écrit et testé sans écran le 1er décembre 2026, relu à part puis corrigé (penchée près d'un
+bord, elle sortait de l'écran un peu plus qu'avant ; son départ pouvait être dessiné penché ;
+son balancement réveillait la boucle une demi-seconde à chaque fois qu'elle s'endormait ou se
+réveillait), images fixes rendues et regardées ; **pas encore regardé en mouvement** : la liste
+est dans « État de validation ».
+
 ### Son rythme : ce qu'elle fait d'elle-même, et quand
 
 Tout ce qui suit, elle le fait sans qu'on le lui demande. Les durées sont tirées au sort entre
@@ -809,6 +847,7 @@ la fenêtre en 0,6 s (`body::GLIDE`).
 | Ce qu'elle fait | Quand | Constante |
 |---|---|---|
 | un tour de sa boucle | toutes les 2,5 s | `look::TOUR` |
+| debout, elle se balance en flottant | à chaque tour, dix poses, 0,8° au plus | `body::SWAY_DEGREES` |
 | elle cligne des yeux | quatre fois en 20 s, espacées de 5 s, 2,5 s, 5 s puis 7,5 s, toujours dans cet ordre | `look::BLINKS` |
 | son clignement à glitch | le dernier des quatre, une fois toutes les 20 s | `look::GLITCHY_BLINK` |
 | assise, un éclat de glitch | 1 à 4 minutes après le précédent | `FIDGET` |
@@ -1837,9 +1876,9 @@ Règle : tout ce qui peut être testé sans écran va dans `capri-core`, `capri-
 
 Vérifié automatiquement :
 
-- formatage, `clippy -D warnings` et 975 tests sur **macOS Apple Silicon** (le 30 novembre 2026 ;
-  974 en version optimisée, un essai de la répétition de la musique n'existant qu'en version de
-  débogage ; plus 36 qui ne
+- formatage, `clippy -D warnings` et 995 tests sur **macOS Apple Silicon** (le 1er décembre 2026 ;
+  994 en version optimisée, un essai de la répétition de la musique n'existant qu'en version de
+  débogage ; plus 38 qui ne
   tournent qu'à la main : ils écrivent des images ou dessinent sur la vraie carte graphique,
   lisent un vrai `settings.json`, touchent au vrai trousseau, créent de vraies voix et un vrai
   moteur audio, sans bruit, lisent la vraie liste des fenêtres, guettent une annonce d'essai
@@ -2671,6 +2710,22 @@ d'après son journal, et aucun de ces points n'a été confirmé un par un). Il 
 11. **« La faire taire » pendant l'intro** : l'intro continue, et elle ne dit pas bonjour ensuite ;
 12. **les dix phrases de bonjour** : dire si le ton lui va, et lesquelles retirer.
 
+**Son élan : à regarder à la main** (écrit et testé sans écran le 1er décembre 2026 ; rien n'a
+encore été vu en mouvement) :
+
+1. **la lancer à gauche et à droite**, doucement puis fort : le sens et la force de son
+   inclinaison, sans excès ; en douceur au lâcher, au rebond (elle bascule de l'autre côté) et à
+   l'arrêt (droite en une seconde environ) ;
+2. **la lancer contre un bord** : elle penche moins en approchant, rien de plus qu'avant ne
+   sort de l'écran, et elle rebondit comme avant ;
+3. **son balancement en flottant**, avec et sans ses planches : plus vivante, sans mal de mer ni
+   tremblement ? Son trait reste-t-il net d'une pose à l'autre ?
+4. **la prendre en vol ou en flottant** : aucun saut, le point tenu reste sous le curseur ;
+5. **le début d'une marche, d'un sommeil debout, la fin de son apparition** : droite d'un coup,
+   sans à-coup gênant ;
+6. **un glitch sur elle penchée** (« Changer de place », une erreur de Claude Code) ;
+7. **le processeur au repos** : comme avant (pas mesuré dans la vraie app).
+
 **Claude Code l'appelle, et elle encaisse ses erreurs : à regarder dans une vraie session**
 (écrit et testé sans écran le 30 novembre 2026 ; rien n'a encore été vu en mouvement, ni essayé
 avec un vrai Claude Code). Claude Code branché sur elle par « Réglages… » :
@@ -3104,7 +3159,8 @@ Points à surveiller :
    se retirer quand la souris approche~~ (écrit et testé sans écran le 30 novembre 2026 ; reste
    à regarder en mouvement) ; ~~se téléporter dans un glitch~~ (de même, le même jour) ; ~~venir
    te chercher quand Claude Code attend, et encaisser ses erreurs~~ (de même, le même jour ; pas
-   encore essayé dans une vraie session de Claude Code) ; bouger avec son élan ; la caresser ;
+   encore essayé dans une vraie session de Claude Code) ; ~~bouger avec son élan~~ (écrit et
+   testé sans écran le 1er décembre 2026 ; reste à regarder en mouvement) ; la caresser ;
    se tourner des deux côtés (en attente d'une décision : les planches retournées de son artiste
    sont faites pour être affichées en miroir, ce que ce projet s'interdit aujourd'hui).
 

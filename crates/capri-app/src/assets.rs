@@ -700,6 +700,123 @@ fn first_with_sprite(candidates: Vec<PathBuf>) -> Option<PathBuf> {
 mod tests {
     use std::path::{Path, PathBuf};
 
+    /// Ce qui compte comme « se voit » pour ses silhouettes penchées : tout pixel dont l'alpha dépasse
+    /// ce seuil, sur 255 (voir `every_drawing_that_can_lean_holds_in_its_silhouette`). En dessous
+    /// (moins de 10 % d'opacité), le halo de deux planches de vie dépasse de leur silhouette, faite de
+    /// leur masque de clic (alpha au-dessus de 96, dilaté de 3 px) : de 1 px (sa planche en l'air,
+    /// alpha de 5 à 24) et de 4 px (celle où elle se relève, alpha de 1 à 4), mesuré le 1er décembre
+    /// 2026 sur les vraies planches.
+    const SEEN_ALPHA: u8 = 24;
+
+    /// Chacun de ses dessins qui peuvent pencher, sur les vraies images (`CAPRI_ASSETS`) : chaque case
+    /// de sa boucle, de ses clignements (la variante glitchée comprise) et de sa bouche, de sa planche
+    /// en l'air, de celle où elle se relève, de son sourire, et son dessin d'avant. Chaque pixel qui se
+    /// voit (alpha au-dessus de [`SEEN_ALPHA`]) tient dans la silhouette de son dessin parmi celles qui
+    /// bornent son inclinaison (`Look::shape_for`) : dans la bande de sa ligne, entre son haut et son
+    /// bas. Dit aussi le plus grand dépassement à d'autres seuils, pour comparer.
+    #[test]
+    #[ignore = "lit les vraies planches (CAPRI_ASSETS) ; à lancer à la main après tout changement de ses silhouettes"]
+    fn every_drawing_that_can_lean_holds_in_its_silhouette() {
+        use capri_core::body::{BANDS, Shape};
+        use capri_core::look::{Drawing, Look, Moves, Wardrobe};
+        use capri_core::sheets::{CELL_HEIGHT, life, stand};
+
+        let sprite = super::load_sprite().expect("son dessin d'avant");
+        let standing = super::stand::load().expect("ses planches debout");
+        let lives = super::life::load().expect("ses planches de vie");
+        let wardrobe = |stand: bool| Wardrobe {
+            cutout: sprite.mask.clone(),
+            stand: stand.then(|| standing.mask()),
+            perch: None,
+            life: lives.mask(life::Strip::Arrive),
+            moves: Moves {
+                walk: lives.mask(life::Strip::Walk),
+                dangle: lives.mask(life::Strip::Dangle),
+                glitch: lives.mask(life::Strip::Glitch),
+                grin: lives.mask(life::Strip::Grin),
+                perch_glitch: false,
+                perch_blink_glitch: false,
+                stand_blink_glitch: standing.extra(stand::Strip::StandBlinkGlitch).is_some(),
+            },
+        };
+        let (look, old) = (Look::new(wardrobe(true), 600.0), Look::new(wardrobe(false), 600.0));
+        // de combien de pixels un dessin (`rgba`, `cell` pixels, sa case posée `shift` pixels à gauche
+        // de son image debout, de `size` pixels) dépasse la silhouette `shape`, au seuil `seen`
+        let beyond =
+            |shape: &Shape, rgba: &[u8], cell: (u32, u32), shift: f32, size: (f32, f32), seen: u8| {
+                let mut most = 0.0f32;
+                for y in 0..cell.1 {
+                    let band = ((y as usize * BANDS) / cell.1 as usize).min(BANDS - 1);
+                    let (top, bottom) = (shape.top * cell.1 as f32, shape.bottom * cell.1 as f32);
+                    for x in 0..cell.0 {
+                        if rgba[((y * cell.0 + x) * 4 + 3) as usize] <= seen {
+                            continue;
+                        }
+                        let (x0, x1) = (x as f32 - shift, x as f32 + 1.0 - shift);
+                        let out = match shape.bands[band] {
+                            Some((a, b)) => (a * size.0 - x0).max(x1 - b * size.0),
+                            None => f32::INFINITY,
+                        };
+                        most = most.max(out).max(top - y as f32).max(y as f32 + 1.0 - bottom);
+                    }
+                }
+                most
+            };
+        let (w, h) = (stand::CELL_WIDTH as f32, CELL_HEIGHT as f32);
+        let mut worst_at = Vec::new();
+        for seen in [SEEN_ALPHA, 0, 4, 96] {
+            let mut worst = ("aucun".to_owned(), 0.0f32);
+            let mut keep = |what: String, out: f32| {
+                if out > worst.1 {
+                    worst = (what, out);
+                }
+            };
+            for strip in stand::Strip::ALL {
+                let Some(grid) = standing
+                    .extra(strip)
+                    .or_else(|| stand::Strip::SET.contains(&strip).then(|| standing.get(strip)))
+                else {
+                    continue;
+                };
+                let shape =
+                    look.shape_for(Drawing::Stand(stand::Cell { strip, index: 0 })).expect("sa silhouette");
+                for index in 0..strip.count() {
+                    let rgba = stand::cell_pixels(strip, &grid.rgba, index).expect("sa case");
+                    keep(
+                        format!("{strip:?} {index}"),
+                        beyond(&shape, &rgba, strip.cell(), 0.0, (w, h), seen),
+                    );
+                }
+            }
+            for strip in [life::Strip::Dangle, life::Strip::Glitch, life::Strip::Grin] {
+                let grid = lives.get(strip).expect("sa planche");
+                let shape =
+                    look.shape_for(Drawing::Life(life::Cell { strip, index: 0 })).expect("sa silhouette");
+                for index in 0..strip.count() {
+                    let rgba = life::cell_pixels(strip, &grid.rgba, index).expect("sa case");
+                    let shift = life::STAND_LEFT as f32;
+                    keep(
+                        format!("{strip:?} {index}"),
+                        beyond(&shape, &rgba, strip.cell(), shift, (w, h), seen),
+                    );
+                }
+            }
+            let shape = old.shape_for(Drawing::Cutout).expect("sa silhouette");
+            let size = (sprite.width as f32, sprite.height as f32);
+            keep(
+                "son dessin d'avant".to_owned(),
+                beyond(&shape, &sprite.rgba, (sprite.width, sprite.height), 0.0, size, seen),
+            );
+            println!(
+                "alpha au-dessus de {seen} : au plus {:.1} px hors de sa silhouette ({})",
+                worst.1, worst.0
+            );
+            worst_at.push(worst);
+        }
+        let (what, most) = &worst_at[0];
+        assert!(*most <= 0.0, "un dessin dépasse sa silhouette de {most} px : {what}");
+    }
+
     use capri_core::sheets::{self, Strip};
 
     use super::perch;

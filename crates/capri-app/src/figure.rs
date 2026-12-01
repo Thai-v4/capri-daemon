@@ -286,7 +286,8 @@ impl Figure {
     /// Ce qu'il faut dessiner pour `picture`, dans l'ordre : elle, puis sa bouche par-dessus ;
     /// quand elle se rassemble (une intro), ses bandes, étirées vers les bords de l'écran `screen`.
     /// Guettant, elle et sa bouche penchées autour de sa hanche, et coupées net au bord de sa
-    /// fenêtre (ses images telles quelles : la carte graphique les tourne et les découpe). Dans le
+    /// fenêtre (ses images telles quelles : la carte graphique les tourne et les découpe) ; penchée
+    /// avec son élan, tous ses calques tournés ensemble autour de sa hanche, sans coupe. Dans le
     /// glitch de sa téléportation, ou celui d'une erreur : son dessin en bandes, avec leurs doubles
     /// ([`with_glitch`]).
     pub fn layers(&self, picture: &Picture, screen: Rect) -> Vec<(ImageId, SpriteDraw)> {
@@ -295,84 +296,112 @@ impl Figure {
 
     /// Ce qu'il faut dessiner pour `picture`, sans son glitch.
     fn plain_layers(&self, picture: &Picture, screen: Rect) -> Vec<(ImageId, SpriteDraw)> {
-        let rect = picture.rect;
-        let (turn, keep) = leaning(picture.lean);
-        let plain = SpriteDraw {
-            min: [rect.min.x, rect.min.y],
-            size: [rect.size.x, rect.size.y],
-            ghost: [0.0, 0.0],
-            ghost_strength: 0.0,
-            boil_seed: 0,
-            boil: 0.0,
-            opacity: 1.0,
-            crop: Crop::WHOLE,
-            tint: Tint::NONE,
-            turn,
-            keep,
-        };
-        let cutout = || {
-            let unit = rect.size.y / 420.0; // son dessin d'avant fait 420 px de haut
-            vec![(
-                self.images.cutout,
-                SpriteDraw {
-                    ghost: [picture.ghost.x, picture.ghost.y],
-                    ghost_strength: GHOST,
-                    boil_seed: picture.boil_seed,
-                    boil: BOIL * unit,
-                    ..plain
-                },
-            )]
-        };
-        let stand_cell = |cell: stand::Cell| {
-            let id = image_of(&self.images.stand, cell.strip)?;
-            Some((id, SpriteDraw { crop: stand_crop(cell)?, ..plain }))
-        };
-        let perch_cell = |cell: sheets::Cell| {
-            let id = image_of(&self.images.perch, cell.strip)?;
-            Some(vec![(id, SpriteDraw { crop: perch_crop(cell)?, ..plain })])
-        };
-        let life_cell = |cell: life::Cell| {
+        draw_layers(picture, screen, self.images.cutout, |source| match source {
+            Source::Stand(strip) => image_of(&self.images.stand, strip),
+            Source::Perch(strip) => image_of(&self.images.perch, strip),
             // son sommeil et son réveil debout : chargés à la demande
-            let id = image_of(&self.images.life, cell.strip).or_else(|| self.napping.image(cell.strip))?;
-            Some(vec![(id, SpriteDraw { crop: life_crop(cell)?, ..plain })])
-        };
-        match picture.drawing {
-            Drawing::Cutout => cutout(),
-            Drawing::Stand(cell) => match stand_cell(cell) {
-                Some(body) => std::iter::once(body).chain(picture.mouth.and_then(stand_cell)).collect(),
-                None => cutout(),
+            Source::Life(strip) => image_of(&self.images.life, strip).or_else(|| self.napping.image(strip)),
+            Source::Lie(strip) => self.lying.image(strip),
+        })
+    }
+}
+
+/// Une planche dont une image a pu être confiée à la carte graphique.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Source {
+    Stand(stand::Strip),
+    Perch(sheets::Strip),
+    Life(life::Strip),
+    Lie(lie::Strip),
+}
+
+/// Ce qu'il faut dessiner pour `picture`, sans son glitch, dans l'ordre : son dessin, puis sa bouche
+/// par-dessus ; quand elle se rassemble (une intro), ses bandes, étirées vers les bords de l'écran
+/// `screen`. `cutout`, l'image de son dessin d'avant ; `image`, celle d'une planche si elle a été
+/// confiée. Tous ses calques sont tournés et coupés de même ([`turning`]). À part de [`Figure`]
+/// (générique sur ce qui désigne une image) pour l'essayer sans carte graphique.
+fn draw_layers<Id: Copy>(
+    picture: &Picture,
+    screen: Rect,
+    cutout: Id,
+    image: impl Fn(Source) -> Option<Id>,
+) -> Vec<(Id, SpriteDraw)> {
+    let rect = picture.rect;
+    let (turn, keep) = turning(picture);
+    let plain = SpriteDraw {
+        min: [rect.min.x, rect.min.y],
+        size: [rect.size.x, rect.size.y],
+        ghost: [0.0, 0.0],
+        ghost_strength: 0.0,
+        boil_seed: 0,
+        boil: 0.0,
+        opacity: 1.0,
+        crop: Crop::WHOLE,
+        tint: Tint::NONE,
+        turn,
+        keep,
+    };
+    let old = || {
+        let unit = rect.size.y / 420.0; // son dessin d'avant fait 420 px de haut
+        vec![(
+            cutout,
+            SpriteDraw {
+                ghost: [picture.ghost.x, picture.ghost.y],
+                ghost_strength: GHOST,
+                boil_seed: picture.boil_seed,
+                boil: BOIL * unit,
+                ..plain
             },
-            Drawing::Perch(cell) => perch_cell(cell).unwrap_or_else(cutout),
-            // sa pose allongée, chargée à la demande : `look` ne la dessine que confiée ; par
-            // prudence, rien plutôt que son dessin d'avant déformé à sa taille
-            Drawing::Lie(cell) => {
-                let drawn = self.lying.image(cell.strip).zip(lie_crop(cell));
-                drawn.map(|(id, crop)| (id, SpriteDraw { crop, ..plain })).into_iter().collect()
-            }
-            // sans ces images, `look` ne dessine jamais ses planches de vie ; par prudence, rien
-            // plutôt que son dessin d'avant déformé à leur taille
-            Drawing::Life(cell) => life_cell(cell).unwrap_or_default(),
-            // des parts de son arrivée : une bande de lignes de sa case, chacune étirée
-            Drawing::Gather(key) => {
-                let strip = life::Strip::Arrive;
-                let Some(id) = image_of(&self.images.life, strip) else { return Vec::new() };
-                let (index, _) = act::GATHER[usize::from(key).min(act::GATHER.len() - 1)];
-                let shown = life::shown(strip);
-                let Some((x, y)) = shown.origin(index) else { return Vec::new() };
-                act::bands(rect, key, screen)
-                    .iter()
-                    .map(|band| {
-                        let crop = Crop::pixels(
-                            (x, y + band.rows.0),
-                            (life::CELL_WIDTH, band.rows.1),
-                            shown.grid_size(),
-                        );
-                        let min = [band.rect.min.x, band.rect.min.y];
-                        let size = [band.rect.size.x, band.rect.size.y];
-                        (id, SpriteDraw { min, size, crop, ..plain })
-                    })
-                    .collect()
-            }
+        )]
+    };
+    let stand_cell = |cell: stand::Cell| {
+        let id = image(Source::Stand(cell.strip))?;
+        Some((id, SpriteDraw { crop: stand_crop(cell)?, ..plain }))
+    };
+    let perch_cell = |cell: sheets::Cell| {
+        let id = image(Source::Perch(cell.strip))?;
+        Some(vec![(id, SpriteDraw { crop: perch_crop(cell)?, ..plain })])
+    };
+    let life_cell = |cell: life::Cell| {
+        let id = image(Source::Life(cell.strip))?;
+        Some(vec![(id, SpriteDraw { crop: life_crop(cell)?, ..plain })])
+    };
+    match picture.drawing {
+        Drawing::Cutout => old(),
+        Drawing::Stand(cell) => match stand_cell(cell) {
+            Some(body) => std::iter::once(body).chain(picture.mouth.and_then(stand_cell)).collect(),
+            None => old(),
+        },
+        Drawing::Perch(cell) => perch_cell(cell).unwrap_or_else(old),
+        // sa pose allongée, chargée à la demande : `look` ne la dessine que confiée ; par prudence,
+        // rien plutôt que son dessin d'avant déformé à sa taille
+        Drawing::Lie(cell) => {
+            let drawn = image(Source::Lie(cell.strip)).zip(lie_crop(cell));
+            drawn.map(|(id, crop)| (id, SpriteDraw { crop, ..plain })).into_iter().collect()
+        }
+        // sans ces images, `look` ne dessine jamais ses planches de vie ; par prudence, rien plutôt
+        // que son dessin d'avant déformé à leur taille
+        Drawing::Life(cell) => life_cell(cell).unwrap_or_default(),
+        // des parts de son arrivée : une bande de lignes de sa case, chacune étirée
+        Drawing::Gather(key) => {
+            let strip = life::Strip::Arrive;
+            let Some(id) = image(Source::Life(strip)) else { return Vec::new() };
+            let (index, _) = act::GATHER[usize::from(key).min(act::GATHER.len() - 1)];
+            let shown = life::shown(strip);
+            let Some((x, y)) = shown.origin(index) else { return Vec::new() };
+            act::bands(rect, key, screen)
+                .iter()
+                .map(|band| {
+                    let crop = Crop::pixels(
+                        (x, y + band.rows.0),
+                        (life::CELL_WIDTH, band.rows.1),
+                        shown.grid_size(),
+                    );
+                    let min = [band.rect.min.x, band.rect.min.y];
+                    let size = [band.rect.size.x, band.rect.size.y];
+                    (id, SpriteDraw { min, size, crop, ..plain })
+                })
+                .collect()
         }
     }
 }
@@ -475,6 +504,18 @@ fn image_of<T: PartialEq>(images: &[(T, ImageId)], strip: T) -> Option<ImageId> 
     images.iter().find(|(confided, _)| *confided == strip).map(|&(_, id)| id)
 }
 
+/// Comment la carte graphique la dessine : guettant, comme [`leaning`] ; penchée avec son élan
+/// (`Picture::tilt`), tournée comme son masque de clic la voit (`Tilt::turned`), entière (sa
+/// boucle, sa bouche, son dessin d'avant et sa copie violette, ses planches de vie : tous du même
+/// angle autour du même point) ; sinon, droite et entière, exactement comme avant.
+fn turning(picture: &Picture) -> (Turn, Keep) {
+    match (picture.lean, picture.tilt) {
+        (Some(lean), _) => leaning(Some(lean)),
+        (None, Some(tilt)) => (Turn { angle: tilt.angle, pivot: [tilt.pivot.x, tilt.pivot.y] }, Keep::ALL),
+        (None, None) => (Turn::NONE, Keep::ALL),
+    }
+}
+
 /// Guettant (`lean`), comment la carte graphique la dessine : tournée comme son masque de clic la
 /// voit (`Lean::turned`), et gardée là où elle se voit (`Lean::shows`) : à gauche du bord sur le
 /// côté gauche d'une fenêtre, à droite sur le droit. Sinon, droite et entière.
@@ -497,6 +538,7 @@ mod tests {
     use capri_render::{Keep, Turn};
 
     use super::{leaning, lie_crop, life_crop, perch_crop, stand_crop, upload_shown};
+    use capri_render::SpriteDraw;
 
     /// La case rendue de chacun des dessins de ses boucles : soixante dessins, soixante parts
     /// distinctes de leur grille, chacune là où `repack` (ou, allongée, `Shown::pack_strip`) l'a
@@ -678,6 +720,7 @@ mod tests {
                 boil_seed: 3,
                 ghost: Vec2::new(4.0, 3.0),
                 lean: None,
+                tilt: None,
                 glitch: None,
                 jolt: None,
             };
@@ -807,6 +850,7 @@ mod tests {
                 boil_seed: 3,
                 ghost: Vec2::new(4.0, 3.0),
                 lean,
+                tilt: None,
                 glitch: None,
                 jolt: None,
             };
@@ -891,6 +935,7 @@ mod tests {
                     boil_seed: 3,
                     ghost: Vec2::new(4.0, 3.0),
                     lean: None,
+                    tilt: None,
                     glitch: teleport,
                     jolt,
                 };
@@ -923,6 +968,7 @@ mod tests {
             boil_seed: 0,
             ghost: Vec2::ZERO,
             lean: None,
+            tilt: None,
             glitch: None,
             jolt: None,
         };
@@ -935,6 +981,121 @@ mod tests {
         let jolted = Picture { jolt: Some(Jolt { drawing: 3, seed: 1, strength: 1.0 }), ..plain };
         assert!(jolted.glitched() && !glitch_over(true, Some(&jolted)), "pas encore");
         assert!(glitch_over(true, Some(&plain)) && !glitch_over(false, Some(&jolted)));
+    }
+
+    #[test]
+    fn leaning_with_her_momentum_all_her_layers_turn_together_whole_and_upright_nothing_changes() {
+        use capri_core::body::Tilt;
+        use capri_core::look::{Drawing, Jolt, Picture};
+        use capri_core::{Rect, Vec2};
+        use capri_render::Crop;
+
+        use super::{turning, with_glitch};
+
+        let rect = Rect::new(Vec2::new(1000.0, 400.0), Vec2::new(181.0, 600.0));
+        let upright = Picture {
+            drawing: Drawing::Stand(stand::Cell { strip: stand::Strip::Stand, index: 12 }),
+            rect,
+            mouth: Some(stand::Cell { strip: stand::Strip::StandMouth, index: 2 }),
+            boil_seed: 0,
+            ghost: Vec2::ZERO,
+            lean: None,
+            tilt: None,
+            glitch: None,
+            jolt: None,
+        };
+        // droite : exactement comme avant
+        assert_eq!(turning(&upright), (Turn::NONE, Keep::ALL));
+        // penchée : tournée de son angle autour de sa hanche, sans coupe
+        let tilt = Tilt { angle: -0.15, pivot: Vec2::new(1106.0, 775.0) };
+        let tilted = Picture { tilt: Some(tilt), ..upright };
+        assert_eq!(turning(&tilted), (Turn { angle: -0.15, pivot: [1106.0, 775.0] }, Keep::ALL));
+        // et sa tête vers la gauche, comme son masque de clic la voit
+        let head = tilt.turned(Vec2::new(1106.0, 450.0));
+        assert!(head.x < 1106.0);
+        // son dessin d'avant aussi, sa copie violette avec lui (le même calque)
+        let cutout = Picture { drawing: Drawing::Cutout, ghost: Vec2::new(4.0, 3.0), mouth: None, ..tilted };
+        assert_eq!(turning(&cutout), turning(&tilted));
+        // le glitch d'une erreur sur elle penchée : ses bandes tournées comme elle
+        let (turn, keep) = turning(&tilted);
+        let body = SpriteDraw {
+            turn,
+            keep,
+            ..plain_draw(
+                rect,
+                stand_crop(stand::Cell { strip: stand::Strip::Stand, index: 12 }).expect("sa case"),
+            )
+        };
+        let jolted =
+            Picture { mouth: None, jolt: Some(Jolt { drawing: 1, seed: 3, strength: 1.0 }), ..tilted };
+        let layers = with_glitch(vec![(1u32, body)], &jolted, (220, 420));
+        assert!(layers.len() > 1 && layers.iter().all(|(_, draw)| draw.turn == turn && draw.keep == keep));
+        assert_ne!(body.crop, Crop::WHOLE);
+    }
+
+    #[test]
+    fn all_the_layers_of_a_leaning_picture_turn_alike_and_upright_none_does() {
+        use capri_core::body::Tilt;
+        use capri_core::look::{Drawing, Jolt, Picture};
+        use capri_core::{Rect, Vec2};
+
+        use capri_core::sheets::life;
+
+        use super::{Source, draw_layers, with_glitch};
+
+        let screen = Rect::new(Vec2::ZERO, Vec2::new(3024.0, 1964.0));
+        let rect = Rect::new(Vec2::new(1000.0, 400.0), Vec2::new(181.0, 600.0));
+        let upright = Picture {
+            drawing: Drawing::Stand(stand::Cell { strip: stand::Strip::Stand, index: 12 }),
+            rect,
+            mouth: Some(stand::Cell { strip: stand::Strip::StandMouth, index: 2 }),
+            boil_seed: 0,
+            ghost: Vec2::ZERO,
+            lean: None,
+            tilt: None,
+            glitch: None,
+            jolt: None,
+        };
+        let tilt = Tilt { angle: 0.12, pivot: Vec2::new(1106.0, 775.0) };
+        let turn = Turn { angle: 0.12, pivot: [1106.0, 775.0] };
+        // chaque planche a son image (numérotée), son dessin d'avant la sienne
+        let image = |source: Source| {
+            Some(match source {
+                Source::Stand(_) => 1u32,
+                Source::Perch(_) => 2,
+                Source::Life(_) => 3,
+                Source::Lie(_) => 4,
+            })
+        };
+        let cell = |strip| Drawing::Life(life::Cell { strip, index: 3 });
+        let pictures = [
+            upright,
+            Picture { drawing: Drawing::Cutout, mouth: None, ghost: Vec2::new(4.0, 3.0), ..upright },
+            Picture { drawing: cell(life::Strip::Dangle), mouth: None, ..upright },
+            Picture { drawing: cell(life::Strip::Glitch), mouth: None, ..upright },
+            Picture { drawing: cell(life::Strip::Grin), mouth: None, ..upright },
+        ];
+        for picture in pictures {
+            let tilted = Picture { tilt: Some(tilt), ..picture };
+            let layers = draw_layers(&tilted, screen, 0u32, image);
+            // sa boucle et sa bouche, son dessin d'avant et sa copie violette, ses planches de vie
+            let expected = if picture.mouth.is_some() { 2 } else { 1 };
+            assert_eq!(layers.len(), expected, "{:?}", picture.drawing);
+            assert!(
+                layers.iter().all(|(_, draw)| draw.turn == turn && draw.keep == Keep::ALL),
+                "{:?}",
+                picture.drawing
+            );
+            // le glitch d'une erreur sur elle penchée : toutes ses bandes de même
+            let jolted =
+                Picture { mouth: None, jolt: Some(Jolt { drawing: 1, seed: 3, strength: 1.0 }), ..tilted };
+            let glitched = with_glitch(draw_layers(&jolted, screen, 0u32, image), &jolted, (220, 420));
+            assert!(glitched.len() > 1, "{:?}", picture.drawing);
+            assert!(glitched.iter().all(|(_, draw)| draw.turn == turn && draw.keep == Keep::ALL));
+            // droite : aucun calque tourné, exactement comme avant
+            let layers = draw_layers(&picture, screen, 0u32, image);
+            assert!(layers.iter().all(|(_, draw)| draw.turn == Turn::NONE && draw.keep == Keep::ALL));
+        }
     }
 
     #[test]

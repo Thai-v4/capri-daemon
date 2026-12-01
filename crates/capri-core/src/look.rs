@@ -8,8 +8,9 @@
 //! **Debout** : la boucle, chacun de ses dessins une image, avec le flottement que calcule
 //! `body.rs` (la boucle de l'artiste ne flotte pas, voir [`stand`]) ; elle cligne des yeux à
 //! certains tours seulement
-//! ([`BLINKS`]). Tenue ou lancée : la même boucle, écrasée et étirée par `body.rs`. Quand elle
-//! parle : sa bouche posée par-dessus ([`stand::talking`]), au même endroit.
+//! ([`BLINKS`]). Tenue ou lancée : la même boucle, écrasée et étirée par `body.rs`, et, lancée,
+//! penchée dans le sens de sa course (plus bas, son élan). Quand elle parle : sa bouche posée
+//! par-dessus ([`stand::talking`]), au même endroit.
 //!
 //! **Assise** : posée, elle apparaît sur le bord ([`sheets::arriving`]), puis sa boucle, où elle
 //! cligne aux mêmes tours. Elle parle avec [`sheets::talking`] (la même boucle, la bouche en plus),
@@ -138,6 +139,21 @@
 //! ([`life::FACING`]). Attrapée, elle pend ; cachée, elle s'arrête et s'efface ; quand on lui
 //! parle, `roam` l'arrête ([`Look::halt`]) et elle reprend sa boucle.
 //!
+//! **Elle penche avec son élan** (le lot 12 ; ce qu'elle penche, son corps le décide :
+//! `Capri::tilt`) : en vol, et un peu en flottant, son dessin debout est tourné autour de sa hanche
+//! ([`Picture::tilt`], calculé à l'affichage : ses images ne sont jamais modifiées), tous ses calques
+//! ensemble (sa boucle, son clignement, sa bouche, son dessin d'avant et sa copie violette, ses
+//! planches de vie : sa planche en l'air en vol, ses gestes debout, son tour arrêté, avec
+//! l'inclinaison qu'elle avait). Jamais assise, allongée, guettant (sa pose penchée d'avant, telle
+//! quelle), pendant une intro qu'elle joue, en se matérialisant ou en s'effaçant, en marche ou
+//! endormie debout ([`Look::leans`] : arrivant ou s'effaçant, plus rien de son élan non plus). Son
+//! corps reçoit les silhouettes de tous ses dessins qui penchent ([`Look::build`]) : penchée, aucune
+//! partie d'elle n'est plus loin hors de l'écran que la même partie droite, au même endroit, et son
+//! inclinaison ne change pas quand son dessin passe de l'un à l'autre. Son balancement commence et cesse
+//! d'un coup, avec son dessin. Seul ce qui se voit d'elle penchée l'attrape ([`Look::is_over`]) ;
+//! prise, elle se redresse autour de ce que tient le curseur ([`Look::grab_origin`]) ;
+//! [`Look::visible`] contient son dessin penché.
+//!
 //! **Ses clignements** : aux tours de [`BLINKS`] ; au tour [`GLITCHY_BLINK`] de chaque série (le
 //! dernier des quatre clignements, toutes les 20 s), la variante glitchée de sa planche, debout
 //! comme assise, si elle est là.
@@ -186,7 +202,7 @@
 //! hasard : la même image donne toujours le même dessin.
 
 use crate::anim::Sheet;
-use crate::body::{Capri, LurkFit, Stance};
+use crate::body::{BANDS, Build, Capri, LurkFit, Shape, Stance, Tilt};
 use crate::geom::{Rect, Vec2};
 use crate::input::Grab;
 use crate::intro::{self, Act, End, act, glitch};
@@ -386,6 +402,12 @@ pub fn lurk_edge(angle: f32) -> f32 {
 /// Le plus long de ses gestes, en images : son sourire, 4 s. Aucun ne dure plus.
 pub const LONGEST_GESTURE: u64 = 96;
 
+/// Sa hanche dans son dessin d'avant (`capri-cutout.png`, 220 × 420 px), autour de laquelle elle
+/// penche quand ses planches debout manquent : le milieu de son corps à la ligne 250, où ses jambes
+/// se séparent (pixels pleins, alpha au-dessus de 96, des colonnes 89 à 131, sans sa main droite,
+/// colonnes 150 à 160), mesuré sur l'image le 30 novembre 2026. En pixels de cette image.
+pub const CUTOUT_HIP: (f32, f32) = (110.0, 250.0);
+
 /// Un dessin d'elle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Drawing {
@@ -420,6 +442,9 @@ pub struct Picture {
     /// Elle guette : penchée et coupée net au bord de sa fenêtre, sa bouche avec elle ; `None` :
     /// dessinée telle quelle.
     pub lean: Option<Lean>,
+    /// Elle penche avec son élan (en vol, en flottant : `Capri::tilt`), tous ses calques ensemble
+    /// autour de sa hanche, sans coupe ; `None` : droite. Jamais avec [`Picture::lean`].
+    pub tilt: Option<Tilt>,
     /// Elle se défait ou se refait dans un glitch pour changer de place : quel dessin de son glitch
     /// (jamais avec sa bouche) ; `None` : dessinée telle quelle.
     pub glitch: Option<Teleport>,
@@ -776,8 +801,80 @@ struct Sheets {
     wake: Sheet<life::Cell>,
 }
 
+/// La hanche et les silhouettes de ses dessins qui peuvent pencher, pour son corps (`Capri::set_build`)
+/// et son dessin ([`Look::build`]), faites une fois : son dessin debout (sa boucle, ses clignements et sa
+/// bouche, [`stand::OUTLINE`], autour de sa hanche [`stand::HIP`] ; ou, sans ses planches debout, son
+/// dessin d'avant : son masque de clic, autour de [`CUTOUT_HIP`]), et celles de ses planches de vie
+/// qu'elle peut montrer penchée : en l'air, se relevant, souriant (leur masque de clic, posé sur son
+/// image debout comme elles, [`life::STAND_LEFT`]). Son inclinaison les borne toutes ensemble : elle ne
+/// change pas quand son dessin passe de l'une à l'autre (lancée, arrêtée, relevée, souriante). Son
+/// arrivée et son départ, sa marche, son sommeil debout ne penchent jamais.
+fn build_of(wardrobe: &Wardrobe, stand: bool) -> Build {
+    let (w, h) = (stand::CELL_WIDTH as f32, sheets::CELL_HEIGHT as f32);
+    let core = if stand {
+        // sa boucle : ses bandes mesurées, de `BAND` lignes depuis `TOP`
+        let mut bands = [None; BANDS];
+        let band_of = |row: u32| ((row as usize * BANDS) / h as usize).min(BANDS - 1);
+        for (index, &(x0, x1)) in stand::OUTLINE.iter().enumerate() {
+            let top = stand::TOP + index as u32 * stand::BAND;
+            let bottom = (top + stand::BAND).min(stand::BOTTOM);
+            let (first, last) = (band_of(top), band_of(bottom.saturating_sub(1)));
+            for band in &mut bands[first..=last] {
+                widen(band, x0 as f32 / w, (x1 + 1) as f32 / w);
+            }
+        }
+        let (top, bottom) = (stand::TOP as f32 / h, stand::BOTTOM as f32 / h);
+        Some(Shape { bands, top, bottom })
+    } else {
+        shape_of(&wardrobe.cutout, 0.0, wardrobe.cutout.size().0.max(1) as f32)
+    };
+    let hip = if stand {
+        Vec2::new(stand::HIP.0 / w, stand::HIP.1 / h)
+    } else {
+        let (cw, ch) = wardrobe.cutout.size();
+        Vec2::new(CUTOUT_HIP.0 / cw.max(1) as f32, CUTOUT_HIP.1 / ch.max(1) as f32)
+    };
+    // ses planches de vie, de la même hauteur, décalées de `STAND_LEFT`
+    let life =
+        |mask: &Option<AlphaMask>| mask.as_ref().and_then(|mask| shape_of(mask, life::STAND_LEFT as f32, w));
+    let moves = &wardrobe.moves;
+    Build { hip, shapes: [core, life(&moves.dangle), life(&moves.glitch), life(&moves.grin)] }
+}
+
+/// Le numéro du prochain `Look` à faire ses silhouettes (`Capri::set_build_from`) : jamais 0.
+static BUILDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Une bande de sa silhouette élargie jusqu'à `x0`..`x1`.
+fn widen(band: &mut Option<(f32, f32)>, x0: f32, x1: f32) {
+    *band = Some(band.map_or((x0, x1), |(a, b)| (a.min(x0), b.max(x1))));
+}
+
+/// La silhouette du masque `mask` (dilatation comprise), bande par bande, en largeurs de son image
+/// debout (`width` pixels du masque), décalée de `shift` pixels vers la gauche ; son haut et son bas,
+/// en hauteurs du masque. `None` : un masque vide.
+fn shape_of(mask: &AlphaMask, shift: f32, width: f32) -> Option<Shape> {
+    // ligne par ligne, en une fois : ses bandes, son haut et son bas
+    let height = mask.size().1 as usize;
+    let rows = mask.bands(height);
+    let top = rows.iter().position(Option::is_some)?;
+    let bottom = rows.iter().rposition(Option::is_some)? + 1;
+    let mut bands = [None; BANDS];
+    for (row, extent) in rows.into_iter().enumerate() {
+        if let Some((x0, x1)) = extent {
+            let band = &mut bands[(row * BANDS / height).min(BANDS - 1)];
+            widen(band, (x0 as f32 - shift) / width, (x1 as f32 - shift) / width);
+        }
+    }
+    let height = height as f32;
+    Some(Shape { bands, top: top as f32 / height, bottom: bottom as f32 / height })
+}
+
 pub struct Look {
     wardrobe: Wardrobe,
+    /// Sa hanche et les silhouettes de ses dessins qui peuvent pencher, pour son corps ([`build_of`]),
+    /// et le numéro qui les distingue de celles de tout autre `Look` (`Capri::set_build_from`).
+    build: Build,
+    build_id: u64,
     /// Sa hauteur debout, en pixels de l'overlay.
     height: f32,
     /// Apparaître et s'effacer.
@@ -840,6 +937,8 @@ impl Look {
     /// qu'elle apparaisse, [`Look::enter`].
     pub fn new(wardrobe: Wardrobe, height: f32) -> Self {
         Self {
+            build: build_of(&wardrobe, wardrobe.stand.is_some()),
+            build_id: BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             wardrobe,
             height,
             presence: Presence::Here,
@@ -1016,7 +1115,7 @@ impl Look {
     /// finit de s'effacer là où elle était, et n'ira pas plus loin. Sans ses planches de vie, elle
     /// est partie tout de suite ([`Look::is_gone`]).
     pub fn vanish(&mut self, capri: &mut Capri, frame: u64) {
-        let picture = self.picture(capri);
+        let picture = self.drawn(capri);
         self.frame = self.frame.max(frame);
         if self.is_here() {
             // son geste s'arrête, sa marche aussi : elle s'efface de là où elle est
@@ -1075,7 +1174,7 @@ impl Look {
         if !self.is_here() {
             return false;
         }
-        let picture = self.picture(capri);
+        let picture = self.drawn(capri);
         self.frame = self.frame.max(frame);
         self.stop(capri);
         let (run, way) = self.departure(capri, picture.drawing, way, frame);
@@ -1252,7 +1351,7 @@ impl Look {
         if capri.is_walking() {
             return Err(Hold::Walking);
         }
-        let picture = self.picture(capri);
+        let picture = self.drawn(capri);
         self.frame = self.frame.max(frame);
         self.stop(capri);
         self.presence = match self.leaving(capri, picture.drawing, frame) {
@@ -1493,6 +1592,7 @@ impl Look {
                 boil_seed: 0,
                 ghost: Vec2::ZERO,
                 lean: None,
+                tilt: None,
                 glitch: None,
                 jolt: None,
             },
@@ -2230,6 +2330,71 @@ impl Look {
             }
             _ => self.grooving = false,
         }
+        // son balancement, pour son corps : il commence et cesse avec son dessin ; ses silhouettes, qui
+        // bornent son inclinaison ; et, arrivant ou s'effaçant (toujours droite), plus rien de son élan
+        let drawing = self.drawn(capri).drawing;
+        capri.set_swaying(self.sways(capri, drawing));
+        capri.set_build_from(self.build_id, &self.build);
+        if matches!(drawing, Drawing::Life(cell) if matches!(cell.strip, life::Strip::Arrive | life::Strip::Leave))
+        {
+            capri.straighten();
+        }
+    }
+
+    /// Se balance-t-elle ? Debout en flottant, éveillée (ni endormie ni en train de se réveiller),
+    /// hors d'une intro qu'elle joue, ni en train de se matérialiser ou de s'effacer (ses planches
+    /// `arrive` et `leave` : au lancement, la fin de ses intros, cachée ou montrée), et dessinée
+    /// debout : sa boucle, son dessin d'avant, ses gestes debout (son tour arrêté : son balancement
+    /// s'y fige avec son flottement, et reprend où il était), le glitch d'un trajet sur son dessin du
+    /// moment. Jamais assise, allongée, guettant, tenue, lancée, en marche, ni sur un dessin qui ne
+    /// penche pas ([`Look::leans`]).
+    fn sways(&self, capri: &Capri, drawing: Drawing) -> bool {
+        let appearing = matches!(
+            self.presence,
+            Presence::Appearing(run) | Presence::Vanishing(run, _) | Presence::Gone(Some(run), _)
+                if matches!(run.clip, Clip::Arrive | Clip::Leave)
+        );
+        capri.stance() == Stance::Floating
+            && self.repose == Repose::Awake
+            && !appearing
+            && !matches!(self.presence, Presence::Entering(_))
+            && Self::leans(drawing)
+    }
+
+    /// Sa hanche et les silhouettes de ses dessins qui peuvent pencher ([`build_of`]), pour son corps
+    /// (`Capri::set_build`) : au lancement, et à chaque pas ([`Look::update`]).
+    pub fn build(&self) -> Build {
+        self.build
+    }
+
+    /// La silhouette de ce dessin, parmi celles qui bornent son inclinaison ([`Look::build`]) : son
+    /// dessin debout ou son dessin d'avant, sa planche en l'air, celle où elle se relève, son sourire ;
+    /// `None` pour un dessin qui ne penche jamais ([`Look::leans`]), ou dont la planche manque.
+    pub fn shape_for(&self, drawing: Drawing) -> Option<Shape> {
+        let index = match drawing {
+            Drawing::Stand(_) | Drawing::Cutout => 0,
+            Drawing::Life(cell) => match cell.strip {
+                life::Strip::Dangle => 1,
+                life::Strip::Glitch => 2,
+                life::Strip::Grin => 3,
+                _ => return None,
+            },
+            Drawing::Perch(_) | Drawing::Lie(_) | Drawing::Gather(_) => return None,
+        };
+        self.build.shapes[index]
+    }
+
+    /// Ce dessin penche-t-il avec elle ? Debout (sa boucle, ses clignements, sa bouche, son dessin
+    /// d'avant), en l'air, se relevant, souriant ; pas en arrivant ni en s'effaçant, en marchant, en
+    /// dormant debout ou en s'y réveillant, ni hors de ses dessins debout.
+    pub fn leans(drawing: Drawing) -> bool {
+        match drawing {
+            Drawing::Stand(_) | Drawing::Cutout => true,
+            Drawing::Life(cell) => {
+                matches!(cell.strip, life::Strip::Dangle | life::Strip::Glitch | life::Strip::Grin)
+            }
+            Drawing::Perch(_) | Drawing::Lie(_) | Drawing::Gather(_) => false,
+        }
     }
 
     /// Un pas de son repos, dans `update` : ce qui la réveille, ou la fait se rasseoir.
@@ -2363,10 +2528,21 @@ impl Look {
     /// Ce qu'on dessine maintenant : son dessin, et le glitch d'une erreur s'il passe sur elle.
     pub fn picture(&self, capri: &Capri) -> Picture {
         let picture = self.drawn(capri);
+        let picture = Picture { tilt: self.tilted(capri, &picture), ..picture };
         match self.jolting(capri) {
             Some(jolt) => Picture { mouth: None, jolt: Some(jolt), ..picture },
             None => picture,
         }
+    }
+
+    /// Penchée avec son élan, dessinée `picture` (son dessin du moment, sans élan) : un dessin qui penche
+    /// ([`Look::leans`]), pas guettant, ce que son corps penche (`Capri::tilt`), borné par ses
+    /// silhouettes ([`Look::build`], que son corps reçoit à chaque pas) ; sinon droite.
+    fn tilted(&self, capri: &Capri, picture: &Picture) -> Option<Tilt> {
+        if !Self::leans(picture.drawing) || picture.lean.is_some() {
+            return None;
+        }
+        capri.tilt()
     }
 
     /// Le glitch d'une erreur qui passe sur elle maintenant ([`Look::jolt`]) : le dessin de
@@ -2483,7 +2659,7 @@ impl Look {
 
     /// Est-elle dessinée sur son bord (en train d'y arriver, assise, allongée, ou de s'effacer) ?
     pub fn is_seated(&self, capri: &Capri) -> bool {
-        matches!(self.picture(capri).drawing, Drawing::Perch(_) | Drawing::Lie(_))
+        matches!(self.drawn(capri).drawing, Drawing::Perch(_) | Drawing::Lie(_))
     }
 
     /// Le curseur est-il sur elle ? Au pixel près, d'après le masque de la pose dessinée (avec
@@ -2516,16 +2692,18 @@ impl Look {
             Drawing::Gather(_) => return false,
         };
         // guettant : ce qui est derrière sa fenêtre laisse passer le clic, et la marge de son masque
-        // ne passe pas le bord ; ce qui se voit, son dessin redressé le dit
-        let cursor = match picture.lean {
-            Some(lean) => {
+        // ne passe pas le bord ; ce qui se voit, son dessin redressé le dit ; penchée avec son élan,
+        // de même, sans coupe
+        let cursor = match (picture.lean, picture.tilt) {
+            (Some(lean), _) => {
                 let edge = lurk_edge(lean.angle) * picture.rect.size.x / stand::CELL_WIDTH as f32;
                 if !lean.shows(Vec2::new(cursor.x - lean.side.outward() * edge, cursor.y)) {
                     return false;
                 }
                 lean.upright(cursor)
             }
-            None => cursor,
+            (None, Some(tilt)) => tilt.upright(cursor),
+            (None, None) => cursor,
         };
         picture.rect.to_unit(cursor).is_some_and(|uv| mask.hit(uv))
     }
@@ -2533,7 +2711,7 @@ impl Look {
     /// Ce qu'elle occupe à l'écran, sans son flottement ni ses gestes : de quoi placer son
     /// bandeau au-dessus d'elle et le champ de saisie sous ses pieds.
     pub fn shown(&self, capri: &Capri) -> Rect {
-        let picture = self.picture(capri);
+        let picture = self.drawn(capri);
         if let Some(lean) = picture.lean {
             return self.lurk_shown(picture.rect, lean);
         }
@@ -2562,13 +2740,15 @@ impl Look {
     }
 
     /// Ce qui se voit d'elle à l'écran : guettant, sa part dehors de sa fenêtre (sa silhouette
-    /// penchée, un peu plus large que le vrai) ; sinon, son dessin entier (`Picture::rect`). Pas ce
-    /// qui place son bandeau ([`Look::shown`]).
+    /// penchée, un peu plus large que le vrai) ; penchée avec son élan, son dessin entier penché (ses
+    /// quatre coins tournés, et ce qui les contient) ; sinon, son dessin entier (`Picture::rect`). Pas
+    /// ce qui place son bandeau ([`Look::shown`]).
     pub fn visible(&self, capri: &Capri) -> Rect {
         let picture = self.picture(capri);
-        match picture.lean {
-            Some(lean) => lurk_seen(picture.rect, lean),
-            None => picture.rect,
+        match (picture.lean, picture.tilt) {
+            (Some(lean), _) => lurk_seen(picture.rect, lean),
+            (None, Some(tilt)) => tilt.bounds(picture.rect),
+            (None, None) => picture.rect,
         }
     }
 
@@ -2613,12 +2793,22 @@ impl Look {
     /// On l'attrape assise, le curseur en `cursor` : où mettre le coin haut gauche de son image
     /// debout pour que le curseur tienne le même endroit d'elle (sa tête, ses pieds…), à
     /// proportion de sa silhouette. Guettant : son image redressée autour du point d'elle que
-    /// tient le curseur, qui reste sous lui. `None` si elle n'est dessinée ni assise ni penchée.
+    /// tient le curseur, qui reste sous lui. Penchée avec son élan, de même : le point de son image
+    /// debout que tient le curseur (sur son image telle qu'elle est dessinée, flottement et
+    /// étirement compris) reste sous lui, tenue droite. `None` si elle n'est dessinée ni assise ni
+    /// penchée.
     pub fn grab_origin(&self, capri: &Capri, cursor: Vec2) -> Option<Vec2> {
         let picture = self.picture(capri);
         // guettant : elle se redresse autour de ce que tient le curseur, qui reste sous lui
         if let Some(lean) = picture.lean {
             return Some(picture.rect.min + (cursor - lean.upright(cursor)));
+        }
+        // penchée : de même, d'après son image debout dessinée (ses planches de vie s'y alignent)
+        if let Some(tilt) = picture.tilt {
+            let (drawn, size) = (capri.pose().rect, capri.size());
+            let held = tilt.upright(cursor) - drawn.min;
+            let (u, v) = (held.x / drawn.size.x.max(1.0), held.y / drawn.size.y.max(1.0));
+            return Some(cursor - Vec2::new(u * size.x, v * size.y));
         }
         if !self.is_seated(capri) {
             return None;
@@ -2666,6 +2856,7 @@ impl Look {
                 boil_seed: pose.boil_seed,
                 ghost: pose.ghost,
                 lean: None,
+                tilt: None,
                 glitch: None,
                 jolt: None,
             };
@@ -2712,6 +2903,7 @@ impl Look {
             boil_seed: 0,
             ghost: Vec2::ZERO,
             lean: lean(capri, pose.rect),
+            tilt: None,
             glitch: None,
             jolt: None,
         }
@@ -2763,6 +2955,7 @@ impl Look {
                 boil_seed: 0,
                 ghost: Vec2::ZERO,
                 lean: None,
+                tilt: None,
                 glitch: None,
                 jolt: None,
             },
@@ -2773,6 +2966,7 @@ impl Look {
                 boil_seed: pose.boil_seed,
                 ghost: pose.ghost,
                 lean: None,
+                tilt: None,
                 glitch: None,
                 jolt: None,
             },
@@ -2795,13 +2989,14 @@ impl Look {
             boil_seed: 0,
             ghost: Vec2::ZERO,
             lean: None,
+            tilt: None,
             glitch: None,
             jolt: None,
         }
     }
 
     /// Une case de ses planches de vie, à la place de son image debout telle que `body.rs` la
-    /// place : ses pieds sur ses pieds.
+    /// place : ses pieds sur ses pieds ; penchée comme son image debout, autour du même point.
     fn alive(&self, capri: &Capri, cell: life::Cell) -> Picture {
         Picture {
             drawing: Drawing::Life(cell),
@@ -2810,6 +3005,7 @@ impl Look {
             boil_seed: 0,
             ghost: Vec2::ZERO,
             lean: None,
+            tilt: None,
             glitch: None,
             jolt: None,
         }
@@ -2829,6 +3025,7 @@ impl Look {
             boil_seed: 0,
             ghost: Vec2::ZERO,
             lean: None,
+            tilt: None,
             glitch: None,
             jolt: None,
         }
@@ -5177,8 +5374,16 @@ mod tests {
         let cursor = before.rect.min + Vec2::new(100.0, 600.0);
         assert!(look.is_over(&c, cursor));
         let position = c.position();
+        // le point de son image debout que tient le curseur (penchée par son balancement : redressée)
+        let drawn = c.pose().rect;
+        let held = before.tilt.map_or(cursor, |tilt| tilt.upright(cursor)) - drawn.min;
+        let held = Vec2::new(held.x / drawn.size.x, held.y / drawn.size.y);
         assert!(look.hold(&mut c, &grab_at(cursor, 100.0 / 24.0)));
-        assert_eq!(c.position(), position, "pas de saut à la prise");
+        if before.tilt.is_none() {
+            assert_eq!(c.position(), position, "pas de saut à la prise");
+        }
+        let now = c.position() + Vec2::new(held.x * c.size().x, held.y * c.size().y);
+        assert!((now - cursor).length() < 1e-2 || before.tilt.is_none(), "pas de saut à la prise : {now:?}");
         let held = at(&mut look, &mut c, 101, false, false);
         assert_eq!(life_of(&held), Some((life::Strip::Dangle, 0)));
         assert_eq!(held.rect, life::over_stand(c.pose().rect), "par-dessus son image debout");
@@ -5245,10 +5450,19 @@ mod tests {
                 let mut held = c.clone();
                 let before = held.position();
                 let cursor = before + Vec2::new(held.size().x * 0.5, held.size().y * v);
+                // penchée par son balancement : redressée autour du point tenu, qui reste sous le
+                // curseur (`leaning_only_what_is_seen_of_her_catches_the_cursor…`) ; droite, rien ne
+                // bouge
+                let tilted = look.picture(&held).tilt.is_some();
+                let at_grab =
+                    if tilted { look.grab_origin(&held, cursor).expect("penchée") } else { before };
                 assert!(look.hold(&mut held, &grab_at(cursor, 0.0)));
-                assert_eq!(held.position(), before, "en l'air {dangle}, prise à {v} : pas de saut");
+                assert_eq!(held.position(), at_grab, "en l'air {dangle}, prise à {v} : pas de saut");
                 held.drag_to(cursor - Vec2::new(0.0, 1.0), 0.02);
-                assert!(held.position().y < before.y, "en l'air {dangle}, prise à {v} : elle monte aussitôt");
+                assert!(
+                    held.position().y < at_grab.y,
+                    "en l'air {dangle}, prise à {v} : elle monte aussitôt"
+                );
             }
             // assise sur une fenêtre tout en haut de l'écran : prise à mi-corps ou aux pieds, elle
             // se lève sous le curseur et le suit dès qu'il descend
@@ -6518,6 +6732,377 @@ mod tests {
         assert_eq!(Gesture::Grin.frames(), life::grinning().len() * life::GRIN_TOURS);
     }
 
+    // --- son élan (le lot 12) ---
+
+    /// Capri telle que l'app la crée, sa hanche et sa silhouette comprises.
+    fn built(look: &Look) -> Capri {
+        let mut c = capri(look);
+        c.set_build(look.build());
+        c
+    }
+
+    /// Un pas d'un vingt-quatrième de seconde de son corps, puis son dessin, à l'image `frame`.
+    fn tick(look: &mut Look, c: &mut Capri, frame: u64) -> Picture {
+        c.step(1.0 / 24.0, frame);
+        look.update(c, frame, false, false);
+        look.picture(c)
+    }
+
+    /// Sa hanche sur son image debout dessinée, à l'écran.
+    fn hip_on(c: &Capri) -> Vec2 {
+        let (rect, hip) = (c.pose().rect, c.build().hip);
+        rect.min + Vec2::new(rect.size.x * hip.x, rect.size.y * hip.y)
+    }
+
+    #[test]
+    fn all_her_layers_lean_together_around_her_hip_floating_flying_and_with_her_old_drawing() {
+        // debout, son balancement : sa boucle et sa bouche, un seul angle, autour de sa hanche
+        let mut look = moving();
+        let mut c = built(&look);
+        entered(&mut look, &mut c, 100);
+        let mut leaned = 0;
+        for frame in 101..200 {
+            let picture = tick(&mut look, &mut c, frame);
+            assert!(matches!(picture.drawing, Drawing::Stand(_)), "{picture:?}");
+            assert_eq!(picture.tilt, c.tilt(), "image {frame}");
+            assert_eq!(picture.lean, None);
+            if let Some(tilt) = picture.tilt {
+                leaned += 1;
+                assert!(tilt.angle.abs() <= crate::body::SWAY_DEGREES.to_radians() + 1e-6);
+                assert!((tilt.pivot - hip_on(&c)).length() <= 1.0, "image {frame} : sa hanche");
+            }
+        }
+        assert!(leaned > 50, "elle se balance : {leaned}");
+        // elle parle : sa bouche sur le même dessin, du même angle
+        let talking = at(&mut look, &mut c, 200, true, false);
+        assert!(talking.mouth.is_some() && talking.tilt == c.tilt());
+        // lancée : sa planche en l'air, penchée de son élan, autour du même point
+        let cursor = c.position() + Vec2::new(60.0, 200.0);
+        assert!(look.hold(&mut c, &grab_at(cursor, 9.0)));
+        assert_eq!(at(&mut look, &mut c, 201, false, false).tilt, None, "tenue, droite");
+        c.drag_to(cursor + Vec2::new(-100.0, 0.0), 9.05);
+        c.release(9.06);
+        let (mut flown, mut bounced) = (0, false);
+        let mut frame = 202;
+        loop {
+            let picture = tick(&mut look, &mut c, frame);
+            if !carried(&c) {
+                // lâchée au bout de son vol, elle se relève : penchée de ce qui reste de son élan
+                assert_eq!(life_of(&picture).map(|(strip, _)| strip), Some(life::Strip::Glitch));
+                assert_eq!(picture.tilt, c.tilt());
+                break;
+            }
+            bounced |= matches!(c.stance(), Stance::Thrown { vel } if vel.x > 0.0);
+            if let Some(tilt) = picture.tilt {
+                // vers la gauche, sa tête à gauche (avant de rebondir)
+                assert!(bounced || tilt.angle < 0.0, "{}°", tilt.angle.to_degrees());
+                flown += 1;
+                assert_eq!(life_of(&picture).map(|(strip, _)| strip), Some(life::Strip::Dangle));
+                assert_eq!(picture.tilt, c.tilt());
+            }
+            frame += 1;
+            assert!(frame < 400);
+        }
+        assert!(flown > 3, "{flown}");
+
+        // son dessin d'avant (ses planches manquent) : de même, sa copie violette avec lui
+        let mut look = Look::new(wardrobe(false, false, false), HEIGHT);
+        let mut c = built(&look);
+        entered(&mut look, &mut c, 100);
+        c.step(1.0, 100);
+        let picture = tick(&mut look, &mut c, 106);
+        assert_eq!(picture.drawing, Drawing::Cutout);
+        let tilt = picture.tilt.expect("penchée");
+        assert_eq!(Some(tilt), c.tilt());
+        assert_ne!(picture.ghost, Vec2::ZERO, "sa copie violette");
+        let hip = Vec2::new(CUTOUT_HIP.0 / 220.0, CUTOUT_HIP.1 / 420.0);
+        assert_eq!(c.build().hip, hip);
+        assert!((tilt.pivot - hip_on(&c)).length() <= 1.0);
+    }
+
+    #[test]
+    fn seated_lying_lurking_or_in_an_intro_she_never_leans_and_lurking_nothing_changes() {
+        // assise
+        let (mut look, mut c, frame) = seated_to_rest();
+        c.set_build(look.build());
+        for f in frame..frame + 30 {
+            let picture = tick(&mut look, &mut c, f);
+            assert!(matches!(picture.drawing, Drawing::Perch(_)));
+            assert_eq!((picture.tilt, c.tilt()), (None, None), "image {f}");
+        }
+        // guettant : sa pose penchée d'avant, telle quelle, sans élan
+        let mut look = moving();
+        let mut c = built(&look);
+        let frame = to_a_side(&mut look, &mut c, Side::Left);
+        for f in frame..frame + 40 {
+            let picture = glide(&mut look, &mut c, f);
+            assert_eq!(picture.tilt, None, "image {f}");
+            if look.is_here() {
+                let lean = picture.lean.expect("penchée");
+                assert_eq!(lean.angle, stand::lean(Side::Left));
+            }
+        }
+        // tombant du ciel (une intro) : droite
+        let mut look = moving();
+        let mut c = built(&look);
+        c.step(0.0, 0);
+        assert!(look.perform(&mut c, Act::Fall, 0));
+        for f in 1..20 {
+            let picture = tick(&mut look, &mut c, f);
+            if look.is_performing() {
+                assert_eq!(picture.tilt, None, "image {f}");
+            }
+        }
+    }
+
+    #[test]
+    fn her_body_knows_the_silhouette_of_each_drawing_that_leans_and_only_those_lean() {
+        // des planches de largeurs différentes : sa planche en l'air, bras écartés, la plus large
+        let mut wardrobe = wardrobe(true, true, true);
+        let (w, h) = (life::CELL_WIDTH, sheets::CELL_HEIGHT);
+        wardrobe.moves = Moves {
+            dangle: Some(block(w, h, (10, 20, 230, 370))),
+            glitch: Some(block(w, h, (60, 30, 200, 370))),
+            grin: Some(block(w, h, (100, 40, 180, 370))),
+            walk: Some(full(w, h)),
+            ..Moves::default()
+        };
+        let look = Look::new(wardrobe, HEIGHT);
+        let build = look.build();
+        let [Some(stand), Some(dangle), Some(rise), Some(grin)] = build.shapes else { panic!("{build:?}") };
+        // son dessin debout : ses bandes mesurées, autour de sa hanche
+        let sw = stand::CELL_WIDTH as f32;
+        assert_eq!(build.hip, Vec2::new(stand::HIP.0 / sw, stand::HIP.1 / sheets::CELL_HEIGHT as f32));
+        let (top, bottom) = (stand::TOP as f32, stand::BOTTOM as f32);
+        assert_eq!((stand.top, stand.bottom), (top / h as f32, bottom / h as f32));
+        // chaque bande : de la plus à gauche à la plus à droite des bandes mesurées de sa boucle
+        // ([`stand::OUTLINE`], de `BAND` lignes depuis `TOP`) qui ont une ligne dans la sienne
+        let rows = h as usize / BANDS;
+        for (band, &shape) in stand.bands.iter().enumerate() {
+            let (first, last) = ((band * rows) as u32, ((band + 1) * rows) as u32);
+            let measured = stand::OUTLINE.iter().enumerate().filter(|&(index, _)| {
+                let from = stand::TOP + index as u32 * stand::BAND;
+                let to = (from + stand::BAND).min(stand::BOTTOM);
+                from < last && to > first
+            });
+            let extent = measured.fold(None, |extent: Option<(u32, u32)>, (_, &(x0, x1))| {
+                Some(extent.map_or((x0, x1 + 1), |(a, b)| (a.min(x0), b.max(x1 + 1))))
+            });
+            assert_eq!(shape, extent.map(|(x0, x1)| (x0 as f32 / sw, x1 as f32 / sw)), "bande {band}");
+        }
+        // chacune de ses planches de vie, la sienne, posée sur son image debout (`STAND_LEFT`)
+        let left = life::STAND_LEFT as f32;
+        for (shape, (x0, y0, x1)) in
+            [(dangle, (10.0, 20.0, 230.0)), (rise, (60.0, 30.0, 200.0)), (grin, (100.0, 40.0, 180.0))]
+        {
+            let bands: Vec<(f32, f32)> = shape.bands.iter().flatten().copied().collect();
+            assert!(bands.iter().all(|&(a, b)| a == (x0 - left) / sw && b == (x1 - left) / sw), "{shape:?}");
+            assert_eq!((shape.top, shape.bottom), (y0 / h as f32, 370.0 / h as f32), "{shape:?}");
+        }
+        // seuls penchent : son dessin debout, sa planche en l'air, celle où elle se relève, son
+        // sourire ; jamais son arrivée, son départ, sa marche, son sommeil debout, ni assise, allongée
+        let cell = |strip| Drawing::Life(life::Cell { strip, index: 0 });
+        let leaning = |strip| Look::leans(cell(strip));
+        assert!([life::Strip::Dangle, life::Strip::Glitch, life::Strip::Grin].into_iter().all(leaning));
+        let upright = [
+            life::Strip::Arrive,
+            life::Strip::Leave,
+            life::Strip::Walk,
+            life::Strip::Sleep,
+            life::Strip::Wake,
+        ];
+        assert!(!upright.into_iter().any(leaning));
+        assert!(Look::leans(Drawing::Stand(stand::Cell { strip: StandStrip::Stand, index: 7 })));
+        assert!(Look::leans(Drawing::Cutout));
+        assert!(!Look::leans(Drawing::Perch(sheets::Cell { strip: Strip::Perch, index: 0 })));
+        // sans ses planches debout : son dessin d'avant, autour de sa hanche à lui
+        let old = Look::new(self::wardrobe(false, false, true), HEIGHT).build();
+        let hip = Vec2::new(CUTOUT_HIP.0 / 220.0, CUTOUT_HIP.1 / 420.0);
+        assert_eq!(old.hip, hip);
+        assert!(
+            old.shapes[0].is_some_and(|shape| shape.bands.iter().flatten().all(|&band| band == (0.0, 1.0)))
+        );
+    }
+
+    #[test]
+    fn at_each_step_her_body_gets_her_silhouettes_from_her_look() {
+        // un corps qui ne les a pas : son premier pas les lui donne
+        let mut look = moving();
+        let mut c = capri(&look);
+        assert_ne!(c.build(), look.build());
+        at(&mut look, &mut c, 0, false, false);
+        assert_eq!(c.build(), look.build());
+        // un autre `Look` (son dessin d'avant), le même corps : les siennes
+        let mut old = Look::new(wardrobe(false, false, true), HEIGHT);
+        at(&mut old, &mut c, 1, false, false);
+        assert_eq!(c.build(), old.build());
+        assert_ne!(old.build(), look.build());
+        // données à la main entre deux pas : le pas suivant les redonne
+        at(&mut look, &mut c, 2, false, false);
+        c.set_build(crate::body::Build::default());
+        at(&mut look, &mut c, 3, false, false);
+        assert_eq!(c.build(), look.build());
+    }
+
+    #[test]
+    fn walking_she_is_upright_from_her_first_step() {
+        let mut look = moving();
+        let mut c = built(&look);
+        entered(&mut look, &mut c, 100);
+        c.step(1.0, 100);
+        tick(&mut look, &mut c, 107).tilt.expect("elle se balance");
+        assert!(c.is_swaying());
+        let feet = c.feet();
+        assert!(look.walk(&mut c, 107, feet.x - 300.0));
+        // son balancement cesse d'un coup, avec son dessin : droite en marchant
+        for frame in 108..140 {
+            let picture = tick(&mut look, &mut c, frame);
+            assert!(look.is_walking(&c) && !c.is_swaying(), "image {frame}");
+            assert_eq!((picture.tilt, c.heel()), (None, 0.0), "image {frame}");
+        }
+    }
+
+    #[test]
+    fn arriving_or_leaving_she_is_upright_and_hidden_in_flight_her_body_goes_the_same_way() {
+        // deux fois la même : lancée vite vers le bord gauche ; l'une cachée juste avant d'y taper, puis
+        // montrée de nouveau. Son arrivée et son départ, plus larges que ses autres dessins (toute leur
+        // case) : ils ne changent rien à sa course
+        let flung = || {
+            let mut wardrobe = wardrobe(true, true, true);
+            wardrobe.moves = every_move(true);
+            let narrow = || block(life::CELL_WIDTH, sheets::CELL_HEIGHT, (80, 15, 160, 370));
+            (wardrobe.moves.dangle, wardrobe.moves.glitch) = (Some(narrow()), Some(narrow()));
+            wardrobe.life = Some(full(life::CELL_WIDTH, sheets::CELL_HEIGHT));
+            let mut look = Look::new(wardrobe, HEIGHT);
+            let mut c = built(&look);
+            entered(&mut look, &mut c, 100);
+            let cursor = c.position() + Vec2::new(60.0, 200.0);
+            assert!(look.hold(&mut c, &grab_at(cursor, 9.0)));
+            at(&mut look, &mut c, 101, false, false);
+            c.drag_to(cursor + Vec2::new(-400.0, 0.0), 9.05);
+            c.release(9.06);
+            (look, c)
+        };
+        let ((mut look, mut c), (mut twin_look, mut twin)) = (flung(), flung());
+        let (mut upright, mut back, mut after) = (0, 0, None::<f32>);
+        let eased = crate::body::Tilting::standard().heel_step_most(1.0 / 24.0);
+        for frame in 102..400u64 {
+            // cachée en plein vol, puis montrée de nouveau pendant qu'elle s'efface : son départ se
+            // rejoue à l'envers, et elle revient encore lancée
+            if frame == 102 {
+                look.vanish(&mut c, frame);
+            }
+            if frame == 112 {
+                look.appear(&mut c, frame);
+            }
+            let picture = tick(&mut look, &mut c, frame);
+            tick(&mut twin_look, &mut twin, frame);
+            // son corps va exactement du même train, cachée ou non
+            assert_eq!(c.position(), twin.position(), "image {frame}");
+            assert_eq!(c.stance(), twin.stance(), "image {frame}");
+            if look.is_gone() {
+                continue;
+            }
+            let angle = picture.tilt.map_or(0.0, |tilt| tilt.angle);
+            if let Some((life::Strip::Leave | life::Strip::Arrive, _)) = life_of(&picture) {
+                // droite, et plus rien de son élan
+                assert_eq!((picture.tilt, c.heel()), (None, 0.0), "image {frame}");
+                upright += 1;
+                after = Some(0.0);
+            } else if let Some(last) = after {
+                // revenue : son élan reprend de rien, en douceur
+                assert!((angle - last).abs() <= eased + 1e-6, "image {frame} : {last} → {angle}");
+                back += usize::from(angle != 0.0 && matches!(c.stance(), Stance::Thrown { .. }));
+                after = Some(angle);
+            }
+        }
+        assert!(upright > 10 && back > 3, "effacée puis revenue en vol : {upright}, {back}");
+    }
+
+    #[test]
+    fn leaning_only_what_is_seen_of_her_catches_the_cursor_and_a_grab_keeps_the_held_point_under_it() {
+        let mut look = dressed(true, true);
+        let mut c = built(&look);
+        entered(&mut look, &mut c, 100);
+        // son élan, franchement penchée (comme en fin de vol), debout
+        c.set_swaying(true);
+        c.step(1.0, 106);
+        look.update(&mut c, 106, false, false);
+        let mut c2 = c.clone();
+        c2.heel_for_tests(0.15);
+        let picture = look.picture(&c2);
+        let tilt = picture.tilt.expect("penchée");
+        let rect = picture.rect;
+        // un coin de son image droite, juste dedans : penchée, ce n'est plus elle (son masque est plein)
+        for corner in [rect.min, Vec2::new(rect.max().x, rect.min.y)] {
+            let p = corner + (rect.min + rect.size * 0.5 - corner) * (2.0 / rect.size.length());
+            assert_eq!(look.is_over(&c2, p), rect.to_unit(tilt.upright(p)).is_some(), "{p:?}");
+        }
+        // le même coin penché : c'est elle
+        let corner = tilt.turned(rect.min + Vec2::new(2.0, 2.0));
+        assert!(look.is_over(&c2, corner));
+        // prise là : redressée autour de ce point, qui reste sous le curseur
+        let drawn = c2.pose().rect;
+        let held = tilt.upright(corner) - drawn.min;
+        assert!(look.hold(&mut c2, &grab_at(corner, 5.0)));
+        let now = c2.position()
+            + Vec2::new(held.x / drawn.size.x * c2.size().x, held.y / drawn.size.y * c2.size().y);
+        assert!((now - corner).length() < 1e-2, "{now:?} : {corner:?}");
+        assert_eq!(look.picture(&c2).tilt, None, "tenue, droite");
+        // `visible` : son image penchée tout entière
+        let seen = look.visible(&c);
+        let picture = look.picture(&c);
+        if let Some(tilt) = picture.tilt {
+            assert_eq!(seen, tilt.bounds(picture.rect));
+        }
+    }
+
+    #[test]
+    fn at_rest_her_lean_changes_only_when_her_drawing_already_does() {
+        // debout, éveillée : son balancement tient six images, jamais entre deux images, la boucle au repos
+        let mut look = dressed(true, true);
+        look.offer(Wants { lying: false, sleeping: true });
+        look.dress_sleeping(Some(nap_masks()));
+        let mut c = built(&look);
+        entered(&mut look, &mut c, 100);
+        c.step(1.0, 100);
+        let mut last: Option<Picture> = None;
+        for frame in 101..400u64 {
+            let mut within = None;
+            for _ in 0..5 {
+                c.step(1.0 / 120.0, frame);
+                look.update(&mut c, frame, false, false);
+                let picture = look.picture(&c);
+                assert!(within.is_none_or(|was| was == picture), "image {frame} : entre deux images");
+                within = Some(picture);
+                assert!(!c.follows_screen(), "image {frame} : pressée au repos");
+            }
+            let picture = within.expect("dessinée");
+            if let Some(was) = last
+                && picture.tilt != was.tilt
+            {
+                assert_eq!(look.changes().after(frame - 1), frame, "image {frame}");
+                assert_eq!(c.tour() % 6, 0, "image {frame} : en phase avec son flottement");
+            }
+            last = Some(picture);
+        }
+        // endormie debout : droite tout de suite, son balancement cessé avec son dessin, sans rien
+        // presser ; et rien ne change entre ses dessins
+        assert!(look.doze(&mut c, 400));
+        look.update(&mut c, 400, false, false);
+        assert_eq!((look.picture(&c).tilt, c.heel(), c.follows_screen()), (None, 0.0, false));
+        let mut last = look.picture(&c);
+        for frame in 401..600u64 {
+            let picture = tick(&mut look, &mut c, frame);
+            assert_eq!(picture.tilt, None, "endormie, droite");
+            assert!(!c.follows_screen());
+            if picture != last {
+                assert_eq!(look.changes().after(frame - 1), frame, "image {frame}");
+            }
+            last = picture;
+        }
+    }
+
     // --- son repos ---
 
     fn lie_masks() -> LieMasks {
@@ -7105,5 +7690,72 @@ mod tests {
         assert!((stature.rest.0 - (lie::SEAT_X - lie::SHOULDER as f32) * k).abs() < 1e-3);
         assert!((stature.rest.1 - FOOT * HEIGHT).abs() < 1e-3);
         assert_eq!(stature.height, HEIGHT);
+    }
+
+    /// À chacun de ces passages, au repos, combien de pas pressés (la boucle suit l'écran) et de
+    /// redessins (son dessin change) en quelques secondes, à 120 pas par seconde comme sur un écran à
+    /// 120 Hz : elle finit d'apparaître, se met à marcher, s'endort debout, finit de se réveiller, finit
+    /// une intro (tombée du ciel). Rien ici ne dépend de son élan : le même code d'essai tourne sur le
+    /// dépôt d'avant le lot 12.
+    fn cadence_at_changes() -> [(u32, u32); 5] {
+        // `seconds` secondes depuis l'image `from`, le passage fait au premier pas
+        fn run(
+            look: &mut Look,
+            c: &mut Capri,
+            from: u64,
+            seconds: u64,
+            change: impl FnOnce(&mut Look, &mut Capri, u64),
+        ) -> (u64, (u32, u32)) {
+            let mut change = Some(change);
+            let (mut pressed, mut redraws, mut last) = (0, 0, look.picture(c));
+            let mut frame = from;
+            for step in 0..seconds * 120 {
+                frame = from + step / 5;
+                c.step(1.0 / 120.0, frame);
+                if let Some(change) = change.take() {
+                    change(look, c, frame);
+                }
+                look.update(c, frame, false, false);
+                let picture = look.picture(c);
+                pressed += u32::from(c.follows_screen());
+                redraws += u32::from(picture != last);
+                last = picture;
+            }
+            (frame + 1, (pressed, redraws))
+        }
+        let mut look = moving();
+        look.offer(Wants { lying: false, sleeping: true });
+        look.dress_sleeping(Some(nap_masks()));
+        let mut c = capri(&look);
+        c.step(0.0, 0);
+        let (frame, appearing) = run(&mut look, &mut c, 0, 5, |look, c, frame| look.enter(c, frame));
+        let (frame, walking) = run(&mut look, &mut c, frame, 5, |look, c, frame| {
+            let feet = c.feet();
+            assert!(look.walk(c, frame, feet.x - 200.0));
+        });
+        // elle s'endort à un dessin de son flottement où elle n'est pas droite (le deuxième), et se
+        // réveille au même : son tour s'arrête pendant qu'elle dort
+        let mut frame = frame;
+        while c.tour() % 60 / 6 != 1 {
+            c.step(1.0 / 24.0, frame);
+            look.update(&mut c, frame, false, false);
+            frame += 1;
+        }
+        let (frame, dozing) = run(&mut look, &mut c, frame, 5, |look, c, frame| assert!(look.doze(c, frame)));
+        let (frame, waking) =
+            run(&mut look, &mut c, frame, 5, |look, c, frame| assert!(look.rouse(c, frame)));
+        let (_, entering) = run(&mut look, &mut c, frame, 8, |look, c, frame| {
+            assert!(look.perform(c, Act::Fall, frame));
+        });
+        [appearing, walking, dozing, waking, entering]
+    }
+
+    /// Son balancement est du dessin : il ne presse jamais la boucle et ne redessine rien de plus. À
+    /// chacun de ces passages, autant de pas pressés et de redessins qu'avant le lot 12 (mesurés le 1er
+    /// décembre 2026 sur une copie de `6bad975`, par ce même code d'essai).
+    #[test]
+    fn at_each_change_at_rest_as_many_pressed_steps_and_redraws_as_before_her_lean() {
+        let before = [(0, 106), (168, 255), (0, 30), (0, 107), (151, 299)];
+        assert_eq!(cadence_at_changes(), before, "apparue, en marche, endormie, réveillée, après une intro");
     }
 }

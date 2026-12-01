@@ -51,6 +51,27 @@ impl AlphaMask {
         self.solid[(y * self.width + x) as usize]
     }
 
+    /// Sa silhouette en `count` bandes horizontales (la bande n° `i` : les lignes de `i · h / count` à
+    /// `(i + 1) · h / count` exclue) : de quelle colonne à quelle colonne (exclue) il y a des pixels
+    /// pleins, dilatation comprise ; `None` pour une bande vide.
+    pub fn bands(&self, count: usize) -> Vec<Option<(u32, u32)>> {
+        let (w, h) = (self.width as usize, self.height as usize);
+        let mut bands = vec![None; count];
+        if count == 0 || h == 0 {
+            return bands;
+        }
+        for (y, row) in self.solid.chunks(w.max(1)).enumerate() {
+            let (Some(first), Some(last)) = (row.iter().position(|&s| s), row.iter().rposition(|&s| s))
+            else {
+                continue;
+            };
+            let band: &mut Option<(u32, u32)> = &mut bands[(y * count / h).min(count - 1)];
+            let (x0, x1) = band.unwrap_or((first as u32, last as u32 + 1));
+            *band = Some((x0.min(first as u32), x1.max(last as u32 + 1)));
+        }
+        bands
+    }
+
     /// Part des pixels pleins, utile pour vérifier qu'une image a bien un canal alpha.
     pub fn coverage(&self) -> f32 {
         self.solid.iter().filter(|&&s| s).count() as f32 / self.solid.len().max(1) as f32
@@ -120,6 +141,41 @@ mod tests {
         assert_eq!(m.feet(), Vec2::new(0.75, 0.75), "la dilatation n'y change rien");
         let empty = AlphaMask::from_rgba(4, 4, &[0; 64], 128, 0);
         assert_eq!(empty.feet(), Vec2::new(0.5, 1.0));
+    }
+
+    #[test]
+    fn her_bands_hold_every_solid_pixel_of_their_rows() {
+        let m = AlphaMask::from_rgba(4, 4, &dot(), 128, 0);
+        assert_eq!(m.bands(2), vec![Some((1, 2)), None]);
+        assert_eq!(m.bands(4), vec![None, Some((1, 2)), None, None]);
+        let m = AlphaMask::from_rgba(4, 4, &dot(), 128, 1);
+        assert_eq!(m.bands(2), vec![Some((0, 3)), Some((0, 3))], "dilatée");
+        assert_eq!(AlphaMask::from_rgba(4, 4, &[0; 64], 128, 0).bands(2), vec![None, None]);
+        assert!(m.bands(0).is_empty());
+    }
+
+    #[test]
+    fn her_bands_join_their_rows_up_to_the_first_and_last_columns() {
+        // 6 × 5 : la première colonne (ligne 0), deux pixels (ligne 1), rien (ligne 2), la dernière
+        // colonne (ligne 3), deux pixels écartés (ligne 4)
+        let mut px = vec![0u8; 6 * 5 * 4];
+        for (x, y) in [(0, 0), (2, 1), (3, 1), (5, 3), (1, 4), (4, 4)] {
+            px[(y * 6 + x) * 4 + 3] = 255;
+        }
+        let m = AlphaMask::from_rgba(6, 5, &px, 128, 0);
+        let row = |x0, x1| Some((x0, x1));
+        // une bande par ligne : chacune la sienne, jusqu'à la dernière colonne comprise
+        assert_eq!(m.bands(5), vec![row(0, 1), row(2, 4), None, row(5, 6), row(1, 5)]);
+        // des bandes de plusieurs lignes (5 lignes en 2 et en 3 : la ligne n° y dans la bande
+        // y · n / 5) : chacune de la plus à gauche à la plus à droite de ses lignes
+        assert_eq!(m.bands(2), vec![row(0, 4), row(1, 6)]);
+        assert_eq!(m.bands(3), vec![row(0, 4), row(5, 6), row(1, 5)]);
+        assert_eq!(m.bands(1), vec![row(0, 6)]);
+        // plus de bandes que de lignes : les autres vides
+        assert_eq!(m.bands(8), vec![row(0, 1), row(2, 4), None, None, row(5, 6), None, row(1, 5), None]);
+        // dilatée d'un pixel (en carré) : les lignes voisines comptent, jamais au-delà de l'image
+        let m = AlphaMask::from_rgba(6, 5, &px, 128, 1);
+        assert_eq!(m.bands(5), vec![row(0, 5), row(0, 5), row(1, 6), row(0, 6), row(0, 6)]);
     }
 
     #[test]

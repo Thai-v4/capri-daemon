@@ -448,6 +448,7 @@ impl App {
         let start_at = Vec2::new(bounds.size.x - body.x * 1.8, bounds.size.y - body.y * 1.3);
         let mut capri = Capri::new(body, bounds, start_at);
         capri.set_feet(figure.look.standing_feet());
+        capri.set_build(figure.look.build());
         capri.set_leave_frames(figure.look.leave_frames());
         // l'intro d'abord, au lancement seulement, case cochée et jamais pendant un essai : le film,
         // puis une entrée tirée au sort parmi celles que ses planches permettent, jamais la même que

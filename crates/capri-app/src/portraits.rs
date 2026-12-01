@@ -32,6 +32,13 @@
 //! tour image par image, vérifié sans décalage d'une image à la suivante, et douze images de suite
 //! de chacune. `her_largest_grids_are_accepted_here_and_refused_she_does_without` : ses plus
 //! grandes grilles devant la carte graphique de cette machine, puis devant une limite plus petite.
+//! Son élan (`momentum_portraits`, le lot 12) : penchée en vol, vers la gauche et vers la droite, à
+//! plusieurs vitesses, avec sa planche en l'air et avec son dessin d'avant ; lancée contre le bord
+//! gauche de l'écran, avant le lot puis avec son élan ; et les dix inclinaisons de son balancement.
+//!
+//! Ces images la montrent arrêtée image par image : son élan y est toujours rejoint
+//! (`Capri::settle_tilt`), comme elle le serait un instant plus tard ; en vol, penchée de tout ce que
+//! sa vitesse demande, et en flottant, de son balancement.
 
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
@@ -157,10 +164,12 @@ impl Scene {
     }
 }
 
-/// Elle va jusqu'à l'image `frame`, et ce qu'elle dessine alors.
+/// Elle va jusqu'à l'image `frame`, et ce qu'elle dessine alors : arrêtée là, son inclinaison telle
+/// qu'elle serait un instant plus tard (son élan rejoint, `Capri::settle_tilt`).
 fn step(scene: &mut Scene, c: &mut Capri, frame: u64) -> Picture {
     c.step(0.0, frame);
     scene.figure.look.update(c, frame, false, false);
+    c.settle_tilt();
     scene.figure.look.picture(c)
 }
 
@@ -172,6 +181,7 @@ fn capri(figure: &Figure, screen: (u32, u32), feet: Vec2) -> Capri {
     let feet_uv = look.standing_feet();
     let mut capri = Capri::new(size, bounds, feet - Vec2::new(size.x * feet_uv.x, size.y * feet_uv.y));
     capri.set_feet(feet_uv);
+    capri.set_build(look.build());
     capri.set_leave_frames(look.leave_frames());
     capri
 }
@@ -231,6 +241,7 @@ fn portraits() {
     for (frame, talking) in [(0, false), (28, false), (6, true), (10, true), (12, true), (40, false)] {
         c.step(0.0, frame);
         scene.figure.look.update(&mut c, frame, talking, false);
+        c.settle_tilt();
         stood.push(scene.render(None, &[scene.figure.look.picture(&c)]));
     }
     save(&dir, "debout.png", &stood[0], size);
@@ -247,6 +258,7 @@ fn portraits() {
     {
         c.step(0.0, frame);
         scene.figure.look.update(&mut c, frame, talking, false);
+        c.settle_tilt();
         let picture = scene.figure.look.picture(&c);
         let s = picture.rect.size.y / sheets::CELL_HEIGHT as f32;
         let center = picture.rect.min + Vec2::new(66.0 * s, 124.0 * s);
@@ -265,6 +277,7 @@ fn portraits() {
     for (frame, talking) in [(0, false), (0, true), (2, true), (4, true), (6, true), (10, true)] {
         c.step(0.0, frame);
         zoomed.figure.look.update(&mut c, frame, talking, false);
+        c.settle_tilt();
         let picture = zoomed.figure.look.picture(&c);
         let s = picture.rect.size.y / sheets::CELL_HEIGHT as f32;
         let center = picture.rect.min + Vec2::new(66.0 * s, 124.0 * s);
@@ -281,11 +294,13 @@ fn portraits() {
     let grip = c.position() + Vec2::new(100.0, 300.0);
     c.grab(grip, 0.0);
     scene.figure.look.update(&mut c, 50, false, false);
+    c.settle_tilt();
     let held = scene.render(None, &[scene.figure.look.picture(&c)]);
     c.drag_to(grip + Vec2::new(-200.0, -10.0), 0.04);
     c.release(0.05);
     c.step(1.0 / 120.0, 51);
     scene.figure.look.update(&mut c, 51, false, false);
+    c.settle_tilt();
     let thrown = scene.render(None, &[scene.figure.look.picture(&c)]);
     let (sheet, sheet_size) = contact(&[held, thrown], size, 2);
     save(&dir, "tenue-et-lancee.png", &sheet, sheet_size);
@@ -297,9 +312,11 @@ fn perched(scene: &mut Scene, window: Rect, seat: Vec2, from: u64) -> Capri {
     c.step(0.0, from);
     // comme dans l'app : elle n'était pas posée juste avant (lâchée près du bord)
     scene.figure.look.update(&mut c, from, false, false);
+    c.settle_tilt();
     let spot = Spot { window: 1, along: seat.x - window.min.x, left: window.min.x, width: window.size.x };
     c.land(Perch { spot, feet: seat });
     scene.figure.look.update(&mut c, from, false, false);
+    c.settle_tilt();
     c
 }
 
@@ -329,6 +346,7 @@ fn seated_portraits() {
     ] {
         c.step(0.0, frame);
         scene.figure.look.update(&mut c, frame, talking, music);
+        c.settle_tilt();
         seated.push(scene.render(Some(window), &[scene.figure.look.picture(&c)]));
     }
     save(&dir, "assise.png", &seated[0], size);
@@ -342,6 +360,7 @@ fn seated_portraits() {
     for frame in (1000..1000 + since).step_by(2) {
         c.step(0.0, frame);
         scene.figure.look.update(&mut c, frame, false, false);
+        c.settle_tilt();
         frames.push(scene.render(Some(window), &[scene.figure.look.picture(&c)]));
     }
     let (sheet, sheet_size) = contact(&frames, size, 7);
@@ -349,12 +368,15 @@ fn seated_portraits() {
     let left = 2000;
     c.step(0.0, left);
     scene.figure.look.update(&mut c, left, false, false);
+    c.settle_tilt();
     c.take_off();
     scene.figure.look.update(&mut c, left, false, false);
+    c.settle_tilt();
     let mut frames = Vec::new();
     for frame in (left..left + sheets::leaving().len() + 4).step_by(2) {
         c.step(0.0, frame);
         scene.figure.look.update(&mut c, frame, false, false);
+        c.settle_tilt();
         frames.push(scene.render(Some(window), &[scene.figure.look.picture(&c)]));
     }
     let (sheet, sheet_size) = contact(&frames, size, 7);
@@ -369,11 +391,13 @@ fn seated_portraits() {
         let mut c = capri(&scene.figure, wide, Vec2::new(330.0, window.min.y));
         c.step(0.0, 24); // au plus bas de son flottement : ses pieds sur le bord
         scene.figure.look.update(&mut c, 24, false, false);
+        c.settle_tilt();
         scene.figure.look.picture(&c)
     };
     let mut c = perched(&mut scene, window, Vec2::new(1000.0, window.min.y), 0);
     c.step(0.0, since + 24);
     scene.figure.look.update(&mut c, since + 24, false, false);
+    c.settle_tilt();
     let sitting = scene.figure.look.picture(&c);
     let both = scene.render(Some(window), &[standing, sitting]);
     save(&dir, "cote-a-cote.png", &both, wide);
@@ -501,6 +525,282 @@ fn teleport_portraits() {
     let row = trip(&mut scene, &mut c, None, &|c: &mut Capri| c.set_at(Vec2::new(220.0, 760.0)));
     let (sheet, sheet_size) = contact(&row, size, row.len());
     save(&dir, "teleport-dessin-d-avant.png", &sheet, sheet_size);
+}
+
+/// Lancée à `vel` pixels par seconde, la souris l'ayant prise en `at` : son élan déjà rejoint
+/// (`Capri::settle_tilt`), son corps là où on l'a lâchée.
+fn flung(scene: &mut Scene, c: &mut Capri, at: Vec2, vel: Vec2, frame: u64) -> Picture {
+    let grab = capri_core::input::Grab { at, since: 0.0, trail: Vec::new() };
+    assert!(scene.figure.look.hold(c, &grab));
+    c.drag_to(at + vel * 0.01, 0.01);
+    c.release(0.01);
+    assert!(matches!(c.stance(), capri_core::Stance::Thrown { .. }), "{:?}", c.stance());
+    step(scene, c, frame)
+}
+
+/// Penchée près d'un bord, de combien de pixels, au plus, ce qui se voit d'elle peut aller plus loin
+/// hors de l'écran que droite au même instant : ses silhouettes sont décrites par bandes de 24 lignes
+/// de ses planches, et celles de ses planches de vie viennent de leur masque de clic, dilaté.
+const EDGE_SLACK: f32 = 2.0;
+
+/// Un pas d'une passe près d'un bord : sa place, la première et la dernière colonne où elle est
+/// dessinée, ce qu'elle penche.
+type Pass = (Vec2, (u32, u32), f32);
+
+/// La dernière colonne où quelque chose d'autre que le bureau est dessiné (`None` : rien).
+fn rightmost(image: &[u8], width: u32) -> Option<u32> {
+    image
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .enumerate()
+        .filter(|(_, pixel)| **pixel != DESK)
+        .map(|(i, _)| i as u32 % width)
+        .max()
+}
+
+/// La première colonne où quelque chose d'autre que le bureau est dessiné, dans une image de `width`
+/// pixels de large (`None` : rien).
+fn leftmost(image: &[u8], width: u32) -> Option<u32> {
+    image
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .enumerate()
+        .filter(|(_, pixel)| **pixel != DESK)
+        .map(|(i, _)| i as u32 % width)
+        .min()
+}
+
+/// Une ligne verticale d'une couleur, en `x`, là où l'image montre le bureau (derrière elle).
+fn mark_column(image: &mut [u8], width: u32, x: u32, color: [u8; 4]) {
+    for pixel in image.as_chunks_mut::<4>().0.iter_mut().skip(x as usize).step_by(width as usize) {
+        if *pixel == DESK {
+            *pixel = color;
+        }
+    }
+}
+
+/// Elle penche avec son élan (le lot 12), par le vrai code (`body`, `look`, `figure`) et la vraie
+/// carte graphique. En vol (`elan-vol.png`) : tenue en l'air par sa planche, lancée vers la gauche
+/// puis vers la droite, de plus en plus vite (2, 4 et 6 hauteurs par seconde ; son élan rejoint),
+/// et son dessin d'avant (`elan-dessin-d-avant.png`). Près des bords de l'écran (des lignes rouges, le
+/// bureau continuant au-delà ; `elan-bord.png`) : lancée vite vers le bord gauche (les deux premières
+/// lignes), puis vers le bord droit (les deux dernières), les quatre images à 120 Hz avant son premier
+/// rebond et les huit d'après, droite comme avant le lot (ses trois constantes à zéro) puis avec son
+/// élan : sa course est la même, elle se redresse en approchant d'un bord où sa planche en l'air
+/// dépasse, rebondit, puis penche de l'autre côté. Son balancement en flottant
+/// (`elan-balancement.png`) : ses dix inclinaisons côte à côte, tenues chacune six images, une ligne
+/// bleue par sa hanche droite pour les comparer. Vérifie aussi : penchée, l'image n'est pas celle
+/// d'elle droite ; près des deux bords, image par image, ce qui est dessiné d'elle ne va jamais plus
+/// loin hors de l'écran avec son élan que droite au même instant (à [`EDGE_SLACK`] près).
+#[test]
+#[ignore = "écrit des images PNG dans CAPRI_PORTRAITS_DIR, avec les vraies planches et la vraie carte graphique"]
+fn momentum_portraits() {
+    let _shared = together();
+    use capri_core::body::{SWAY_DEGREES, TILT_MOST, Tilting};
+
+    let dir = directory();
+    // en vol : six lancers, et le même droite pour comparer ; l'écran de son corps bien plus large que
+    // l'image (aucun bord en vue : près d'un bord où sa planche en l'air dépasserait, elle s'y
+    // redresserait d'avance)
+    let size = (900, 900);
+    let far = |c: &mut Capri| {
+        c.set_bounds(Rect::new(Vec2::new(-4000.0, -4000.0), Vec2::new(8900.0, 8900.0)));
+    };
+    let mut scene = Scene::new(size, HEIGHT);
+    assert!(
+        scene.figure.look.has_move(capri_core::sheets::life::Strip::Dangle),
+        "il faut sa planche en l'air"
+    );
+    let mut row = Vec::new();
+    for speed in [-6.0f32, -4.0, -2.0, 2.0, 4.0, 6.0] {
+        let mut c = capri(&scene.figure, size, Vec2::new(450.0, 820.0));
+        far(&mut c);
+        step(&mut scene, &mut c, 30);
+        let at = c.position() + Vec2::new(90.0, 300.0);
+        let picture = flung(&mut scene, &mut c, at, Vec2::new(speed * HEIGHT, -0.1 * HEIGHT), 31);
+        let tilt = picture.tilt.expect("penchée en vol");
+        println!("lancée à {speed} hauteurs par seconde : penchée de {:.2}°", tilt.angle.to_degrees());
+        assert!(tilt.angle * speed > 0.0 && tilt.angle.abs() <= TILT_MOST.to_radians() + 1e-6);
+        let image = scene.render(None, &[picture]);
+        let upright = scene.render(None, &[Picture { tilt: None, ..picture }]);
+        assert_ne!(image, upright, "{speed} : penchée, pas droite");
+        row.push(image);
+    }
+    let (sheet, sheet_size) = contact(&row, size, row.len());
+    save(&dir, "elan-vol.png", &sheet, sheet_size);
+
+    // son dessin d'avant, lancé vers la gauche puis vers la droite
+    let mut old = Scene::dressed(size, HEIGHT, false);
+    let mut row = Vec::new();
+    for speed in [-6.0f32, 6.0] {
+        let mut c = capri(&old.figure, size, Vec2::new(450.0, 820.0));
+        far(&mut c);
+        step(&mut old, &mut c, 30);
+        let at = c.position() + Vec2::new(90.0, 300.0);
+        let picture = flung(&mut old, &mut c, at, Vec2::new(speed * HEIGHT, 0.0), 31);
+        assert_eq!(picture.drawing, capri_core::look::Drawing::Cutout);
+        let tilt = picture.tilt.expect("penchée en vol");
+        assert!(tilt.angle * speed > 0.0);
+        // son dessin d'avant et sa copie violette : un seul calque, penché
+        let screen = Rect::new(Vec2::ZERO, Vec2::new(size.0 as f32, size.1 as f32));
+        let layers = old.figure.layers(&picture, screen);
+        let turn = Turn { angle: tilt.angle, pivot: [tilt.pivot.x, tilt.pivot.y] };
+        assert!(layers.len() == 1 && layers[0].1.turn == turn && layers[0].1.ghost_strength > 0.0);
+        row.push(old.render(None, &[picture]));
+    }
+    let (sheet, sheet_size) = contact(&row, size, row.len());
+    save(&dir, "elan-dessin-d-avant.png", &sheet, sheet_size);
+
+    // près des bords de l'écran (des lignes rouges, le bureau continuant au-delà) : lancée vite vers
+    // le bord gauche puis vers le bord droit, droite (ses trois constantes à zéro, comme avant le lot)
+    // puis avec son élan. Sa course est la même, image par image ; penchée, aucune partie d'elle n'est
+    // plus loin hors de l'écran que droite au même endroit (la même image, sans son élan), ni que la
+    // passe droite au même instant (à `EDGE_SLACK` près) ; et elle penche bien
+    let wide = (2600, 900);
+    let mut edge = Scene::new(wide, HEIGHT);
+    let walls = (300.0f32, 2300.0f32);
+    let screen = Rect::new(Vec2::new(walls.0, 0.0), Vec2::new(walls.1 - walls.0, wide.1 as f32));
+    let mut rows = Vec::new();
+    for (feet_x, speed, crop_x) in [(2050.0f32, -8.0f32, 0u32), (550.0, 8.0, 1700)] {
+        // les deux passes, droite puis penchée : (position, colonnes dessinées) à chaque pas
+        let mut passes: Vec<Vec<Pass>> = Vec::new();
+        // penchée, de combien elle va plus loin dehors que la même image droite, au même endroit
+        let mut same_place = 0.0f32;
+        let (wall_left, wall_right) = (walls.0 as u32, walls.1 as u32);
+        for tilting in [Tilting::NONE, Tilting::standard()] {
+            let size = edge.figure.look.standing_size();
+            let feet_uv = edge.figure.look.standing_feet();
+            let feet = Vec2::new(feet_x, 840.0);
+            let mut c = Capri::new(size, screen, feet - Vec2::new(size.x * feet_uv.x, size.y * feet_uv.y));
+            c.set_feet(feet_uv);
+            c.set_build(edge.figure.look.build());
+            c.set_leave_frames(edge.figure.look.leave_frames());
+            c.set_tilting(tilting);
+            // prise à un dessin où son balancement la tient droite : la même prise, droite ou non
+            let picture = step(&mut edge, &mut c, 24);
+            assert_eq!(picture.tilt, None);
+            let at = c.position() + Vec2::new(90.0, 300.0);
+            let grab = capri_core::input::Grab { at, since: 0.0, trail: Vec::new() };
+            assert!(edge.figure.look.hold(&mut c, &grab));
+            c.drag_to(at + Vec2::new(speed * HEIGHT, -0.2 * HEIGHT) * 0.01, 0.01);
+            c.release(0.01);
+            let (mut row, mut pass, mut bounced) = (Vec::new(), Vec::new(), None);
+            for tick in 0..240u64 {
+                c.step(1.0 / 120.0, 25 + tick / 5);
+                edge.figure.look.update(&mut c, 25 + tick / 5, false, false);
+                let picture = edge.figure.look.picture(&c);
+                let mut image = edge.render(None, &[picture]);
+                let columns =
+                    (leftmost(&image, wide.0).unwrap_or(u32::MAX), rightmost(&image, wide.0).unwrap_or(0));
+                if picture.tilt.is_some() {
+                    let upright = edge.render(None, &[Picture { tilt: None, ..picture }]);
+                    let (left, right) = (
+                        leftmost(&upright, wide.0).unwrap_or(u32::MAX),
+                        rightmost(&upright, wide.0).unwrap_or(0),
+                    );
+                    let beyond_left = left.min(wall_left) as f32 - columns.0 as f32;
+                    let beyond_right = columns.1 as f32 - right.max(wall_right) as f32;
+                    same_place = same_place.max(beyond_left).max(beyond_right);
+                }
+                pass.push((c.position(), columns, picture.tilt.map_or(0.0, |tilt| tilt.angle)));
+                // les quatre images avant son premier rebond, puis les huit d'après, à 120 Hz
+                let back = matches!(c.stance(), capri_core::Stance::Thrown { vel } if vel.x * speed < 0.0);
+                if bounced.is_none() && back {
+                    bounced = Some(tick);
+                }
+                mark_column(&mut image, wide.0, walls.0 as u32, FEET_MARK);
+                mark_column(&mut image, wide.0, walls.1 as u32, FEET_MARK);
+                let image = crop(&image, wide.0, (crop_x, 0), (900, wide.1));
+                match bounced {
+                    None => {
+                        row.push(image);
+                        if row.len() > 4 {
+                            row.remove(0);
+                        }
+                    }
+                    Some(_) if row.len() < 12 => row.push(image),
+                    Some(_) => {}
+                }
+            }
+            row.resize(12, vec![0; 900 * wide.1 as usize * 4]);
+            rows.extend(row);
+            passes.push(pass);
+        }
+        let (upright, leaning) = (&passes[0], &passes[1]);
+        let (mut most, mut lean) = (0.0f32, 0.0f32);
+        for (tick, (&(at, (left, right), _), &(tilted_at, (tilted_left, tilted_right), angle))) in
+            upright.iter().zip(leaning).enumerate()
+        {
+            assert_eq!(at, tilted_at, "{speed}, pas {tick} : la même course");
+            // de combien, penchée, elle va plus loin hors de l'écran que droite
+            let beyond_left = left.min(wall_left) as f32 - tilted_left as f32;
+            let beyond_right = tilted_right as f32 - right.max(wall_right) as f32;
+            most = most.max(beyond_left).max(beyond_right);
+            lean = lean.max(angle.abs());
+        }
+        let (far, tilted_far) = if speed < 0.0 {
+            let far = |pass: &[Pass]| pass.iter().map(|p| p.1.0).min().unwrap_or(0);
+            (far(upright), far(leaning))
+        } else {
+            let far = |pass: &[Pass]| pass.iter().map(|p| p.1.1).max().unwrap_or(0);
+            (far(upright), far(leaning))
+        };
+        println!(
+            "vers le bord {} : dessinée jusqu'à la colonne {far} droite, {tilted_far} penchée (bord en {}) ; au plus {most} px plus loin dehors que la passe droite, {same_place} px que la même image droite ; penchée de {:.1}° au plus",
+            if speed < 0.0 { "gauche" } else { "droit" },
+            if speed < 0.0 { wall_left } else { wall_right },
+            lean.to_degrees()
+        );
+        assert!(
+            same_place <= EDGE_SLACK,
+            "{speed} : penchée, {same_place} px plus loin hors de l'écran que droite"
+        );
+        assert!(
+            most <= EDGE_SLACK,
+            "{speed} : penchée, {most} px plus loin hors de l'écran que la passe droite"
+        );
+        assert!(
+            lean > (TILT_MOST / 2.0).to_radians(),
+            "{speed} : elle penche en vol ({}°)",
+            lean.to_degrees()
+        );
+    }
+    let (sheet, sheet_size) = contact(&rows, (900, wide.1), 12);
+    save(&dir, "elan-bord.png", &sheet, sheet_size);
+
+    // son balancement : ses dix inclinaisons
+    let size = (520, 900);
+    let mut scene = Scene::new(size, HEIGHT);
+    let mut c = capri(&scene.figure, size, Vec2::new(260.0, 840.0));
+    step(&mut scene, &mut c, 0);
+    let hip = c.position().x + c.size().x * c.build().hip.x;
+    let mut row = Vec::new();
+    let mut angles = Vec::new();
+    for key in 0..10u64 {
+        let picture = step(&mut scene, &mut c, key * 6);
+        let angle = picture.tilt.map_or(0.0, |tilt| tilt.angle.to_degrees());
+        assert!(angle.abs() <= SWAY_DEGREES + 1e-4);
+        angles.push(format!("{angle:.2}°"));
+        let mut image = scene.render(None, &[picture]);
+        mark_column(&mut image, size.0, hip.round() as u32, TOP_MARK);
+        row.push(image);
+    }
+    println!("son balancement : {}", angles.join(", "));
+    // tous ses calques penchent ensemble : sa boucle et sa bouche posée par-dessus
+    c.step(0.0, 7);
+    scene.figure.look.update(&mut c, 7, true, false);
+    c.settle_tilt();
+    let talking = scene.figure.look.picture(&c);
+    let tilt = talking.tilt.expect("penchée par son balancement");
+    assert!(talking.mouth.is_some(), "elle parle");
+    let screen = Rect::new(Vec2::ZERO, Vec2::new(size.0 as f32, size.1 as f32));
+    let layers = scene.figure.layers(&talking, screen);
+    let turn = Turn { angle: tilt.angle, pivot: [tilt.pivot.x, tilt.pivot.y] };
+    assert!(layers.len() == 2 && layers.iter().all(|(_, draw)| draw.turn == turn && draw.keep == Keep::ALL));
+    let (sheet, sheet_size) = contact(&row, size, row.len());
+    save(&dir, "elan-balancement.png", &sheet, sheet_size);
 }
 
 /// Combien de pixels de `image` diffèrent de `background` (ce qui se voit d'elle).
@@ -657,6 +957,7 @@ fn jolt_portraits() {
         while c.is_gliding() {
             c.step(1.0 / 24.0, frame);
             scene.figure.look.update(&mut c, frame, false, false);
+            c.settle_tilt();
             frame += 1;
         }
         let name = match side {
@@ -696,11 +997,13 @@ fn without_her_sheets_or_refused_she_falls_back_to_her_old_drawing() {
     let mut c = capri(&figure, (900, 900), Vec2::new(450.0, 800.0));
     c.step(0.0, 10);
     figure.look.update(&mut c, 10, true, true);
+    c.settle_tilt();
     assert_eq!(figure.look.picture(&c).drawing, Drawing::Cutout);
     // posée : debout sur le bord, toujours son dessin d'avant
     let spot = Spot { window: 1, along: 100.0, left: 350.0, width: 400.0 };
     c.land(Perch { spot, feet: Vec2::new(450.0, 800.0) });
     figure.look.update(&mut c, 11, false, true);
+    c.settle_tilt();
     assert_eq!(figure.look.picture(&c).drawing, Drawing::Cutout);
     assert!(!figure.look.wants_music(&c));
     // sans planches du tout : pareil
@@ -890,6 +1193,7 @@ fn lurk_portraits() {
             let frame = 960 + tour_frame;
             c.step(0.0, frame);
             scene.figure.look.update(&mut c, frame, talking, false);
+            c.settle_tilt();
             let picture = scene.figure.look.picture(&c);
             let shown = scene.figure.look.shown(&c);
             let mut layers = vec![Scene::rect(scene.desk, screen)];
@@ -925,6 +1229,7 @@ fn lurk_portraits() {
         let frame = 960;
         c.step(0.0, frame);
         scene.figure.look.update(&mut c, frame, false, false);
+        c.settle_tilt();
         let picture = scene.figure.look.picture(&c);
         let mut layers = vec![Scene::rect(scene.desk, screen), Scene::rect(scene.window, window)];
         layers.extend(scene.figure.layers(&picture, screen));
@@ -1025,6 +1330,7 @@ fn edge_portraits() {
                 let frame = 960 + tour_frame;
                 c.step(0.0, frame);
                 scene.figure.look.update(&mut c, frame, talking, false);
+                c.settle_tilt();
                 let look = &scene.figure.look;
                 let picture = look.picture(&c);
                 let (shown, seen) = (look.shown(&c), look.visible(&c));
@@ -1160,6 +1466,7 @@ fn gesture_portraits() {
     let mut c = capri(&scene.figure, size, feet);
     c.step(0.0, 0);
     scene.figure.look.update(&mut c, 0, false, false);
+    c.settle_tilt();
     let mut cursor = c.position() + Vec2::new(c.size().x * 0.5, c.size().y * 0.5);
     let grab = capri_core::input::Grab { at: cursor, since: 0.0, trail: Vec::new() };
     assert!(scene.figure.look.hold(&mut c, &grab));
@@ -1199,6 +1506,7 @@ fn gesture_portraits() {
     let mut c = capri(&scene.figure, size, feet);
     c.step(0.0, 100);
     scene.figure.look.update(&mut c, 100, false, false);
+    c.settle_tilt();
     let grip_at = c.position() + Vec2::new(100.0, 100.0);
     let grab = capri_core::input::Grab { at: grip_at, since: 0.0, trail: Vec::new() };
     assert!(scene.figure.look.hold(&mut c, &grab));
@@ -1221,6 +1529,7 @@ fn gesture_portraits() {
     let mut c = capri(&scene.figure, size, feet);
     c.step(0.0, 300);
     scene.figure.look.update(&mut c, 300, false, false);
+    c.settle_tilt();
     assert_eq!(scene.figure.look.poke(&mut c, 300), Some(Gesture::Grin));
     let mut grin = Vec::new();
     for frame in (300..348).step_by(3) {
@@ -1240,6 +1549,7 @@ fn gesture_portraits() {
     let mut c = capri(&street.figure, wide, Vec2::new(1500.0, 820.0));
     c.step(0.0, 500);
     street.figure.look.update(&mut c, 500, false, false);
+    c.settle_tilt();
     let to = c.feet().x - 1000.0;
     assert!(street.figure.look.walk(&mut c, 500, to));
     let speed = street.figure.look.walk_speed().expect("sa planche de marche");
@@ -1249,6 +1559,7 @@ fn gesture_portraits() {
     while c.is_walking() && frame < 524 {
         c.step(1.0 / 24.0, frame);
         street.figure.look.update(&mut c, frame, false, false);
+        c.settle_tilt();
         let picture = street.figure.look.picture(&c);
         if (frame - 500) % 2 == 0 {
             drawings.push(street.render(None, &[picture]));
@@ -1491,6 +1802,7 @@ fn intro_portraits() {
             frame += 1;
             c.step(1.0 / 24.0, frame);
             scene.figure.look.update(&mut c, frame, false, false);
+            c.settle_tilt();
             let _ = scene.figure.look.take_performed();
         }
         let (sheet, sheet_size) = contact(&thumbs, (size.0 / 8, size.1 / 8), 8);
@@ -1710,6 +2022,7 @@ fn act_intro_portraits() {
             frame += 1;
             c.step(1.0 / 24.0, frame);
             scene.figure.look.update(&mut c, frame, false, false);
+            c.settle_tilt();
             if let Some(end) = scene.figure.look.take_performed() {
                 println!("{name} : {end:?}, ses pieds en ({:.0}, {:.0})", c.feet().x, c.feet().y);
             }
@@ -1795,6 +2108,7 @@ fn rest_portraits() {
     {
         c.step(0.0, frame);
         scene.figure.look.update(&mut c, frame, talking, false);
+        c.settle_tilt();
         poses.push(scene.render(Some(window), &[scene.figure.look.picture(&c)]));
     }
     let (sheet, sheet_size) = contact(&poses, size, 5);
@@ -2251,6 +2565,7 @@ fn loop_portraits() {
             .map(|frame| {
                 c.step(0.0, frame);
                 scene.figure.look.update(&mut c, frame, talking, music);
+                c.settle_tilt();
                 scene.figure.look.picture(&c)
             })
             .collect();
@@ -2260,8 +2575,9 @@ fn loop_portraits() {
         tours.push((name, one_tour(&mut scene, &dir, name, Some(window), &pictures, zone, &source)));
     }
 
-    // debout : un tour où elle cligne, un sans, un à glitch, à la même place à chaque image (son
-    // flottement, qui la déplace toutes les six images, n'est pas ce qu'on regarde ici)
+    // debout : un tour où elle cligne, un sans, un à glitch, à la même place à chaque image, droite
+    // (son flottement, qui la déplace toutes les six images, et son balancement, qui la penche de
+    // même, ne sont pas ce qu'on regarde ici)
     let mut scene = Scene::new(size, HEIGHT);
     assert!(scene.figure.look.has_stand(), "il faut ses planches debout");
     let mut c = capri(&scene.figure, size, Vec2::new(450.0, 820.0));
@@ -2273,7 +2589,7 @@ fn loop_portraits() {
         assert!(pictures.iter().all(|picture| matches!(picture.drawing, Drawing::Stand(_))));
         let rect = pictures[0].rect;
         let pictures: Vec<Picture> =
-            pictures.into_iter().map(|picture| Picture { rect, ..picture }).collect();
+            pictures.into_iter().map(|picture| Picture { rect, tilt: None, ..picture }).collect();
         let s = rect.size.y / sheets::CELL_HEIGHT as f32;
         for (part, rows) in [("visage", (100.0, 140.0)), ("pieds", (300.0, stand::BOTTOM as f32))] {
             let zone = Rect::new(
@@ -2349,6 +2665,7 @@ fn loop_portraits() {
             .map(|frame| {
                 c.step(0.0, frame);
                 scene.figure.look.update(&mut c, frame, talking, false);
+                c.settle_tilt();
                 scene.figure.look.picture(&c)
             })
             .collect();

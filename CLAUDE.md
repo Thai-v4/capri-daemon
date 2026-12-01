@@ -125,10 +125,12 @@ quand Claude Code attend une réponse et que l'attente dure, et un gros glitch p
 dessin quand une de ses commandes échoue) est écrit et testé sans écran le même jour, relu à
 part puis corrigé, et passé une fois dans la vraie app par l'essai ignoré `claude_l_appelle`
 (dossiers d'essai, faux événements) ; ni regardé en mouvement, ni essayé dans une vraie session
-de Claude Code. À écrire ensuite, dans cet ordre : le douzième (bouger avec son élan : penchée
-quand on la lance, quand elle vole, un peu quand elle flotte) ; le quinzième (la caresser : un
-va-et-vient de la souris sur ses cheveux la fait sourire) ; le septième (se tourner des deux
-côtés), **en attente d'une décision** : mesuré le 30 novembre 2026, les planches retournées de
+de Claude Code. Le douzième (elle bouge avec son élan, sans aucun nouveau dessin : lancée, elle
+penche dans le sens de son vol, jusqu'à 10°, et se redresse en ralentissant ; en flottant, elle
+se balance de 0,8° au plus, en poses tenues) est écrit et testé sans écran le 1er décembre 2026,
+relu à part puis corrigé ; pas regardé en mouvement. À écrire ensuite, dans cet ordre : le
+quinzième (la caresser : un va-et-vient de la souris sur ses cheveux la fait sourire) ; le
+septième (se tourner des deux côtés), **en attente d'une décision** : mesuré le 30 novembre 2026, les planches retournées de
 son artiste ne la montrent pas tournée (affichées telles quelles, elle regarde du même côté, les
 couleurs de ses membres échangées ; ce ne sont pas des miroirs de ses planches ordinaires), elles
 sont faites pour être affichées en miroir, ce que la règle « jamais retournée » interdit
@@ -364,6 +366,30 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   place à côté de là où est alors le curseur ; l'attente finie pendant son trajet, elle arrive
   quand même, puis prend une attente ordinaire tirée à son arrivée. Rien de l'événement n'y
   est lu : seulement qu'un appel est arrivé, et si une session attend encore.
+  Et **son élan** (le lot 12 ; calculé à l'affichage, aucun dessin de plus). Dans `body`, deux
+  choses de nature différente. **En vol, c'est du mouvement** : son élan (`Capri::heel`) suit sa
+  vitesse horizontale à la cadence de l'écran (`TILT_PER_SPEED`, 2° par hauteur par seconde
+  au-dessus de la vitesse où son vol s'arrête ; `TILT_MOST`, 10° ; sa tête du côté où elle va),
+  par un rappel amorti (`TILT_EASE`, 0,12 s) : jamais un saut d'angle, ni au lâcher, ni à un
+  rebond, ni à l'arrêt ; la boucle reste pressée tant qu'il n'est pas retombé
+  (`Capri::follows_screen`). **En flottant, c'est du dessin** : son balancement (`SWAY`, dix
+  angles tenus six images sur le tour de `FLOAT`, `SWAY_DEGREES` au plus, 0,8°) commence et
+  cesse **d'un coup**, aux instants où son dessin change déjà ; il ne passe jamais dans son
+  élan et ne presse jamais la boucle. `Tilting::NONE` (les trois constantes à zéro) la rend
+  exactement comme avant, portraits et trajectoire compris ; **son élan ne change jamais sa
+  course** (le rebond est celui d'avant le lot). Elle tourne autour de sa hanche (`Build::hip` :
+  `stand::HIP`, ou `look::CUTOUT_HIP` pour son dessin d'avant), tous ses calques ensemble
+  (`Picture::tilt`). **Penchée, aucune partie d'elle n'est plus loin hors de l'écran que la
+  même partie droite au même endroit** : ses silhouettes (`Build`, jusqu'à `SHAPES` `Shape` de
+  `BANDS` bandes : son dessin debout, sa planche en l'air, celle où elle se relève, son
+  sourire ; `AlphaMask::bands` les tire des masques) bornent l'angle toutes ensemble, bande
+  par bande (`Capri::bands_fit`), et en vol son élan s'y prépare d'avance (`TILT_AHEAD`). Elle
+  est toujours droite en apparaissant et en s'effaçant (`arrive`, `leave`), en marche,
+  endormie debout, tenue, assise, allongée et en chute d'intro (`Look::leans`,
+  `Capri::straighten`) ; quand elle guette, sa pose (`Lean`) n'en est pas changée. Son masque
+  de clic et `Look::visible` suivent l'inclinaison ; prise penchée, elle se redresse autour du
+  point tenu, sans saut. Un glitch (téléportation, erreur) se calcule sur son dessin penché,
+  son balancement figé avec son tour.
   Et `music` : de la musique joue-t-elle, d'après l'état que les lecteurs connus ont annoncé
   (`PlayerState`, lu de la seule valeur de `STATE_KEY` : trois valeurs exactes, tout le reste vaut
   « ne joue pas ») ; sans délai (une lecture compte tout de suite, une pause l'arrête tout de
@@ -487,7 +513,8 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   (`Tint`, `SpriteDraw::tint`) dessine la silhouette d'une image d'un aplat de couleur, pour les
   doubles du glitch : prémultipliée comme le reste, et `Tint::NONE`, la valeur par défaut, rend
   exactement le résultat d'avant. De même une **inclinaison** et une **coupe** par calque
-  (`Turn`, `Keep`, `SpriteDraw::turn` et `keep`), pour quand elle guette : le quad tourne dans
+  (`Turn`, `Keep`, `SpriteDraw::turn` et `keep`), pour quand elle guette (et l'inclinaison
+  seule, sans coupe, pour son élan) : le quad tourne dans
   le shader autour d'un pivot, la part d'image lue ne change pas, et la coupe est le rectangle
   de découpe du rendu (`set_scissor_rect`, ramené dans la surface ; une découpe vide n'est pas
   dessinée) ; `Turn::NONE` et `Keep::ALL`, les valeurs par défaut, rendent exactement le
@@ -667,7 +694,14 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   `sync_rests` les relient à son dessin ; `PerchView::room_to_lie` dit s'il y a la place pour
   elle allongée, d'après la liste des fenêtres déjà lue, sans lecture de plus.
   `figure` confie ses images à la carte graphique (les planches lues par `assets`, puis lâchées),
-  fait les masques de clic, et traduit ce que décide `capri_core::look` en dessins pour le rendu ;
+  fait les masques de clic, et traduit ce que décide `capri_core::look` en dessins pour le rendu
+  (`draw_layers` ; `turning` fait de son élan un seul `Turn` pour tous ses calques, ce qu'un
+  essai ordinaire vérifie sans carte graphique) ; `main` donne à son corps ses silhouettes
+  (`Capri::set_build`, d'après `Look::build`). L'essai ignoré
+  `every_drawing_that_can_lean_holds_in_its_silhouette` de `assets.rs` vérifie sur les vraies
+  planches que chaque dessin qui peut pencher tient dans sa silhouette (à relancer après tout
+  changement de ses silhouettes ou de ses planches :
+  `CAPRI_ASSETS=… cargo test -p capri-app every_drawing_that_can_lean -- --ignored`) ;
   `portraits` (essais ignorés) rend de vraies images de chaque pose par ce même code, pour les
   regarder : à relancer après tout changement de ce qui se voit,
   `CAPRI_PORTRAITS_DIR=… cargo test --release -p capri-app portraits -- --ignored` (les essais
@@ -908,15 +942,18 @@ une fausse commande `security` placée en tête du `PATH`.
   encore. Jamais un dessin inventé ni interpolé. Cela vaut pour ses **dessins**, pas pour sa
   **position** : ce qui la porte (le curseur qui la tient, la fenêtre où elle est posée, son vol)
   est suivi à la cadence de l'écran (`capri_core::pace`, `perch::Watch`, en secondes et non en
-  images d'animation).
+  images d'animation). Son élan suit la même ligne de partage : l'inclinaison d'un vol est du
+  mouvement, lissée à la cadence de l'écran ; son balancement en flottant est du dessin, des
+  angles tenus six images, qui commencent et cessent d'un coup.
 - Elle tourne toute la journée : ne redessiner que quand la pose ou la position change, rester
   léger en CPU et en batterie. Au repos, la boucle se réveille à 60 Hz (`pace::REST`), et à
   l'instant exact où son dessin change (`pace::rest_wake`, d'après `Look::changes` et
   `anim::frame_start`), pour que chaque dessin dure le même temps à l'écran : 5 rafraîchissements
   d'un écran à 120 Hz, au lieu de 2 puis 3 réveils en alternance ; endormie, seulement quand son
   dessin change ; cachée, `REST` seul. Pressée
-  seulement (tenue, en vol, en marche, en chute, en glissade vers ou depuis le côté d'une fenêtre ou un bord de l'écran, ou sa fenêtre qui bouge ou un bouton de la souris enfoncé,
-  plus une demi-seconde), elle suit l'écran : `Overlay::follow_refresh` (sur macOS 14 et suivants, un
+  seulement (tenue, en vol, tant que l'élan d'un vol n'est pas retombé, en marche, en chute, en
+  glissade vers ou depuis le côté d'une fenêtre ou un bord de l'écran, ou sa fenêtre qui bouge
+  ou un bouton de la souris enfoncé, plus une demi-seconde), elle suit l'écran : `Overlay::follow_refresh` (sur macOS 14 et suivants, un
   `CADisplayLink` de la vue, en pause le reste du temps ; ailleurs, refus, et un `pace::Clock` à
   la fréquence de `Overlay::refresh_rate`), et seuls les réveils de l'écran
   (`Overlay::refreshed`) refont le pas. Mesurer avant de changer la cadence :
@@ -1243,7 +1280,12 @@ une fausse commande `security` placée en tête du `PATH`.
   entière dans la part libre, d'après son vrai rectangle sur un tour de son flottement, aucune
   réponse à un appel avant `WAITS_AT_LEAST` d'attente sans interruption, jamais deux venues
   dans la même minute, ni départ ni dérobade pendant qu'elle attend près du curseur, une
-  attente ordinaire ensuite, et cachée elle reste cachée). Et
+  attente ordinaire ensuite, et cachée elle reste cachée ; depuis son élan : jamais un saut
+  d'élan au-delà de sa borne, aucune bande de sa silhouette penchée plus loin hors de l'écran
+  que droite, `visible` contient son dessin penché, son masque suit l'inclinaison, une prise
+  réussit toujours et ne déplace son corps que de ce que le redressement impose, droite dès le
+  premier pas en marche, endormie debout, en apparaissant ou en s'effaçant, et son élan
+  toujours retombé après une seconde et quart de calme). Et
   `cargo test -p capri-core --test rythme` après tout changement de la durée d'un trajet, de
   `look` ou de `roam` : pour des graines fixes, ses places et la durée de chacune de ses haltes
   sont celles d'avant le lot 11 (les instants, eux, ont bougé avec la durée des trajets : une

@@ -75,14 +75,27 @@
 //!   curseur, debout, entière dans la part libre de l'écran ; tant qu'elle attend avec lui, elle ne
 //!   part pas d'elle-même, et ensuite elle repart après une attente ordinaire ; cachée, elle reste
 //!   cachée ;
+//! - elle penche avec son élan (en vol, et un peu en flottant) : seuls ses dessins qui penchent sont
+//!   penchés, de ce que son corps penche ; son élan ne change d'un pas au suivant que de ce qu'il
+//!   rejoint en douceur, et son inclinaison que de lui, d'un dessin de son balancement (il commence
+//!   et cesse d'un coup) et de ce que la place près d'un bord en retranche (en vol, au plus quelques
+//!   dixièmes de degré : son élan s'y prépare), sauf à une prise (elle se redresse), une nouvelle
+//!   taille, cachée, ou quand le temps passe par à-coups ; penchée, aucune bande d'aucune de ses
+//!   silhouettes ne va plus loin hors de l'écran que droite au même endroit, et `Look::visible` la
+//!   contient ; en marche, endormie debout, arrivant, s'effaçant ou dans une intro : droite ; seul ce
+//!   qui se voit d'elle penchée l'attrape, une prise réussit toujours quand le curseur est dessus, le
+//!   point tenu reste sous le curseur, son corps ne bouge pas plus que se redresser ne l'impose, ni ne
+//!   sort plus de l'écran que de cela ; et, rien ne la bousculant pendant une seconde et quart, son
+//!   élan est retombé : son inclinaison est celle de son balancement ;
 //! - la même graine donne la même vie.
 //!
-//! Rapide (quelques secondes en version de débogage), sans écran ni bruit.
+//! Sans écran ni bruit ; une trentaine de secondes en version de débogage (une vingtaine avant son
+//! élan : chaque dessin vérifié l'est aussi penché).
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-use capri_core::body::GLIDE;
+use capri_core::body::{GLIDE, Tilt, Tilting};
 use capri_core::input::{Hand, Let};
 use capri_core::intro::glitch::{AWAY, HIT};
 use capri_core::intro::{self, Act, After, End, Entry, Part, Play, Suite};
@@ -568,6 +581,23 @@ struct Tally {
     jolts: usize,
     jolts_by_pose: [usize; 4],
     jolt_steps: usize,
+    /// Son élan (le lot 12) : des pas penchée, dont en vol ; des pas comparés au précédent ; le plus
+    /// grand changement d'un pas au suivant (en degrés) ; des prises penchée ; des pas où son élan
+    /// devait être retombé, et l'était.
+    tilted_steps: usize,
+    tilted_flying: usize,
+    tilt_compared: usize,
+    tilt_largest_step: f32,
+    /// (et des coupes franches d'un dessin à un autre, de silhouettes différentes, près d'un bord,
+    /// qui ont changé son inclinaison de plus)
+    tilt_cuts: usize,
+    /// (des pas comparés au plus près : en vol)
+    tilt_strict: usize,
+    /// En vol, ce que la place près d'un bord a changé son inclinaison d'un pas à l'autre, au plus,
+    /// en plus de son élan (en degrés).
+    flight_cut_most: f32,
+    grabbed_tilted: usize,
+    settled_checks: usize,
 }
 
 /// Une entrée est-elle possible avec ses planches ?
@@ -657,6 +687,7 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
     let mut dozing_at: Option<f64> = None;
     let mut capri = Capri::new(look.standing_size(), SCREEN, Vec2::new(2400.0, 1200.0));
     capri.set_feet(look.standing_feet());
+    capri.set_build(look.build());
     capri.set_leave_frames(look.leave_frames());
     // une vie sur trois, des fenêtres qui touchent presque le haut de l'écran : aucun bord, des côtés
     let windows = if seed % 3 == 1 {
@@ -797,6 +828,20 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
     let mut stuck = false;
     // le curseur au pas précédent
     let mut last_cursor: Option<Vec2> = None;
+    // son inclinaison dessinée à la fin du pas précédent (debout, ni guettant ni dans un glitch), et
+    // ce qui l'a changée d'un coup depuis (une prise, une nouvelle taille, cachée ou montrée) ; depuis
+    // combien de pas rien ne la bouscule (ni prise, ni lancer, ni sa posture ou son balancement qui
+    // changent)
+    let mut last_tilt: Option<(u64, f32, f32, bool)> = None;
+    // la dernière inclinaison et la dernière place dont on a vérifié qu'aucune bande ne va plus loin
+    // dehors (au repos, elles ne changent qu'un dessin de son flottement sur six)
+    let mut checked: Option<(Tilt, Rect)> = None;
+    let mut tilt_reset = false;
+    // prise penchée debout : de combien son corps a pu bouger en se redressant (ce que son image peut
+    // dépasser de l'écran de plus au pas suivant)
+    let mut redressed = 0.0f32;
+    let mut calm_tilt = 0u64;
+    let mut last_lean: Option<(std::mem::Discriminant<Stance>, bool)> = None;
     let mut print = DefaultHasher::new();
     let mut story: Vec<String> = Vec::new();
     let fail = |what: String, story: &[String]| {
@@ -887,8 +932,10 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
             if playing.is_over() {
                 suite = None;
             }
-            // le film fait partie de l'intro : ce qu'elle dépassait de l'écran avant ne compte plus
+            // le film fait partie de l'intro : ce qu'elle dépassait de l'écran avant ne compte plus ;
+            // ni son inclinaison (son entrée la change sans qu'on la voie)
             last_out = None;
+            (last_tilt, last_lean, calm_tilt) = (None, None, 0);
             continue;
         }
 
@@ -1029,6 +1076,7 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
             toggled_at = frame;
             away_since = None;
             glitch_anchor = frame;
+            tilt_reset = true;
             arriving_trip = false;
             seated_trip = None;
             if hidden {
@@ -1066,6 +1114,7 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
         if !calm && !capri.is_held() && dice.chance(300) {
             look.set_height(HEIGHTS[dice.below(HEIGHTS.len())]);
             capri.set_size(look.standing_size());
+            tilt_reset = true;
 
             let stature = look.stature();
             let lurked = capri.lurking().is_some();
@@ -1222,6 +1271,7 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
                         stuck = false;
                         let (seated, before) = (look.is_seated(&capri), capri.position());
                         let held = held_point(&look, &capri, &grab);
+                        let bound = redress_bound(&look, &capri, &grab);
                         // le curseur sur elle : la prise réussit toujours
                         let over = look.is_over(&capri, grab.at);
                         let walking_now = look.is_walking(&capri);
@@ -1235,13 +1285,20 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
                         }
                         if caught {
                             story.push(format!("{frame} : prise et lâchée au même passage"));
+                            tilt_reset = true;
+                            tally.grabbed_tilted += usize::from(held.is_some() && capri.lurking().is_none());
                             let jumped = match held {
-                                Some(held) => no_jump_lurking(&capri, &grab, held),
+                                Some(held) => no_jump_lurking(&capri, &grab, held)
+                                    .and_then(|()| redressed_within(&capri, &grab, before, bound)),
                                 None => no_jump(&capri, &grab, seated, before, tally),
                             };
-                            // redressée, son image peut dépasser de l'écran : c'est là que la mesure repart
-                            if held.is_some() {
-                                last_out = None;
+                            // redressée de derrière une fenêtre, son image peut dépasser de l'écran :
+                            // c'est là que la mesure repart ; redressée debout, de ce que son
+                            // inclinaison impose au plus
+                            match bound {
+                                Some(bound) => redressed = bound,
+                                None if held.is_some() => last_out = None,
+                                None => {}
                             }
                             if let Err(what) = jumped {
                                 return fail(format!("image {frame} : {what}"), &story);
@@ -1383,6 +1440,8 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
             stuck = false;
             let (seated, before) = (look.is_seated(&capri), capri.position());
             let held = held_point(&look, &capri, &grab);
+            let bound = redress_bound(&look, &capri, &grab);
+            let lurking_now = capri.lurking().is_some();
             tally.grabbed_lurking += usize::from(capri.lurking().is_some() && !look.is_away());
             // le curseur sur elle : la prise réussit toujours
             let over = look.is_over(&capri, grab.at);
@@ -1394,13 +1453,19 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
             }
             if caught {
                 story.push(format!("{frame} : attrapée"));
+                tilt_reset = true;
+                tally.grabbed_tilted += usize::from(held.is_some() && !lurking_now);
                 let jumped = match held {
-                    Some(held) => no_jump_lurking(&capri, &grab, held),
+                    Some(held) => no_jump_lurking(&capri, &grab, held)
+                        .and_then(|()| redressed_within(&capri, &grab, before, bound)),
                     None => no_jump(&capri, &grab, seated, before, tally),
                 };
-                // redressée, son image peut dépasser de l'écran : c'est là que la mesure repart
-                if held.is_some() {
-                    last_out = None;
+                // redressée de derrière une fenêtre, son image peut dépasser de l'écran : c'est là
+                // que la mesure repart ; redressée debout, de ce que son inclinaison impose au plus
+                match bound {
+                    Some(bound) => redressed = bound,
+                    None if held.is_some() => last_out = None,
+                    None => {}
                 }
                 if let Err(what) = jumped {
                     return fail(format!("image {frame} : {what}"), &story);
@@ -1429,6 +1494,7 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
                     return fail(format!("image {frame} : en se retirant, pas penchée"), &story);
                 }
                 last_out = None;
+                tilt_reset = true;
                 desk.cursor = Some(at);
                 last_cursor = Some(at);
                 tally.grabbed_retreating += 1;
@@ -1733,6 +1799,10 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
             // elle part, ou apparaît : une nouvelle suite commence
             if matches!(event, Event::Leaves { .. } | Event::Arrived { .. } | Event::TurnedBack) {
                 away_since = None;
+            }
+            // arrivée ailleurs (déplacée d'un coup, son élan oublié) : son inclinaison repart de là
+            if matches!(event, Event::Arrived { .. }) {
+                tilt_reset = true;
             }
             // sa téléportation : ce qui fait commencer un glitch, ou le fait finir
             if matches!(
@@ -2714,7 +2784,7 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
             last_out = None;
         } else {
             if let Some(last) = last_out
-                && out > last + 0.01
+                && out > last + 0.01 + std::mem::take(&mut redressed)
             {
                 return fail(format!("image {frame} : plus hors de l'écran ({last} → {out})"), &story);
             }
@@ -2731,12 +2801,296 @@ fn live(seed: u64, dressed: (bool, bool, bool, u8), tally: &mut Tally) -> Result
             }
             last_out = Some(out);
         }
+        // son élan (le lot 12)
+        if let Err(what) = tilting(
+            &look,
+            &capri,
+            frame,
+            &mut last_tilt,
+            &mut checked,
+            std::mem::take(&mut tilt_reset),
+            tally,
+        ) {
+            return fail(format!("image {frame} : {what}"), &story);
+        }
+        // rien ne la bouscule depuis une seconde et quart : son élan est retombé, son inclinaison est
+        // celle de son balancement (bornée par la place)
+        let leaning = (std::mem::discriminant(&capri.stance()), capri.is_swaying());
+        let bustled = carried(&capri) || last_lean != Some(leaning);
+        last_lean = Some(leaning);
+        calm_tilt = if bustled { 0 } else { calm_tilt + 1 };
+        if calm_tilt > 30 {
+            tally.settled_checks += 1;
+            let sway = Tilting::standard().sway;
+            let angle =
+                (!look.is_gone()).then(|| look.picture(&capri).tilt).flatten().map_or(0.0, |t| t.angle);
+            if capri.heel() != 0.0 || angle.abs() > sway + 1e-6 {
+                return fail(
+                    format!(
+                        "image {frame} : son élan pas retombé ({}°, penchée de {}°)",
+                        capri.heel().to_degrees(),
+                        angle.to_degrees()
+                    ),
+                    &story,
+                );
+            }
+        }
         // son empreinte : où elle est, ce qu'on dessine
         let picture = look.picture(&capri);
         (picture.rect.min.x as i64, picture.rect.min.y as i64, capri.perched().map(|spot| spot.window))
             .hash(&mut print);
     }
     Ok(print.finish())
+}
+
+/// Son élan, à la fin d'un pas (l'image `frame`). Seuls ses dessins qui penchent (`Look::leans`) sont
+/// penchés, de ce que son corps penche avec ses silhouettes (`Look::build`) ; penchée, aucune bande
+/// d'aucune de ses silhouettes (les coins de son rectangle, tournés) n'est plus loin hors de l'écran
+/// que la même bande droite, au même endroit, ni le haut ou le bas d'aucune ; `Look::visible`
+/// contient son dessin penché ; seul ce qui se voit d'elle penchée l'attrape (ses masques sont pleins
+/// ici : le curseur l'attrape si et seulement si, redressé, il est sur son dessin). En marche, endormie
+/// debout ou s'y réveillant, pendant une intro qu'elle joue, arrivant ou s'effaçant : droite. Et,
+/// comparée à la fin du pas précédent (`last`), son inclinaison n'a pas changé de plus que sa borne,
+/// sauf si quelque chose l'a changée d'un coup (`reset` : une prise, une nouvelle taille, cachée ou
+/// montrée) : en vol (ou au pas où il s'arrête), que de ce que son élan a changé, son balancement
+/// commençant au plus ; ailleurs, de son balancement en plus (il commence et cesse d'un coup), et de
+/// ce que la place pour pencher change près d'un bord (son flottement, l'arrondi de sa place).
+fn tilting(
+    look: &Look,
+    capri: &Capri,
+    frame: u64,
+    last: &mut Option<(u64, f32, f32, bool)>,
+    checked: &mut Option<(Tilt, Rect)>,
+    reset: bool,
+    tally: &mut Tally,
+) -> Result<(), String> {
+    let picture = (!look.is_gone()).then(|| look.picture(capri));
+    // (dans le glitch d'une erreur ou d'un trajet compris : il se calcule sur son dessin du moment)
+    let Some(picture) = picture else {
+        *last = None;
+        return Ok(());
+    };
+    let leans = picture.lean.is_none() && Look::leans(picture.drawing);
+    if !leans && picture.tilt.is_some() {
+        return Err(format!("dessinée {:?}, penchée {:?}", picture.drawing, picture.tilt));
+    }
+    // tous ses dessins qui penchent portent ce que son corps penche, avec ses silhouettes (qu'il a
+    // reçues : vérifié de temps en temps)
+    if frame.is_multiple_of(64) && capri.build() != look.build() {
+        return Err("son corps n'a pas ses silhouettes".to_owned());
+    }
+    if leans && picture.tilt != capri.tilt() {
+        return Err(format!(
+            "dessinée {:?}, penchée {:?} au lieu de son corps",
+            picture.drawing, picture.tilt
+        ));
+    }
+    let flying = matches!(capri.stance(), Stance::Thrown { .. });
+    let angle = picture.tilt.map_or(0.0, |tilt| tilt.angle);
+    let state = leans.then_some((angle, capri.heel(), flying));
+    if let (Some((now, heel, _)), Some((at, before, heel_before, flew))) = (state, *last)
+        && !reset
+        && frame - at <= 3
+    {
+        let (change, heel_change) = ((now - before).abs(), (heel - heel_before).abs());
+        tally.tilt_compared += usize::from(now != 0.0 || before != 0.0);
+        tally.tilt_largest_step = tally.tilt_largest_step.max(change.to_degrees());
+        let standard = Tilting::standard();
+        let eased = standard.heel_step_most(1.0 / 24.0);
+        // en vol : rien d'autre ne change son inclinaison que son élan (et, au pas où son vol
+        // s'arrête, son balancement qui commence), et la place pour pencher près d'un bord, de ce
+        // qu'elle en retranchait à l'un ou l'autre pas (son élan s'y prépare : c'est peu) ; ailleurs,
+        // près d'un bord, la place change aussi avec son image debout : de tout ce qu'elle voulait
+        // pencher au plus
+        let strict = flying || flew;
+        let room = if strict {
+            (heel_before - before).abs() + (heel - now).abs()
+        } else {
+            heel_before.abs() + standard.sway
+        };
+        tally.tilt_cuts += usize::from(!strict && change > heel_change + standard.sway + 1e-4);
+        tally.tilt_strict += usize::from(strict);
+        if flying && flew {
+            let cut = (change - heel_change).max(0.0).to_degrees();
+            tally.flight_cut_most = tally.flight_cut_most.max(cut);
+        }
+        if heel_change > eased + 1e-4 || change > heel_change + standard.sway + room + 1e-4 {
+            return Err(format!(
+                "un saut d'inclinaison de {}° à {}° (son élan de {}° à {}°, au plus {}°)",
+                before.to_degrees(),
+                now.to_degrees(),
+                heel_before.to_degrees(),
+                heel.to_degrees(),
+                eased.to_degrees()
+            ));
+        }
+    }
+    // (au pas d'un changement d'un coup, rien à comparer au suivant)
+    *last = state.filter(|_| !reset).map(|(angle, heel, flying)| (frame, angle, heel, flying));
+    // en marche, endormie debout ou en train de s'y réveiller, pendant une intro qu'elle joue, en train
+    // de se matérialiser ou de s'effacer : droite, dès le pas où elle s'y met
+    let still = look.is_walking(capri)
+        || look.is_performing()
+        || matches!(look.rest(), Rest::Asleep { lying: false } | Rest::Waking)
+        || matches!(picture.drawing, Drawing::Life(cell) if matches!(cell.strip, life::Strip::Arrive | life::Strip::Leave));
+    if still && picture.tilt.is_some() {
+        return Err(format!(
+            "en marche, endormie, arrivant ou dans une intro, penchée de {}°",
+            angle.to_degrees()
+        ));
+    }
+    let Some(tilt) = picture.tilt else { return Ok(()) };
+    tally.tilted_steps += 1;
+    tally.tilted_flying += usize::from(flying);
+    // ses silhouettes sur son image debout dessinée (sa hanche est le pivot) : aucune bande penchée plus
+    // loin hors de l'écran que droite
+    let size = capri.size();
+    let hip = capri.build().hip;
+    let rect = Rect::new(tilt.pivot - Vec2::new(size.x * hip.x, size.y * hip.y), size);
+    if *checked != Some((tilt, rect)) {
+        let beyond = further_out(&capri.build(), rect, tilt);
+        if beyond > 0.01 {
+            return Err(format!(
+                "penchée de {}°, une bande va {beyond} px plus loin hors de l'écran",
+                angle.to_degrees()
+            ));
+        }
+        *checked = Some((tilt, rect));
+    }
+    // son dessin tel qu'il est dessiné (étiré en vol ; ses planches de vie plus larges), penché : ses
+    // quatre coins tournés sont dans ce que `visible` dit
+    let visible = look.visible(capri);
+    for corner in corner_points(picture.rect) {
+        let p = tilt.turned(corner);
+        let inside = p.x >= visible.min.x - 0.01
+            && p.y >= visible.min.y - 0.01
+            && p.x <= visible.max().x + 0.01
+            && p.y <= visible.max().y + 0.01;
+        if !inside {
+            return Err(format!("penchée, son coin en {p:?}, `visible` dit {visible:?}"));
+        }
+    }
+    // ce qui l'attrape : son dessin redressé (près de ses coins, droits et penchés ; une image sur
+    // quatre, ce qui suffit, et garde l'essai rapide)
+    if look.is_here() && frame.is_multiple_of(4) {
+        let rect = picture.rect;
+        let inward = |corner: Vec2, toward: Vec2| {
+            let way = toward - corner;
+            corner + way * (1.5 / way.length().max(1.0))
+        };
+        let center = rect.min + rect.size * 0.5;
+        let points = corner_points(rect).into_iter().map(|corner| inward(corner, center)).chain(
+            corner_points(rect).into_iter().map(|corner| inward(tilt.turned(corner), tilt.turned(center))),
+        );
+        for p in points {
+            let expected = rect.to_unit(tilt.upright(p)).is_some();
+            if look.is_over(capri, p) != expected {
+                return Err(format!(
+                    "penchée de {}°, le curseur en {p:?} : {expected} attendu",
+                    tilt.angle.to_degrees()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Penchée de `tilt`, ses silhouettes (`build`) sur son image debout `rect` : de combien, au plus, une
+/// bande (les quatre coins de son rectangle, tournés) va plus loin hors de l'écran que la même bande
+/// droite, et de même le haut et le bas de chacune. Calculé ici, à plat, sans le code du corps (l'essai
+/// le fait des millions de fois en version de débogage).
+fn further_out(build: &capri_core::body::Build, rect: Rect, tilt: Tilt) -> f32 {
+    let (sin, cos) = tilt.angle.sin_cos();
+    let turn = |(x, y): (f32, f32)| {
+        let (dx, dy) = (x - tilt.pivot.x, y - tilt.pivot.y);
+        (tilt.pivot.x + dx * cos - dy * sin, tilt.pivot.y + dx * sin + dy * cos)
+    };
+    // la boîte de toutes ses bandes, penchée, dans l'écran : aucune ne va dehors (le plus souvent)
+    let (mut lo, mut hi) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
+    for shape in build.shapes.iter().flatten() {
+        for (index, band) in shape.bands.iter().enumerate() {
+            let Some((x0, x1)) = *band else { continue };
+            let y = |at: f32| rect.min.y + rect.size.y * at / shape.bands.len() as f32;
+            lo = (lo.0.min(rect.min.x + rect.size.x * x0), lo.1.min(y(index as f32)));
+            hi = (hi.0.max(rect.min.x + rect.size.x * x1), hi.1.max(y(index as f32 + 1.0)));
+        }
+    }
+    let corners = [lo, (hi.0, lo.1), hi, (lo.0, hi.1)].map(turn);
+    let inside = corners
+        .iter()
+        .all(|&(x, y)| x >= SCREEN.min.x && x <= SCREEN.max().x && y >= SCREEN.min.y && y <= SCREEN.max().y);
+    if inside {
+        return 0.0;
+    }
+    let mut most = 0.0f32;
+    for shape in build.shapes.iter().flatten() {
+        let count = shape.bands.len() as f32;
+        let (top, bottom) = (rect.min.y + rect.size.y * shape.top, rect.min.y + rect.size.y * shape.bottom);
+        let (mut up, mut down) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
+        for index in 0..shape.bands.len() {
+            let Some((x0, x1)) = shape.bands[index] else { continue };
+            let y0 = (rect.min.y + rect.size.y * index as f32 / count).max(top);
+            let y1 = (rect.min.y + rect.size.y * (index + 1) as f32 / count).min(bottom);
+            if y1 <= y0 {
+                continue;
+            }
+            let (bx0, bx1) = (rect.min.x + rect.size.x * x0, rect.min.x + rect.size.x * x1);
+            let (mut lo_x, mut lo_y, mut hi_x, mut hi_y) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+            for (x, y) in [(bx0, y0), (bx1, y0), (bx1, y1), (bx0, y1)] {
+                let (dx, dy) = (x - tilt.pivot.x, y - tilt.pivot.y);
+                let (px, py) = (tilt.pivot.x + dx * cos - dy * sin, tilt.pivot.y + dx * sin + dy * cos);
+                (lo_x, lo_y, hi_x, hi_y) = (lo_x.min(px), lo_y.min(py), hi_x.max(px), hi_y.max(py));
+            }
+            most = most.max(SCREEN.min.x.min(bx0) - lo_x).max(hi_x - SCREEN.max().x.max(bx1));
+            up = (up.0.min(y0), up.1.min(lo_y));
+            down = (down.0.max(y1), down.1.max(hi_y));
+        }
+        most = most.max(SCREEN.min.y.min(up.0) - up.1).max(down.1 - SCREEN.max().y.max(down.0));
+    }
+    most
+}
+
+/// Prise penchée debout (`Look::picture` penchée, pas guettant) : de combien son corps peut bouger en
+/// se redressant autour du point tenu, au plus. Le curseur à `r` de sa hanche, penchée de `θ` : son
+/// image tourne de `θ` autour du curseur, et sa hanche avec, de `2 · r · sin(|θ| / 2)`. Le point tenu
+/// est pris sur son image debout telle qu'elle est dessinée, à proportion : décalée de sa place (son
+/// flottement, qui cesse quand on la tient), et un peu étirée ou écrasée (un geste), ce qui déplace
+/// d'autant plus le point tenu qu'il est loin de son coin. Et la prise rejoue le curseur. `None` hors
+/// d'une telle prise.
+fn redress_bound(look: &Look, capri: &Capri, grab: &capri_core::input::Grab) -> Option<f32> {
+    let picture = look.picture(capri);
+    let tilt = picture.tilt.filter(|_| picture.lean.is_none())?;
+    let r = (grab.at - tilt.pivot).length();
+    let (drawn, size) = (capri.pose().rect, capri.size());
+    let held = tilt.upright(grab.at) - drawn.min;
+    let rescaled =
+        Vec2::new(held.x * (1.0 - size.x / drawn.size.x), held.y * (1.0 - size.y / drawn.size.y)).length();
+    let offset = (drawn.min - capri.position()).length();
+    Some(2.0 * r * (tilt.angle.abs() / 2.0).sin() + offset + rescaled + 1.5 * trail_length(grab) + 0.01)
+}
+
+/// Prise penchée debout : son corps n'a pas bougé de plus que se redresser ne l'impose (`bound`).
+fn redressed_within(
+    capri: &Capri,
+    grab: &capri_core::input::Grab,
+    before: Vec2,
+    bound: Option<f32>,
+) -> Result<(), String> {
+    let Some(bound) = bound else { return Ok(()) };
+    let moved = (capri.position() - before).length();
+    if moved > bound {
+        return Err(format!(
+            "redressée à la prise, son corps bouge de {moved} px (au plus {bound}, curseur en {:?})",
+            grab.at
+        ));
+    }
+    Ok(())
+}
+
+/// Les quatre coins d'un rectangle.
+fn corner_points(rect: Rect) -> [Vec2; 4] {
+    let (lo, hi) = (rect.min, rect.max());
+    [lo, Vec2::new(hi.x, lo.y), hi, Vec2::new(lo.x, hi.y)]
 }
 
 /// À la prise, son corps ne saute pas : debout, il ne bouge que de ce que la prise rejoue du
@@ -2760,22 +3114,32 @@ fn no_jump(
     Ok(())
 }
 
-/// Guettant (dessinée penchée), le point de son image droite que tient le curseur de la prise,
-/// depuis le coin haut gauche de son image ; `None` si elle n'est pas penchée.
+/// Dessinée penchée (guettant, ou avec son élan), le point de son image droite que tient le curseur
+/// de la prise, depuis le coin haut gauche de son image debout telle qu'elle sera tenue (droite, à
+/// sa taille, sans flottement ni étirement) ; `None` si elle n'est pas penchée. Penchée avec son
+/// élan, d'après son image debout dessinée (`Capri::pose`), à proportion : ses planches de vie s'y
+/// alignent.
 fn held_point(look: &Look, capri: &Capri, grab: &capri_core::input::Grab) -> Option<Vec2> {
     let picture = look.picture(capri);
-    picture.lean.map(|lean| lean.upright(grab.at) - picture.rect.min)
+    if let Some(lean) = picture.lean {
+        return Some(lean.upright(grab.at) - picture.rect.min);
+    }
+    let tilt = picture.tilt?;
+    let drawn = capri.pose().rect;
+    let held = tilt.upright(grab.at) - drawn.min;
+    Some(Vec2::new(held.x / drawn.size.x * capri.size().x, held.y / drawn.size.y * capri.size().y))
 }
 
-/// Prise guettant : elle se redresse autour de ce que tient le curseur, qui reste sous lui ; il ne
-/// s'en écarte que de ce que la prise rejoue du curseur (son glissé vers sa mèche compris), même
-/// en partie hors de l'écran (redressée, son image peut dépasser de l'écran, comme une prise en
-/// partie dehors pendant une intro : ensuite, jamais plus, et lâchée, elle y revient).
+/// Prise penchée (guettant, ou avec son élan) : elle se redresse autour de ce que tient le curseur,
+/// qui reste sous lui ; il ne s'en écarte que de ce que la prise rejoue du curseur (son glissé vers
+/// sa mèche compris), même en partie hors de l'écran (redressée, son image peut dépasser de l'écran,
+/// comme une prise en partie dehors pendant une intro : ensuite, jamais plus, et lâchée, elle y
+/// revient).
 fn no_jump_lurking(capri: &Capri, grab: &capri_core::input::Grab, held: Vec2) -> Result<(), String> {
     let gap = (capri.position() + held - grab.at).length();
     if gap > 1.5 * trail_length(grab) + 0.01 {
         return Err(format!(
-            "guettant, le point tenu à {gap} px du curseur (curseur : {} px)",
+            "penchée, le point tenu à {gap} px du curseur (curseur : {} px)",
             trail_length(grab)
         ));
     }
@@ -3102,6 +3466,19 @@ fn random_gestures_never_leave_her_stuck_hidden_or_off_her_edge() {
         total.glitch_hidden += tally.glitch_hidden;
         total.again += tally.again;
         total.glitch_turned += tally.glitch_turned;
+        // son élan, dans chaque garde-robe (son dessin d'avant compris) : penchée, en vol, comparée d'un
+        // pas à l'autre, prise penchée, et son élan retombé quand rien ne la bouscule
+        assert!(
+            tally.tilted_steps > 10_000
+                && tally.tilted_flying > 1000
+                && tally.tilt_compared > 10_000
+                && tally.grabbed_tilted > 500
+                && tally.settled_checks > 10_000,
+            "{wardrobe:?} : {tally:?}"
+        );
+        // en vol, la place près d'un bord ne retranche presque rien d'un pas à l'autre : son élan s'y
+        // prépare (au plus 0,41° mesuré le 1er décembre 2026, d'une image à la suivante)
+        assert!(tally.flight_cut_most < 0.5, "{wardrobe:?} : {tally:?}");
     }
     println!("en tout : {total:?}");
     assert!(failures.is_empty(), "{} vies en échec sur {}", failures.len(), SEEDS as usize * WARDROBES.len());

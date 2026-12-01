@@ -2,7 +2,22 @@
 //!
 //! Les vitesses et seuils sont exprimés en fractions de sa hauteur, pour qu'elle se comporte
 //! pareil sur un écran Retina et sur un écran standard, quelle que soit sa taille.
+//!
+//! **Elle penche avec son élan** (le lot 12 ; [`Capri::tilt`]), sans aucun nouveau dessin : ses images
+//! sont tournées à l'affichage autour de sa hanche ([`Build`], que `look` donne d'après ses planches).
+//! En vol, c'est du mouvement : son élan ([`Capri::heel`]) suit sa vitesse horizontale à la cadence
+//! de l'écran ([`TILT_PER_SPEED`], borné par [`TILT_MOST`]), par un rappel amorti ([`TILT_EASE`]) :
+//! jamais de saut, ni au lâcher, ni à un rebond, ni quand son vol s'arrête ; il retombe tout seul,
+//! et seulement lui presse la boucle. En flottant, c'est du dessin : un balancement ([`SWAY`],
+//! [`SWAY_DEGREES`]) tenu six images par position, en phase avec [`FLOAT`] ; il ne passe jamais
+//! dans son élan : il commence et cesse d'un coup, quand son dessin change (comme la hauteur de son
+//! flottement). Près d'un bord, ce qu'elle penche est réduit d'autant qu'il le faut : penchée, aucune
+//! partie d'elle n'est plus loin hors de l'écran que la même partie droite, au même endroit
+//! (`Capri::bands_fit`) ; en vol, son élan s'y prépare ([`TILT_AHEAD`]). Sa course, elle, ne change
+//! pas. Tenue, posée, guettant, en train de tomber du ciel : droite. À zéro ([`Tilting::NONE`]), tout
+//! est comme avant.
 
+use std::cell::Cell;
 use std::collections::VecDeque;
 
 use crate::anim::Sheet;
@@ -111,6 +126,207 @@ const FLOAT: [(f32, u32); 10] = [
 /// pose au pixel (`crate::summon`).
 pub const FLOAT_RISE: f32 = 0.019;
 
+/// **Elle penche avec son élan** (le lot 12, sans aucun nouveau dessin : calculé à l'affichage). En
+/// vol, elle penche dans le sens de sa course, de tant de degrés par hauteur par seconde de sa
+/// vitesse horizontale, comptée au-dessus de [`STOP_BELOW`] : à la vitesse où son vol s'arrête, elle
+/// ne penche plus. Positif : sa tête vers la droite (le sens des aiguilles d'une montre à l'écran).
+/// À zéro, elle ne penche jamais en vol.
+pub const TILT_PER_SPEED: f32 = 2.0;
+/// En vol, elle ne penche jamais de plus de tant de degrés : dès 5,25 hauteurs par seconde. Assez
+/// pour qu'on voie son élan, jamais assez pour la déformer. À zéro, elle ne penche jamais en vol.
+pub const TILT_MOST: f32 = 10.0;
+/// En flottant, son balancement : tant de degrés au plus, de part et d'autre ([`SWAY`]) ; sa tête
+/// bouge alors de moins de 1 % de sa hauteur. À zéro, elle ne se balance pas.
+pub const SWAY_DEGREES: f32 = 0.8;
+/// Son inclinaison suit ce qu'elle vise (son élan en vol, rien sinon) avec ce temps de réponse, en
+/// secondes : un rappel amorti du premier ordre, à la cadence de l'écran. Il borne ce qu'elle change
+/// d'un pas à l'autre (jamais plus que l'écart fois `dt / TILT_EASE`) : au lâcher, à un rebond (sa
+/// vitesse s'y retourne d'un coup), quand son vol s'arrête, elle va d'une inclinaison à l'autre en
+/// douceur, sans jamais la dépasser.
+pub const TILT_EASE: f32 = 0.12;
+/// En vol, son élan se prépare à la place qu'elle aura dans tant de secondes (sa course freinée par
+/// l'air, jusqu'au bord de l'écran au plus) : s'il lui faudra s'y redresser, elle s'y met déjà, en
+/// douceur, plutôt que de se redresser d'un coup en y arrivant. Trois fois [`TILT_EASE`] et un peu
+/// plus : arrivée là, il ne lui reste qu'un vingt-cinquième de ce qu'elle avait à rattraper.
+pub const TILT_AHEAD: f32 = 0.4;
+/// Plus près que ça de ce qu'elle vise (en radians, 0,006°), elle y est : son inclinaison ne bouge
+/// plus, et la boucle peut se reposer.
+const TILT_SETTLED: f32 = 1e-4;
+
+/// Son balancement en flottant : dix inclinaisons, chacune tenue six images comme les positions de
+/// [`FLOAT`] et sur le même tour ([`Capri::tour`]), en fractions de [`SWAY_DEGREES`] (positif : sa
+/// tête vers la droite). Pas une sinusoïde qui glisse : des poses clés. Droite au plus bas (dessin 4)
+/// et au plus haut (dessin 9) de son flottement, penchée d'un côté quand elle descend, de l'autre
+/// quand elle remonte, et tenue au plus penché deux dessins de suite, comme un balancier.
+const SWAY: [(f32, u32); 10] =
+    [(0.6, 6), (1.0, 6), (1.0, 6), (0.6, 6), (0.0, 6), (-0.6, 6), (-1.0, 6), (-1.0, 6), (-0.6, 6), (0.0, 6)];
+
+/// Sa façon de pencher avec son élan, en radians : [`Tilting::standard`] (les constantes du module),
+/// ou [`Tilting::NONE`], qui la rend exactement comme avant (pour les essais).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tilting {
+    /// En vol, par hauteur par seconde de sa vitesse horizontale ([`TILT_PER_SPEED`]).
+    pub gain: f32,
+    /// En vol, jamais plus ([`TILT_MOST`]).
+    pub most: f32,
+    /// En flottant, son balancement au plus penché ([`SWAY_DEGREES`]).
+    pub sway: f32,
+}
+
+impl Tilting {
+    /// Elle ne penche jamais.
+    pub const NONE: Self = Self { gain: 0.0, most: 0.0, sway: 0.0 };
+
+    /// Les constantes du module.
+    pub fn standard() -> Self {
+        Self {
+            gain: TILT_PER_SPEED.to_radians(),
+            most: TILT_MOST.to_radians(),
+            sway: SWAY_DEGREES.to_radians(),
+        }
+    }
+
+    /// Ce que son élan change au plus en un pas de `dt` secondes, en rejoignant ce qu'il vise
+    /// (`Capri::heel`) : son écart le plus grand (`2 · most` : d'une inclinaison la plus grande à
+    /// l'autre, à un rebond) fois `1 − e^(−dt / TILT_EASE)`. Pour les essais.
+    pub fn heel_step_most(&self, dt: f32) -> f32 {
+        2.0 * self.most.abs() * (1.0 - (-dt.max(0.0) / TILT_EASE).exp())
+    }
+}
+
+/// En combien de bandes horizontales une silhouette est décrite ([`Shape::bands`]) : 24 lignes de ses
+/// planches chacune.
+pub const BANDS: usize = 16;
+/// Combien de silhouettes, au plus, bornent ensemble son inclinaison ([`Build::shapes`]) : son dessin
+/// debout (sa boucle, ou son dessin d'avant), sa planche en l'air, celle où elle se relève, son sourire.
+pub const SHAPES: usize = 4;
+
+/// La silhouette d'un dessin, ou de plusieurs qui tiennent tous dans son image debout, bande par bande,
+/// en coordonnées normalisées (0..1) de son image debout.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shape {
+    /// La bande n° `i` couvre la hauteur de son image de `i / BANDS` à `(i + 1) / BANDS` : ce qui y est
+    /// dessiné, de `x0` à `x1` (en largeurs de son image : moins de 0 ou plus de 1 pour ses planches de
+    /// vie, plus larges) ; rien, `None`.
+    pub bands: [Option<(f32, f32)>; BANDS],
+    /// Le haut et le bas de ce qui est dessiné (en hauteurs de son image) : ses bandes s'y arrêtent.
+    pub top: f32,
+    pub bottom: f32,
+}
+
+impl Shape {
+    /// Toute son image debout.
+    pub const WHOLE: Self = Self { bands: [Some((0.0, 1.0)); BANDS], top: 0.0, bottom: 1.0 };
+
+    /// La bande n° `index` sur son image debout `rect`, droite ; `None` si elle est vide (ou hors de son
+    /// haut et de son bas).
+    pub fn band(&self, rect: Rect, index: usize) -> Option<Rect> {
+        let (x0, x1) = (*self.bands.get(index)?)?;
+        let height = rect.size.y / BANDS as f32;
+        let top = (rect.min.y + height * index as f32).max(rect.min.y + rect.size.y * self.top);
+        let bottom = (rect.min.y + height * (index + 1) as f32).min(rect.min.y + rect.size.y * self.bottom);
+        (bottom > top).then(|| {
+            Rect::new(
+                Vec2::new(rect.min.x + rect.size.x * x0, top),
+                Vec2::new(rect.size.x * (x1 - x0), bottom - top),
+            )
+        })
+    }
+}
+
+/// Où elle se penche dans son image debout, et ce qui se voit d'elle, donnés par `look` d'après ses
+/// planches : sa hanche, autour de laquelle elle tourne (en coordonnées normalisées de son image
+/// debout), et les silhouettes de tous les dessins qu'elle peut montrer penchée ([`SHAPES`] au plus) :
+/// son inclinaison les borne toutes ensemble, pour qu'elle ne change pas quand son dessin passe de l'un
+/// à l'autre. Par défaut : le milieu de son image à 60 % de sa hauteur, et toute son image.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Build {
+    pub hip: Vec2,
+    pub shapes: [Option<Shape>; SHAPES],
+}
+
+impl Default for Build {
+    fn default() -> Self {
+        Self { hip: Vec2::new(0.5, 0.6), shapes: [Some(Shape::WHOLE), None, None, None] }
+    }
+}
+
+impl Build {
+    /// Ses silhouettes, sur son image debout `rect`, penchées comme `tilt` le dit (`None` : droites) :
+    /// la boîte de toutes leurs bandes, chacune un rectangle dont on tourne les quatre coins (un peu
+    /// plus que ce qui se voit vraiment, jamais moins). `None` : rien de dessiné.
+    pub fn bounds(&self, rect: Rect, tilt: Option<Tilt>) -> Option<Rect> {
+        let (mut lo_x, mut lo_y, mut hi_x, mut hi_y) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        let turn = tilt.map(|tilt| (tilt, tilt.angle.sin_cos()));
+        for shape in self.shapes.iter().flatten() {
+            for index in 0..BANDS {
+                let Some(band) = shape.band(rect, index) else { continue };
+                let band = match turn {
+                    Some((tilt, sin_cos)) => tilt.bounds_with(band, sin_cos),
+                    None => band,
+                };
+                lo_x = lo_x.min(band.min.x);
+                lo_y = lo_y.min(band.min.y);
+                hi_x = hi_x.max(band.min.x + band.size.x);
+                hi_y = hi_y.max(band.min.y + band.size.y);
+            }
+        }
+        (lo_x <= hi_x).then(|| Rect::new(Vec2::new(lo_x, lo_y), Vec2::new(hi_x - lo_x, hi_y - lo_y)))
+    }
+}
+
+/// Penchée : de `angle` radians autour de `pivot` (sa hanche, en pixels de l'overlay, sur son image
+/// debout là où elle est dessinée, flottement compris ; à l'écran, positif dans le sens des
+/// aiguilles d'une montre). Ses images ne sont jamais modifiées : la carte graphique les tourne.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tilt {
+    pub angle: f32,
+    pub pivot: Vec2,
+}
+
+impl Tilt {
+    /// Le point de son image droite qui se dessine en `p`.
+    pub fn upright(&self, p: Vec2) -> Vec2 {
+        turn(p, self.pivot, -self.angle)
+    }
+
+    /// Où se dessine le point `p` de son image droite.
+    pub fn turned(&self, p: Vec2) -> Vec2 {
+        turn(p, self.pivot, self.angle)
+    }
+
+    /// La boîte de `rect` penché : ses quatre coins tournés, et ce qui les contient.
+    pub fn bounds(&self, rect: Rect) -> Rect {
+        self.bounds_with(rect, self.angle.sin_cos())
+    }
+
+    /// [`Tilt::bounds`], le sinus et le cosinus de son angle (`sin_cos`) déjà calculés. Écrit à plat :
+    /// elle s'en sert à chaque dessin (et les essais en version de débogage le font des millions de
+    /// fois).
+    fn bounds_with(&self, rect: Rect, (sin, cos): (f32, f32)) -> Rect {
+        let (x0, y0) = (rect.min.x - self.pivot.x, rect.min.y - self.pivot.y);
+        let (x1, y1) = (x0 + rect.size.x, y0 + rect.size.y);
+        // chaque coordonnée tournée est la somme d'un terme en x et d'un terme en y : ses extrêmes sont
+        // ceux de chacun des deux termes
+        let (ax, bx) = ((x0 * cos).min(x1 * cos), (x0 * cos).max(x1 * cos));
+        let (ay, by) = ((-y0 * sin).min(-y1 * sin), (-y0 * sin).max(-y1 * sin));
+        let (cx, dx) = ((x0 * sin).min(x1 * sin), (x0 * sin).max(x1 * sin));
+        let (cy, dy) = ((y0 * cos).min(y1 * cos), (y0 * cos).max(y1 * cos));
+        Rect::new(
+            Vec2::new(self.pivot.x + ax + ay, self.pivot.y + cx + cy),
+            Vec2::new(bx - ax + by - ay, dx - cx + dy - cy),
+        )
+    }
+}
+
+/// Le point `p` tourné de `angle` radians autour de `pivot` (à l'écran, y vers le bas : positif dans
+/// le sens des aiguilles d'une montre), comme `sheets::stand::turn`.
+fn turn(p: Vec2, pivot: Vec2, angle: f32) -> Vec2 {
+    let (sin, cos) = angle.sin_cos();
+    let d = p - pivot;
+    pivot + Vec2::new(d.x * cos - d.y * sin, d.x * sin + d.y * cos)
+}
+
 /// Combien de dessins de « boil » tournent (un nouveau toutes les deux images).
 const BOIL_DRAWINGS: u64 = 3;
 /// En dessous de cette vitesse au lâcher (hauteurs par seconde), elle reste où on la pose.
@@ -190,7 +406,35 @@ pub struct Capri {
     toward: Option<Vec2>,
     /// Guettant : comment son image se place ([`Capri::lurk_on`]).
     fit: LurkFit,
+    /// Sa façon de pencher ([`Tilting::standard`], ou rien pour les essais).
+    tilting: Tilting,
+    /// Son balancement en flottant, sur son tour ([`SWAY`]).
+    sway: Sheet<f32>,
+    /// La part de son inclinaison qui suit son élan, en radians, à la cadence de l'écran : en vol,
+    /// vers ce que sa vitesse demande ; sinon vers rien ([`Capri::heel`]).
+    heel: f32,
+    /// Se balance-t-elle (debout, éveillée, sa boucle ou ses planches de vie : `look` le dit à chaque
+    /// pas, [`Capri::set_swaying`]) ?
+    swaying: bool,
+    /// Sa hanche et sa silhouette dans son image debout ([`Capri::set_build`]).
+    build: Build,
+    /// Le dernier calcul de ce qu'elle penche (oublié quand ses silhouettes ou sa façon de pencher
+    /// changent), et sa réponse : son dessin est relu plusieurs fois à chaque pas.
+    fitted: Cell<Option<Fitted>>,
+    /// Son dernier état relu, et ce qu'elle y penchait (oublié de même).
+    seen: Cell<Option<Seen>>,
+    /// La boîte de toutes ses silhouettes ([`Capri::outline_of`]), faite quand elles changent.
+    outline: Option<(Vec2, Vec2)>,
+    /// Qui lui a donné ses silhouettes en dernier ([`Capri::set_build_from`] ; 0 : on ne sait pas).
+    built_by: u64,
 }
+
+/// Un calcul de ce qu'elle penche : son image debout dessinée, l'écran, ce qu'elle voulait pencher ; et
+/// ce qui en est sorti.
+type Fitted = ((Rect, Rect, f32), Option<Tilt>);
+/// Son dernier état relu (sa place, sa taille, l'écran, son élan, son balancement, si elle flotte, son
+/// tour), et ce qu'elle y penchait.
+type Seen = ((Vec2, Vec2, Rect, f32, bool, bool, u64), Option<Tilt>);
 
 impl Capri {
     /// `size` : taille affichée ; `bounds` : zone où elle peut aller ; `pos` : coin haut gauche.
@@ -210,6 +454,15 @@ impl Capri {
             tour: Tour { at: 0, from: 0 },
             toward: None,
             fit: LurkFit::default(),
+            tilting: Tilting::standard(),
+            sway: Sheet::new(&SWAY),
+            heel: 0.0,
+            swaying: false,
+            build: Build::default(),
+            fitted: Cell::new(None),
+            seen: Cell::new(None),
+            outline: Self::outline_of(&Build::default()),
+            built_by: 0,
         };
         capri.clamp();
         capri
@@ -240,6 +493,317 @@ impl Capri {
     /// défaut : au milieu du bas de l'image.
     pub fn set_feet(&mut self, feet: Vec2) {
         self.feet = feet;
+    }
+
+    /// Sa hanche et ses silhouettes dans son image debout (voir [`Build`] ; `look` les donne, d'après
+    /// ses planches : `Look::build`).
+    pub fn set_build(&mut self, build: Build) {
+        self.built_by = 0;
+        if self.build != build {
+            self.build = build;
+            self.outline = Self::outline_of(&build);
+            self.fitted.set(None);
+            self.seen.set(None);
+        }
+    }
+
+    /// Comme [`Capri::set_build`], de la part de qui les fait une fois pour toutes (`look`, à chaque
+    /// pas) : `maker`, un numéro qui n'est qu'à lui (jamais 0). Les mêmes que la dernière fois, rien à
+    /// comparer.
+    pub fn set_build_from(&mut self, maker: u64, build: &Build) {
+        if maker == 0 || self.built_by != maker {
+            self.set_build(*build);
+            self.built_by = maker;
+        }
+    }
+
+    /// La boîte de toutes ses silhouettes, en coordonnées normalisées de son image debout : du coin haut
+    /// gauche au coin bas droit (`None` : rien de dessiné).
+    fn outline_of(build: &Build) -> Option<(Vec2, Vec2)> {
+        build.bounds(Rect::new(Vec2::ZERO, Vec2::new(1.0, 1.0)), None).map(|r| (r.min, r.max()))
+    }
+
+    /// Sa hanche et ses silhouettes dans son image debout.
+    pub fn build(&self) -> Build {
+        self.build
+    }
+
+    /// Plus rien de son élan, d'un coup : `look` le dit à chaque pas où son dessin ne penche jamais et
+    /// où elle ne doit rien en garder ensuite (en arrivant ou en s'effaçant), pour qu'elle reparte
+    /// droite, sans saut.
+    pub fn straighten(&mut self) {
+        self.heel = 0.0;
+    }
+
+    /// Sa façon de pencher : [`Tilting::standard`] (l'app n'en change jamais) ; [`Tilting::NONE`] la
+    /// rend exactement comme avant. Pour les essais. Son élan est oublié.
+    pub fn set_tilting(&mut self, tilting: Tilting) {
+        self.tilting = tilting;
+        self.heel = 0.0;
+        self.fitted.set(None);
+        self.seen.set(None);
+    }
+
+    /// La part de son inclinaison qui suit son élan, en radians : en vol, ce que sa vitesse demande,
+    /// atteint en douceur ([`TILT_EASE`]) ; ensuite, elle revient à rien de même. Rien quand elle est
+    /// tenue, posée, guettant, en marche ou en train de tomber du ciel. Son balancement n'y passe
+    /// jamais : seul son élan presse la boucle.
+    pub fn heel(&self) -> f32 {
+        self.heel
+    }
+
+    /// Son élan mis à `heel` radians, pour les essais de `look`.
+    #[cfg(test)]
+    pub(crate) fn heel_for_tests(&mut self, heel: f32) {
+        self.heel = heel;
+    }
+
+    /// Son élan rejoint d'un coup ce qu'il vise (en vol, ce que sa vitesse demande ; sinon rien) :
+    /// pour les portraits de l'app, qui la montrent arrêtée image par image, telle qu'elle serait un
+    /// instant plus tard. L'app ne s'en sert pas.
+    pub fn settle_tilt(&mut self) {
+        self.heel = match self.stance {
+            Stance::Thrown { vel } => self.flight_target(vel),
+            _ => 0.0,
+        };
+    }
+
+    /// Se balance-t-elle en flottant ? `look` le dit à chaque pas (debout, éveillée, sa boucle, son
+    /// dessin d'avant ou ses gestes debout ; ni en marche, ni endormie, ni pendant une intro, ni en se
+    /// matérialisant ou en s'effaçant). Son balancement est du dessin : il commence et cesse d'un
+    /// coup, au pas où son dessin le dit, sans jamais passer dans son élan ni presser la boucle.
+    pub fn set_swaying(&mut self, on: bool) {
+        self.swaying = on;
+    }
+
+    /// Se balance-t-elle (ce que `look` a dit en dernier) ?
+    pub fn is_swaying(&self) -> bool {
+        self.swaying
+    }
+
+    /// Peut-elle pencher, dans sa posture : debout, en vol ; jamais en marche, tenue, posée, guettant
+    /// ou en train de tomber du ciel.
+    fn leans(&self) -> bool {
+        match self.stance {
+            Stance::Floating | Stance::Thrown { .. } => true,
+            Stance::Walking { .. }
+            | Stance::Held { .. }
+            | Stance::Perched { .. }
+            | Stance::Falling { .. }
+            | Stance::Lurking { .. } => false,
+        }
+    }
+
+    /// Penchée maintenant : de combien et autour de quoi (voir [`Tilt`]) ; `None` si elle est droite.
+    /// En vol, son élan ; en flottant, son élan qui retombe et son balancement ; en marche, tenue,
+    /// posée, guettant, en train de tomber : jamais. Toujours borné par la place qui reste : penchée,
+    /// aucune partie d'elle n'est plus loin hors de l'écran que la même partie droite, au même endroit
+    /// ([`Capri::bands_fit`]).
+    pub fn tilt(&self) -> Option<Tilt> {
+        if !self.leans() || (self.heel == 0.0 && !self.swaying) {
+            return None;
+        }
+        // son dessin est relu plusieurs fois à chaque pas : dans le même état (sa place, sa taille,
+        // l'écran, son élan, son balancement, si elle flotte, son tour), sa réponse d'alors
+        let floats = matches!(self.stance, Stance::Floating | Stance::Walking { .. });
+        let state = (self.pos, self.size, self.bounds, self.heel, self.swaying, floats, self.tour());
+        if let Some((known, tilt)) = self.seen.get()
+            && known == state
+        {
+            return tilt;
+        }
+        let tilt = self.fitted_tilt();
+        self.seen.set(Some((state, tilt)));
+        tilt
+    }
+
+    /// [`Capri::tilt`], sans regarder son dernier état. Le même calcul qu'au dernier appel (son image
+    /// debout dessinée, l'écran, ce qu'elle veut pencher : au repos, ces trois-là ne changent qu'avec
+    /// son flottement), ses silhouettes inchangées : sa réponse d'alors.
+    fn fitted_tilt(&self) -> Option<Tilt> {
+        let wanted = self.wanted_tilt();
+        if wanted == 0.0 || !wanted.is_finite() {
+            return None;
+        }
+        let rect = self.drawn_rect();
+        let key = (rect, self.bounds, wanted);
+        if let Some((known, tilt)) = self.fitted.get()
+            && known == key
+        {
+            return tilt;
+        }
+        let angle = self.fit_tilt_at(&self.build, wanted, rect);
+        // moins que ça (0,006°, moins d'un dixième de pixel à sa tête) : droite
+        let tilt =
+            (angle.abs() >= TILT_SETTLED).then(|| Tilt { angle, pivot: Self::pivot_on(&self.build, rect) });
+        self.fitted.set(Some((key, tilt)));
+        tilt
+    }
+
+    /// Ce que son inclinaison serait sans borne : son élan, et son balancement s'il compte.
+    fn wanted_tilt(&self) -> f32 {
+        if !self.leans() {
+            return 0.0;
+        }
+        let sway = if self.swaying { self.tilting.sway * self.sway.at(self.tour()) } else { 0.0 };
+        self.heel + sway
+    }
+
+    /// Son image debout là où elle est dessinée, son flottement compris (avant l'écrasement ou
+    /// l'étirement de ses gestes, et l'arrondi au pixel de sa pose) : ce que son inclinaison borne.
+    fn drawn_rect(&self) -> Rect {
+        Rect::new(self.pos + Vec2::new(0.0, self.float_offset()), self.size)
+    }
+
+    /// Sa hanche (`build`) sur son image debout `rect`.
+    fn pivot_on(build: &Build, rect: Rect) -> Vec2 {
+        rect.min + Vec2::new(rect.size.x * build.hip.x, rect.size.y * build.hip.y)
+    }
+
+    /// [`Capri::bands_fit`], ses silhouettes `build` sur son image debout `rect`. Pour les essais.
+    #[cfg(test)]
+    fn tilt_fits(&self, build: &Build, angle: f32, rect: Rect) -> bool {
+        self.bands_fit(&Self::bands_on(build, rect), Self::pivot_on(build, rect), angle)
+    }
+
+    /// Les bandes de ses silhouettes (`build`) sur son image debout `rect`, droites (elles ne dépendent
+    /// pas de l'angle : faites une fois pour toute une recherche).
+    fn bands_on(build: &Build, rect: Rect) -> [[Option<Rect>; BANDS]; SHAPES] {
+        let mut bands = [[None; BANDS]; SHAPES];
+        for (shape, bands) in build.shapes.iter().zip(&mut bands) {
+            if let Some(shape) = shape {
+                for (index, band) in bands.iter_mut().enumerate() {
+                    *band = shape.band(rect, index);
+                }
+            }
+        }
+        bands
+    }
+
+    /// Penchée de `angle` autour de `pivot` (sa hanche), chacune de ses silhouettes, leurs bandes droites
+    /// déjà faites ([`Capri::bands_on`]) : **aucune
+    /// partie d'elle n'est plus loin hors de l'écran que la même partie droite, au même endroit.**
+    /// Chaque bande penchée reste entre le plus à gauche du bord gauche de l'écran et du bord gauche de
+    /// la même bande droite, et le plus à droite des deux bords droits (une bande déjà hors de l'écran,
+    /// droite, ses bras écartés contre un bord, ne va pas plus loin) ; de même le haut et le bas de
+    /// chaque silhouette. À un millième de pixel près (l'arrondi des calculs).
+    fn bands_fit(&self, bands: &[[Option<Rect>; BANDS]; SHAPES], pivot: Vec2, angle: f32) -> bool {
+        // (à plat : elle s'en sert à chaque dessin près d'un bord, et les essais en version de débogage
+        // des millions de fois)
+        let slack = 1e-3;
+        let tilt = Tilt { angle, pivot };
+        let sin_cos = angle.sin_cos();
+        let (min, max) = (self.bounds.min, self.bounds.max());
+        for shape in bands {
+            let (mut up, mut down) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
+            for band in shape.iter().flatten() {
+                let turned = tilt.bounds_with(*band, sin_cos);
+                if turned.min.x < min.x.min(band.min.x) - slack
+                    || turned.max().x > max.x.max(band.max().x) + slack
+                {
+                    return false;
+                }
+                up = (up.0.min(band.min.y), up.1.min(turned.min.y));
+                down = (down.0.max(band.max().y), down.1.max(turned.max().y));
+            }
+            if up.1 < min.y.min(up.0) - slack || down.1 > max.y.max(down.0) + slack {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// `angle`, réduit d'autant qu'il le faut pour que ses silhouettes `build`, sur son image debout
+    /// `rect`, tiennent ([`Capri::bands_fit`] ; droites, elles tiennent toujours). À une place donnée,
+    /// ce qu'elle penche reste une fonction continue de ce qu'elle voudrait pencher.
+    fn fit_tilt_at(&self, build: &Build, angle: f32, rect: Rect) -> f32 {
+        // loin des bords, la boîte de ses silhouettes, élargie de ce que l'angle en déplace au plus
+        // chaque point (sa distance à sa hanche fois l'angle), est dans l'écran : elles tiennent
+        if let Some((lo, hi)) = self.outline {
+            let pivot = Self::pivot_on(build, rect);
+            let (x0, y0) = (rect.min.x + rect.size.x * lo.x, rect.min.y + rect.size.y * lo.y);
+            let (x1, y1) = (rect.min.x + rect.size.x * hi.x, rect.min.y + rect.size.y * hi.y);
+            let (dx, dy) = ((pivot.x - x0).max(x1 - pivot.x), (pivot.y - y0).max(y1 - pivot.y));
+            let sweep = (dx * dx + dy * dy).sqrt() * angle.abs();
+            let (min, max) = (self.bounds.min, self.bounds.max());
+            if x0 - sweep >= min.x && y0 - sweep >= min.y && x1 + sweep <= max.x && y1 + sweep <= max.y {
+                return angle;
+            }
+        }
+        let (bands, pivot) = (Self::bands_on(build, rect), Self::pivot_on(build, rect));
+        if self.bands_fit(&bands, pivot, angle) {
+            return angle;
+        }
+        // pas même ce qui compte pour pencher (contre un bord, déjà droite au plus près) : droite
+        if !self.bands_fit(&bands, pivot, TILT_SETTLED.copysign(angle)) {
+            return 0.0;
+        }
+        // la part de `angle` qui tient, par dichotomie (au dix-millième près : moins d'un millième de
+        // degré) : `lo` tient toujours
+        let (mut lo, mut hi) = (0.0f32, 1.0f32);
+        for _ in 0..14 {
+            let mid = (lo + hi) / 2.0;
+            if self.bands_fit(&bands, pivot, angle * mid) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        angle * lo
+    }
+
+    /// En vol à la vitesse `vel`, l'inclinaison que son élan demande : dans le sens de sa course,
+    /// d'après sa vitesse horizontale au-dessus de celle où son vol s'arrête, et bornée.
+    fn flight_tilt(&self, vel: Vec2) -> f32 {
+        let height = self.size.y.max(1.0);
+        let speed = vel.length() / height;
+        if speed.is_nan() || speed <= STOP_BELOW {
+            return 0.0;
+        }
+        let horizontal = vel.x / height * (1.0 - STOP_BELOW / speed);
+        let most = self.tilting.most.max(0.0);
+        (self.tilting.gain * horizontal).clamp(-most, most)
+    }
+
+    /// Un pas de son élan, de `dt` secondes : il rejoint ce qu'elle vise (son vol, sinon rien) en
+    /// douceur ([`TILT_EASE`]) ; un pas qui n'est pas un nombre n'y change rien.
+    fn ease_heel(&mut self, dt: f32) {
+        let target = match self.stance {
+            Stance::Thrown { vel } => self.flight_target(vel),
+            _ => 0.0,
+        };
+        if dt > 0.0 {
+            self.heel += (target - self.heel) * (1.0 - (-dt / TILT_EASE).exp());
+        }
+        if (target - self.heel).abs() < TILT_SETTLED || !self.heel.is_finite() {
+            self.heel = target;
+        }
+    }
+
+    /// En vol à la vitesse `vel`, ce que son élan vise : ce que sa vitesse demande, réduit à ce qui
+    /// tient là où elle est et là où elle sera dans [`TILT_AHEAD`] secondes (sa course freinée par
+    /// l'air, ramenée dans l'écran) ; le moins des deux.
+    fn flight_target(&self, vel: Vec2) -> f32 {
+        let wanted = self.flight_tilt(vel);
+        if wanted == 0.0 {
+            return 0.0;
+        }
+        let here = self.fit_tilt_at(&self.build, wanted, self.drawn_rect());
+        let travel = (1.0 - (-AIR_DRAG * TILT_AHEAD).exp()) / AIR_DRAG;
+        let (min, max) = (self.bounds.min, self.bounds.max() - self.size);
+        let ahead = self.pos + vel * travel;
+        let ahead = Vec2::new(ahead.x.clamp(min.x, max.x.max(min.x)), ahead.y.clamp(min.y, max.y.max(min.y)));
+        let there = self.fit_tilt_at(&self.build, wanted, Rect::new(ahead, self.size));
+        if here.abs() < there.abs() { here } else { there }
+    }
+
+    /// Son flottement, en pixels (négatif : plus haut) : debout, ou en marche à la hauteur où il
+    /// s'est arrêté.
+    fn float_offset(&self) -> f32 {
+        match self.stance {
+            Stance::Floating | Stance::Walking { .. } => self.float.at(self.tour()) * self.size.y,
+            _ => 0.0,
+        }
     }
 
     /// Le milieu de ses pieds, là où elle touche un bord ; posée, le point posé sur le bord.
@@ -295,9 +859,14 @@ impl Capri {
     }
 
     /// Son corps suit-il quelque chose à la cadence de l'écran (voir `crate::pace`) : tenue,
-    /// lancée, en marche, en chute, ou en train de glisser de derrière une fenêtre ? Guettant
-    /// immobile, posée, flottant : non (sa fenêtre qui bouge, c'est la veille de `perch` qui le dit).
+    /// lancée, en marche, en chute, ou en train de glisser de derrière une fenêtre ; ou ce qui reste
+    /// de l'élan d'un vol, qui retombe ([`Capri::heel`]) ? Guettant immobile, posée, flottant : non
+    /// (sa fenêtre qui bouge, c'est la veille de `perch` qui le dit) ; son balancement ne change
+    /// qu'avec ses dessins, et ne presse jamais la boucle.
     pub fn follows_screen(&self) -> bool {
+        if self.heel != 0.0 {
+            return true;
+        }
         match self.stance {
             Stance::Held { .. } | Stance::Thrown { .. } | Stance::Walking { .. } | Stance::Falling { .. } => {
                 true
@@ -347,6 +916,9 @@ impl Capri {
         self.stance = Stance::Perched { spot: perch.spot, seat: perch.feet };
         self.squash = None;
         self.gesture = Some((self.frame, Gesture::Landing));
+        // posée, elle ne penche pas : son atterrissage est un autre dessin
+        self.heel = 0.0;
+        self.swaying = false;
     }
 
     /// Posée, elle suit son bord : en `perch.feet`, sans nouvel atterrissage. Sans effet si elle
@@ -374,6 +946,8 @@ impl Capri {
         self.squash = None;
         self.gesture = None;
         self.samples.clear();
+        self.heel = 0.0;
+        self.swaying = false;
         self.place_lurking();
     }
 
@@ -435,6 +1009,9 @@ impl Capri {
         self.squash = None;
         self.gesture = None;
         self.samples.clear();
+        // elle marche droite : ce qui restait de son élan (un vol qui vient de finir) cesse avec son
+        // dessin, qui passe à sa marche
+        self.heel = 0.0;
         true
     }
 
@@ -465,6 +1042,8 @@ impl Capri {
         }
         self.set_beyond(from);
         self.stance = Stance::Falling { from: from.y, to, t: 0.0 };
+        // tombant du ciel, droite : rien de son élan
+        self.heel = 0.0;
         true
     }
 
@@ -542,15 +1121,16 @@ impl Capri {
 
     /// On l'attrape avec le curseur en `cursor` à l'instant `t` (secondes), debout, son image
     /// debout replacée d'abord en `origin` (coin haut gauche) : on l'attrape assise, elle se lève
-    /// sous le curseur, ramenée dans l'écran ; guettant, elle se redresse sous lui, **exactement**
-    /// là, même en partie hors de l'écran (ce que tient le curseur reste sous lui) : comme une prise
-    /// ordinaire en partie dehors, l'écran l'empêche ensuite seulement d'en sortir davantage, et,
-    /// lâchée, elle y revient d'elle-même ([`RETURN`]).
+    /// sous le curseur, ramenée dans l'écran ; guettant, ou penchée (ce qu'elle voudrait pencher),
+    /// elle se redresse sous lui, **exactement** là, même en partie hors de l'écran (ce que tient le
+    /// curseur reste sous lui) : comme une prise ordinaire en partie dehors, l'écran l'empêche ensuite
+    /// seulement d'en sortir davantage, et, lâchée, elle y revient d'elle-même ([`RETURN`]).
     pub fn grab_at(&mut self, cursor: Vec2, origin: Vec2, t: f64) {
-        let lurking = self.lurking().is_some();
+        // guettant, ou penchée : redressée autour de ce que tient le curseur, exactement là
+        let exact = self.lurking().is_some() || self.wanted_tilt() != 0.0;
         self.pos = origin;
         self.stance = Stance::Floating;
-        if !lurking {
+        if !exact {
             self.clamp();
         }
         self.grab(cursor, t);
@@ -558,7 +1138,8 @@ impl Capri {
 
     /// On l'attrape avec le curseur en `cursor` à l'instant `t` (secondes), là où elle est : son
     /// corps ne bouge pas. Si son tour était arrêté (elle apparaissait), il reprend ; si elle
-    /// rebondissait, elle n'est plus écrasée.
+    /// rebondissait, elle n'est plus écrasée ; penchée, elle est droite (pour qu'elle se redresse
+    /// autour du curseur, sans saut : [`Capri::grab_at`]).
     pub fn grab(&mut self, cursor: Vec2, t: f64) {
         self.unstill();
         self.stance = Stance::Held { grab: cursor - self.pos };
@@ -567,6 +1148,9 @@ impl Capri {
         self.toward = None;
         self.samples.clear();
         self.samples.push_back((t, cursor));
+        // tenue, elle est droite : son élan et son balancement s'arrêtent là
+        self.heel = 0.0;
+        self.swaying = false;
     }
 
     /// Tenue, elle glisse vers l'écart `offset` entre le curseur et son coin haut gauche (sa mèche
@@ -633,6 +1217,8 @@ impl Capri {
         if self.gesture.is_some_and(|(start, _)| frame >= start) && self.gesture_scale().is_none() {
             self.gesture = None;
         }
+        // son élan, à la cadence de l'écran : en vol, il suit sa vitesse d'avant ce pas
+        self.ease_heel(dt);
         if let Stance::Walking { to, speed } = self.stance {
             return self.walk(to, speed * dt.max(0.0));
         }
@@ -720,7 +1306,7 @@ impl Capri {
 
         match self.stance {
             // en marche, son tour est arrêté : elle garde la hauteur de son flottement
-            Stance::Floating | Stance::Walking { .. } => offset.y = self.float.at(self.tour()) * self.size.y,
+            Stance::Floating | Stance::Walking { .. } => offset.y = self.float_offset(),
             // posée, guettant, ou en train de tomber : sans flotter, seul son trait continue de bouillir
             Stance::Held { .. }
             | Stance::Perched { .. }
@@ -1548,6 +2134,370 @@ mod tests {
         }
         assert_eq!(c.position().x, 0.0);
         assert_eq!(c.stance(), Stance::Floating);
+    }
+
+    // --- son élan (le lot 12) ---
+
+    /// Lancée de `from` à la vitesse `vel` (pixels par seconde), à l'instant 0.
+    fn thrown(c: &mut Capri, from: Vec2, vel: Vec2) {
+        c.grab(from, 0.0);
+        c.drag_to(from + vel * 0.05, 0.05);
+        c.release(0.05);
+        assert!(matches!(c.stance(), Stance::Thrown { .. }), "{:?}", c.stance());
+    }
+
+    /// Penchée comme elle l'est, de combien, au plus, une bande de ses silhouettes (les quatre coins de
+    /// son rectangle, tournés) va plus loin hors de l'écran que la même bande droite ; et de même le haut
+    /// et le bas de chacune. Zéro : jamais plus loin. Calculé à part de `tilt_fits`.
+    fn further_out(c: &Capri) -> f32 {
+        let Some(tilt) = c.tilt() else { return 0.0 };
+        let rect = c.drawn_rect();
+        let (min, max) = (c.bounds.min, c.bounds.max());
+        let mut most = 0.0f32;
+        for shape in c.build.shapes.iter().flatten() {
+            let (mut top, mut bottom) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
+            for index in 0..BANDS {
+                let Some(band) = shape.band(rect, index) else { continue };
+                let corners = [
+                    band.min,
+                    Vec2::new(band.max().x, band.min.y),
+                    Vec2::new(band.min.x, band.max().y),
+                    band.max(),
+                ]
+                .map(|p| tilt.turned(p));
+                let (xs, ys) = (corners.map(|p| p.x), corners.map(|p| p.y));
+                let (left, right) =
+                    (xs.into_iter().fold(f32::MAX, f32::min), xs.into_iter().fold(f32::MIN, f32::max));
+                most = most.max(min.x.min(band.min.x) - left).max(right - max.x.max(band.max().x));
+                top = (top.0.min(band.min.y), top.1.min(ys.into_iter().fold(f32::MAX, f32::min)));
+                bottom = (bottom.0.max(band.max().y), bottom.1.max(ys.into_iter().fold(f32::MIN, f32::max)));
+            }
+            most = most.max(min.y.min(top.0) - top.1).max(bottom.1 - max.y.max(bottom.0));
+        }
+        most
+    }
+
+    /// Une silhouette d'essai : ses bandes de `x0` à `x1` (en largeurs de son image), de la deuxième à
+    /// l'avant-dernière, et `wide` de plus de chaque côté pour la bande n° `arms` (ses bras écartés).
+    fn shape(x0: f32, x1: f32, arms: Option<(usize, f32)>) -> Shape {
+        let mut bands = [Some((x0, x1)); BANDS];
+        (bands[0], bands[BANDS - 1]) = (None, None);
+        if let Some((band, wide)) = arms {
+            bands[band] = Some((x0 - wide, x1 + wide));
+        }
+        Shape { bands, top: 1.0 / BANDS as f32, bottom: 1.0 - 1.0 / BANDS as f32 }
+    }
+
+    #[test]
+    fn in_flight_she_leans_toward_where_she_goes_bounded_without_a_jump_then_stands_up_straight() {
+        let standard = Tilting::standard();
+        for (vel, sign) in [(Vec2::new(2400.0, -300.0), 1.0f32), (Vec2::new(-2400.0, 200.0), -1.0)] {
+            let mut c = capri();
+            // sa silhouette, plus étroite que son image (comme ses dessins debout)
+            c.set_build(Build {
+                hip: Vec2::new(0.5, 0.6),
+                shapes: [Some(shape(0.25, 0.75, None)), None, None, None],
+            });
+            assert_eq!(c.tilt(), None, "droite avant qu'on la lance");
+            thrown(&mut c, Vec2::new(950.0, 500.0), vel);
+            // au lâcher, elle est encore droite : son élan la penche en douceur
+            assert_eq!(c.tilt(), None, "pas de saut au lâcher");
+            let (mut last, mut most, mut bounced, mut stopped) = (0.0f32, 0.0f32, false, None);
+            let mut heel = 0.0f32;
+            for step in 0..1200u64 {
+                c.step(1.0 / 120.0, step / 5);
+                let angle = c.tilt().map_or(0.0, |tilt| tilt.angle);
+                // jamais plus de son angle le plus grand ; son élan rejoint ce qu'il vise en douceur, et
+                // près d'un bord, ce qu'elle penche ne change pas plus vite que lui
+                assert!(angle.abs() <= standard.most + 1e-6, "pas {step} : {}°", angle.to_degrees());
+                let eased = standard.heel_step_most(1.0 / 120.0);
+                assert!((c.heel() - heel).abs() <= eased + 1e-6, "pas {step} : son élan saute");
+                assert!((angle - last).abs() <= eased + 1e-6, "pas {step} : un saut ({last} → {angle})");
+                // penchée, aucune partie d'elle plus loin hors de l'écran que droite
+                assert!(further_out(&c) <= 1e-2, "pas {step} : {}", further_out(&c));
+                if !bounced {
+                    // dans le sens de sa course, d'abord
+                    assert!(angle * sign >= 0.0, "pas {step} : {}°", angle.to_degrees());
+                }
+                bounced |= c.squash.is_some();
+                most = most.max(angle.abs());
+                last = angle;
+                if c.stance() == Stance::Floating && stopped.is_none() {
+                    stopped = Some(step);
+                    // elle s'arrête presque droite (son élan était déjà retombé avec sa vitesse)
+                    assert!(angle.abs() < 1.0f32.to_radians(), "à l'arrêt : {}°", angle.to_degrees());
+                }
+                // arrêtée, son élan retombe en douceur, jamais d'un coup (sauf ses derniers
+                // millièmes de degré)
+                if stopped.is_some() && heel.abs() > TILT_SETTLED {
+                    let least = heel.abs() * (-1.0f32 / 120.0 / TILT_EASE).exp() - 1e-6;
+                    let snapped = c.heel() == 0.0 && least < TILT_SETTLED;
+                    assert!(c.heel().abs() >= least || snapped, "pas {step} : {heel} → {}", c.heel());
+                }
+                heel = c.heel();
+                // la boucle reste pressée tant que son élan n'est pas retombé, et seulement par lui
+                assert_eq!(
+                    c.follows_screen(),
+                    c.heel() != 0.0 || c.stance() != Stance::Floating,
+                    "pas {step}"
+                );
+            }
+            assert!(bounced, "elle a tapé un bord");
+            assert!(most > 8.0f32.to_radians(), "elle penche franchement : {}°", most.to_degrees());
+            assert!(stopped.is_some(), "son vol s'arrête");
+            // arrêtée, droite : ni élan, ni redessin de plus
+            assert_eq!((c.tilt(), c.heel(), c.follows_screen()), (None, 0.0, false));
+        }
+    }
+
+    #[test]
+    fn her_lean_never_changes_her_course_and_against_an_edge_she_goes_no_further_out_than_upright() {
+        // lancée vers un bord, vite, avec ses bras écartés hors de son image (sa planche en l'air) : sa
+        // course est exactement celle d'avant le lot, et, penchée, aucune de ses bandes ne va plus loin
+        // hors de l'écran que droite (ses bras, déjà dehors droits, pas plus loin ; son corps, dans
+        // l'écran droit, pas dehors)
+        for vel in [Vec2::new(-6000.0, 300.0), Vec2::new(6000.0, -300.0)] {
+            let arms = Build {
+                hip: Vec2::new(0.5, 0.6),
+                shapes: [Some(shape(0.25, 0.75, Some((5, 0.4)))), None, None, None],
+            };
+            let mut leaning = capri();
+            let mut upright = capri();
+            upright.set_tilting(Tilting::NONE);
+            for c in [&mut leaning, &mut upright] {
+                c.set_build(arms);
+                thrown(c, Vec2::new(950.0, 500.0), vel);
+            }
+            let (mut cut, mut out, mut bounces) = (0, 0, 0);
+            for step in 0..600u64 {
+                leaning.step(1.0 / 120.0, step / 5);
+                upright.step(1.0 / 120.0, step / 5);
+                assert_eq!(leaning.position(), upright.position(), "pas {step} : la même course");
+                assert_eq!(leaning.stance(), upright.stance(), "pas {step}");
+                assert_eq!(leaning.pose(), upright.pose(), "pas {step}");
+                assert!(further_out(&leaning) <= 1e-2, "pas {step} : {}", further_out(&leaning));
+                let seen = arms.bounds(leaning.drawn_rect(), None).expect("sa silhouette");
+                let outside = seen.min.x < 0.0 || seen.max().x > 1920.0;
+                out += usize::from(outside);
+                let wanted = leaning.wanted_tilt();
+                let angle = leaning.tilt().map_or(0.0, |tilt| tilt.angle);
+                assert!(angle * wanted >= 0.0 && angle.abs() <= wanted.abs() + 1e-6, "pas {step}");
+                // ses bras dehors, droite plutôt que penchée comme sa vitesse le demande
+                if let Stance::Thrown { vel } = leaning.stance() {
+                    let demand = leaning.flight_tilt(vel);
+                    cut += usize::from(outside && angle.abs() + 1.0f32.to_radians() < demand.abs());
+                }
+                bounces += usize::from(leaning.squash.is_some());
+            }
+            assert!(bounces > 0 && out > 0, "ses bras sont passés hors de l'écran : {out}");
+            assert!(cut > 0, "réduite près du bord : {cut}");
+        }
+    }
+
+    #[test]
+    fn near_an_edge_her_lean_is_cut_down_band_by_band() {
+        // debout contre le bord gauche, à son plus fort balancement (et un élan) : sa silhouette
+        // touche presque le bord (un pixel de marge dans son image), puis toute son image ; puis ses
+        // bras écartés, une bande hors de l'écran, penchée vers le bord : ses bras ne vont pas plus
+        // loin dehors, ni son corps, qui a pourtant de la place, au-delà du bord
+        for (shape, heel) in [
+            (shape(1.0 / 160.0, 1.0 - 1.0 / 160.0, None), 0.0),
+            (shape(1.0 / 160.0, 1.0 - 1.0 / 160.0, None), 0.1),
+            (shape(0.0, 1.0, None), 0.0),
+            (shape(0.1, 0.9, Some((6, 0.5))), -0.1),
+        ] {
+            let mut c = capri();
+            let build = Build { hip: Vec2::new(0.5, 0.6), shapes: [Some(shape), None, None, None] };
+            c.set_build(build);
+            c.set_at(Vec2::new(80.0, 900.0));
+            assert_eq!(c.position().x, 0.0);
+            c.set_swaying(true);
+            c.step(1.0, 0);
+            c.heel = heel;
+            let mut cut = 0;
+            for frame in 0..60 {
+                c.step(0.0, frame);
+                let wanted = c.wanted_tilt();
+                let angle = c.tilt().map_or(0.0, |tilt| tilt.angle);
+                // jamais plus que voulu, du même côté ; aucune bande plus loin hors de l'écran que
+                // droite ; et le plus qui tienne
+                assert!(angle * wanted >= 0.0 && angle.abs() <= wanted.abs(), "image {frame}");
+                assert!(further_out(&c) <= 1e-3, "image {frame} : {}", further_out(&c));
+                if angle.abs() < wanted.abs() {
+                    cut += 1;
+                    let more = angle * 1.01 + wanted.signum() * TILT_SETTLED;
+                    assert!(!c.tilt_fits(&c.build, more, c.drawn_rect()), "image {frame}");
+                }
+            }
+            assert!(cut > 10, "réduite près du bord : {cut}");
+            if shape.bands[1] == Some((0.0, 1.0)) {
+                // sans marge, tout pencher la ferait sortir : droite
+                for frame in 0..60 {
+                    c.step(0.0, frame);
+                    assert_eq!(c.tilt(), None, "image {frame}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn floating_she_sways_in_whole_drawings_in_step_with_her_float_and_only_then() {
+        let mut c = capri();
+        c.set_swaying(true);
+        c.step(1.0, 0);
+        assert_eq!(c.heel(), 0.0, "son balancement ne passe jamais dans son élan");
+        let float = |c: &Capri| c.pose().rect.min.y;
+        let mut angles = Vec::new();
+        for frame in 0..120u64 {
+            // cinq pas par image (un écran à 120 Hz) : rien ne change entre deux images
+            let mut seen = None;
+            for _ in 0..5 {
+                c.step(1.0 / 120.0, frame);
+                let now = (c.tilt(), c.pose());
+                assert!(seen.is_none_or(|was| was == now), "image {frame} : changée entre deux images");
+                seen = Some(now);
+                assert!(!c.follows_screen(), "image {frame} : au repos");
+            }
+            angles.push((c.tilt().map_or(0.0, |tilt| tilt.angle), float(&c)));
+        }
+        for frame in 1..120usize {
+            let (changed, moved) =
+                (angles[frame].0 != angles[frame - 1].0, angles[frame].1 != angles[frame - 1].1);
+            // ses inclinaisons tenues six images, en même temps que son flottement
+            if changed {
+                assert_eq!(frame % 6, 0, "image {frame}");
+            }
+            if frame % 6 != 0 {
+                assert!(!changed && !moved, "image {frame}");
+            }
+            let key = SWAY[frame % 60 / 6].0;
+            assert!((angles[frame].0 - key * SWAY_DEGREES.to_radians()).abs() < 1e-6, "image {frame}");
+        }
+        // tenue comme son flottement, et jamais plus que son balancement
+        assert_eq!(SWAY.map(|(_, hold)| hold), FLOAT.map(|(_, hold)| hold));
+        assert!(
+            SWAY.iter().all(|&(key, _)| key.abs() <= 1.0) && SWAY.iter().any(|&(key, _)| key.abs() == 1.0)
+        );
+        // son tour arrêté : son balancement aussi
+        c.still(None);
+        let held = c.tilt();
+        for frame in 120..200 {
+            c.step(1.0 / 24.0, frame);
+            assert_eq!(c.tilt(), held);
+        }
+    }
+
+    #[test]
+    fn her_sway_starts_and_stops_at_once_never_in_her_elan_and_never_presses_the_loop() {
+        let sway = SWAY_DEGREES.to_radians();
+        for frame in [6u64, 24, 42] {
+            let mut c = capri();
+            c.step(0.0, frame);
+            assert_eq!(c.tilt(), None, "sans balancement, droite");
+            // elle s'y met : tout de suite son inclinaison du moment, rien dans son élan, rien de pressé
+            c.set_swaying(true);
+            let key = SWAY[(frame % 60 / 6) as usize].0 * sway;
+            assert_eq!(c.tilt().map_or(0.0, |tilt| tilt.angle), key, "image {frame}");
+            assert_eq!((c.heel(), c.follows_screen()), (0.0, false), "image {frame}");
+            for step in 0..12 {
+                c.step(1.0 / 120.0, frame);
+                assert_eq!((c.heel(), c.follows_screen()), (0.0, false), "image {frame}, pas {step}");
+            }
+            // elle cesse : droite tout de suite, de même
+            c.set_swaying(false);
+            assert_eq!((c.tilt(), c.heel(), c.follows_screen()), (None, 0.0, false), "image {frame}");
+            c.step(1.0 / 120.0, frame);
+            assert_eq!((c.tilt(), c.heel(), c.follows_screen()), (None, 0.0, false), "image {frame}");
+        }
+        // en marche, jamais penchée, même juste après un vol : elle part droite
+        let mut c = capri();
+        thrown(&mut c, Vec2::new(950.0, 500.0), Vec2::new(500.0, 0.0));
+        while c.stance() != Stance::Floating {
+            c.step(1.0 / 120.0, 1);
+        }
+        c.set_swaying(true);
+        assert!(c.heel() != 0.0 && c.tilt().is_some(), "encore un peu de son élan");
+        assert!(c.walk_to(100.0, 1.0));
+        c.set_swaying(false);
+        assert_eq!((c.tilt(), c.heel()), (None, 0.0));
+        for frame in 2..40 {
+            c.step(1.0 / 24.0, frame);
+            assert_eq!(c.tilt(), None, "image {frame}");
+        }
+    }
+
+    #[test]
+    fn held_seated_lurking_or_falling_she_never_leans_and_a_grab_straightens_her_where_she_is_held() {
+        use crate::perch::Side;
+        let mut c = capri();
+        c.set_swaying(true);
+        c.step(1.0, 6);
+        assert!(c.tilt().is_some());
+        // tenue : droite, son balancement arrêté
+        c.grab(Vec2::new(880.0, 500.0), 0.0);
+        assert_eq!((c.tilt(), c.is_swaying(), c.heel()), (None, false, 0.0));
+        // prise en plein vol, penchée de tout son élan : droite tout de suite, et lâchée aussitôt,
+        // droite encore (son élan d'avant est oublié, rien ne revient d'un coup)
+        let mut flying = capri();
+        thrown(&mut flying, Vec2::new(950.0, 500.0), Vec2::new(2400.0, 0.0));
+        flying.step(0.2, 1);
+        assert!(flying.heel().abs() > 5.0f32.to_radians());
+        flying.grab(Vec2::new(950.0, 500.0), 1.0);
+        assert_eq!((flying.tilt(), flying.heel()), (None, 0.0));
+        flying.release(1.0);
+        assert_eq!((flying.tilt(), flying.heel()), (None, 0.0), "lâchée sans vitesse");
+        c.set_swaying(true);
+        assert_eq!(c.tilt(), None, "tenue, jamais");
+        // en vol, penchée, puis posée sur un bord, guettant, ou tombant du ciel : droite
+        for put in 0..3 {
+            let mut c = capri();
+            thrown(&mut c, Vec2::new(950.0, 500.0), Vec2::new(2400.0, 0.0));
+            c.step(0.1, 1);
+            assert!(c.tilt().is_some());
+            match put {
+                0 => c.land(perch_at(900.0, 700.0)),
+                1 => c.lurk_on(lurk(Side::Left), FIT),
+                _ => {
+                    c.stance = Stance::Floating;
+                    assert!(c.fall(Vec2::new(900.0, -40.0), 700.0));
+                }
+            }
+            c.set_swaying(true);
+            c.step(1.0 / 24.0, 2);
+            assert_eq!((c.tilt(), c.heel()), (None, 0.0), "{put}");
+        }
+        // prise penchée : redressée exactement là où l'origine la met, même en partie hors de l'écran
+        let mut c = capri();
+        c.set_at(Vec2::new(300.0, 900.0));
+        c.set_swaying(true);
+        c.step(1.0, 6);
+        assert!(c.tilt().is_some());
+        c.grab_at(Vec2::new(40.0, 700.0), Vec2::new(-3.0, 590.0), 0.0);
+        assert_eq!(c.position(), Vec2::new(-3.0, 590.0), "pas de saut à la prise");
+        // droite, la même prise la ramène dans l'écran, comme avant
+        let mut c = capri();
+        c.set_at(Vec2::new(80.0, 900.0));
+        c.grab_at(Vec2::new(40.0, 700.0), Vec2::new(-3.0, 590.0), 0.0);
+        assert_eq!(c.position(), Vec2::new(0.0, 590.0));
+    }
+
+    #[test]
+    fn with_its_three_constants_at_zero_she_never_leans() {
+        let mut c = capri();
+        c.set_tilting(Tilting::NONE);
+        assert_eq!(Tilting::NONE.heel_step_most(1.0), 0.0);
+        c.set_swaying(true);
+        thrown(&mut c, Vec2::new(950.0, 500.0), Vec2::new(5000.0, -800.0));
+        for step in 0..1200u64 {
+            c.step(1.0 / 120.0, step / 5);
+            assert_eq!((c.tilt(), c.heel()), (None, 0.0));
+        }
+        c.set_swaying(true);
+        for frame in 240..400 {
+            c.step(1.0 / 24.0, frame);
+            assert_eq!(c.tilt(), None);
+            assert!(!c.follows_screen());
+        }
     }
 
     #[test]
