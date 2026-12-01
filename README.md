@@ -797,8 +797,10 @@ une marche commencée juste après un vol coupe net ce qui restait de son élan.
 Écrit et testé sans écran le 1er décembre 2026, relu à part puis corrigé (penchée près d'un
 bord, elle sortait de l'écran un peu plus qu'avant ; son départ pouvait être dessiné penché ;
 son balancement réveillait la boucle une demi-seconde à chaque fois qu'elle s'endormait ou se
-réveillait), images fixes rendues et regardées ; **pas encore regardé en mouvement** : la liste
-est dans « État de validation ».
+réveillait ; puis, trouvé en écrivant le lot suivant, son inclinaison sautait encore d'environ
+un degré en une image contre un bord : en vol, c'est maintenant son élan lui-même qui se
+redresse à l'approche d'un bord), images fixes rendues et regardées ; **pas encore regardé en
+mouvement** : la liste est dans « État de validation ».
 
 ### La caresser
 
@@ -1909,8 +1911,8 @@ Règle : tout ce qui peut être testé sans écran va dans `capri-core`, `capri-
 
 Vérifié automatiquement :
 
-- formatage, `clippy -D warnings` et 1 027 tests sur **macOS Apple Silicon** (le 1er décembre 2026 ;
-  1 026 en version optimisée, un essai de la répétition de la musique n'existant qu'en version de
+- formatage, `clippy -D warnings` et 1 029 tests sur **macOS Apple Silicon** (le 1er décembre 2026 ;
+  1 028 en version optimisée, un essai de la répétition de la musique n'existant qu'en version de
   débogage ; plus 40 qui ne
   tournent qu'à la main : ils écrivent des images ou dessinent sur la vraie carte graphique,
   lisent un vrai `settings.json`, touchent au vrai trousseau, créent de vraies voix et un vrai

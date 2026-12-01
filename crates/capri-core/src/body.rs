@@ -766,11 +766,15 @@ impl Capri {
     }
 
     /// Un pas de son élan, de `dt` secondes : il rejoint ce qu'elle vise (son vol, sinon rien) en
-    /// douceur ([`TILT_EASE`]) ; un pas qui n'est pas un nombre n'y change rien.
+    /// douceur ([`TILT_EASE`]) ; un pas qui n'est pas un nombre n'y change rien. En vol, il ne dépasse
+    /// jamais ce qui tiendra là où ce pas la mène, ni ce dont il pourra se redresser à temps pour les
+    /// pas suivants ([`Capri::flight_room`]) : c'est son élan qui se redresse près d'un bord, jamais
+    /// la place qui le coupe ; son inclinaison montrée en vol est son élan, et ne change donc jamais
+    /// d'un pas au suivant de plus que [`Tilting::heel_step_most`].
     fn ease_heel(&mut self, dt: f32) {
-        let target = match self.stance {
-            Stance::Thrown { vel } => self.flight_target(vel),
-            _ => 0.0,
+        let (target, flight) = match self.stance {
+            Stance::Thrown { vel } => (self.flight_target(vel), Some(vel)),
+            _ => (0.0, None),
         };
         if dt > 0.0 {
             self.heel += (target - self.heel) * (1.0 - (-dt / TILT_EASE).exp());
@@ -778,6 +782,67 @@ impl Capri {
         if (target - self.heel).abs() < TILT_SETTLED || !self.heel.is_finite() {
             self.heel = target;
         }
+        if let Some(vel) = flight
+            && dt > 0.0
+            && self.heel != 0.0
+        {
+            let room = self.flight_room(vel, dt, self.heel);
+            let heel = self.heel.signum() * room.min(self.heel.abs());
+            // ce que son dessin montrera là, exactement (la même recherche que son dessin)
+            let (next, _, _) = self.fly(self.pos, vel, dt);
+            self.heel = self.fit_tilt_at(&self.build, heel, Rect::new(next, self.size));
+        }
+    }
+
+    /// En vol à la vitesse `vel`, de combien elle peut pencher du côté de `heel` après ce pas de `dt`
+    /// secondes (au plus `|heel|`, en radians) : ce qui tiendra là où ce pas la mène, et, à chacun des
+    /// pas suivants (de même durée, sa course prévue par le même calcul que son pas, [`Capri::fly`]),
+    /// ce qui y tiendra plus ce que son élan peut perdre d'ici là (`k` pas :
+    /// `k · Tilting::heel_step_most(dt)`). Le moins de tout cela : penchée de moins, à ce pas, rien
+    /// d'elle ne va plus loin hors de l'écran que droite, et aux suivants, son élan n'a jamais à se
+    /// redresser de plus que ce qu'il peut en un pas (le moins de ces bornes ne perd jamais plus
+    /// qu'un `heel_step_most` d'un pas au suivant). Seuls comptent les pas d'ici à ce que cet écart
+    /// dépasse `|heel|` (à 1/120 s, huit au plus), et jusqu'à l'arrêt de son vol.
+    fn flight_room(&self, vel: Vec2, dt: f32, heel: f32) -> f32 {
+        let step = self.tilting.heel_step_most(dt);
+        let (mut pos, mut vel, mut room) = (self.pos, vel, heel.abs());
+        let mut ahead = 0.0f32;
+        // (borné, par prudence : un pas qui n'avancerait pas)
+        for _ in 0..64 {
+            let (next, after, _) = self.fly(pos, vel, dt);
+            (pos, vel) = (next, after);
+            let fits = self.fit_tilt_at(&self.build, heel, Rect::new(pos, self.size)).abs();
+            room = room.min(fits + ahead);
+            ahead += step;
+            // arrêtée là, plus rien ne change ; et au-delà, plus rien ne peut la retenir davantage
+            if vel.length() < STOP_BELOW * self.size.y || ahead >= room || step <= 0.0 {
+                break;
+            }
+        }
+        room
+    }
+
+    /// Un pas de `dt` secondes de son vol, depuis `pos` à la vitesse `vel` : où elle arrive, sa vitesse
+    /// ensuite, et si elle a rebondi sur un bord vertical ou horizontal de l'écran ; lancée d'en partie
+    /// dehors (une intro), seulement si elle allait en sortir davantage. Le même calcul pour son pas
+    /// ([`Capri::step`]) et pour prévoir sa course ([`Capri::flight_room`]).
+    fn fly(&self, pos: Vec2, vel: Vec2, dt: f32) -> (Vec2, Vec2, [bool; 2]) {
+        let before = pos;
+        let mut pos = pos + vel * dt;
+        let mut vel = vel * (-AIR_DRAG * dt).exp();
+        let (lo, hi) = self.reach(before);
+        let mut hit = [false; 2];
+        if pos.x < lo.x || pos.x > hi.x {
+            pos.x = pos.x.clamp(lo.x, hi.x);
+            vel.x = -vel.x * BOUNCE;
+            hit[0] = true;
+        }
+        if pos.y < lo.y || pos.y > hi.y {
+            pos.y = pos.y.clamp(lo.y, hi.y);
+            vel.y = -vel.y * BOUNCE;
+            hit[1] = true;
+        }
+        (pos, vel, hit)
     }
 
     /// En vol à la vitesse `vel`, ce que son élan vise : ce que sa vitesse demande, réduit à ce qui
@@ -1235,23 +1300,15 @@ impl Capri {
         if self.stance == Stance::Floating {
             return self.come_in(dt.max(0.0));
         }
-        let Stance::Thrown { mut vel } = self.stance else { return };
+        let Stance::Thrown { vel } = self.stance else { return };
 
-        let before = self.pos;
-        self.pos += vel * dt;
-        vel = vel * (-AIR_DRAG * dt).exp();
-
-        // elle rebondit sur un bord de l'écran ; lancée d'en partie dehors (une intro), seulement
-        // si elle allait en sortir davantage
-        let (lo, hi) = self.reach(before);
-        if self.pos.x < lo.x || self.pos.x > hi.x {
-            self.pos.x = self.pos.x.clamp(lo.x, hi.x);
-            vel.x = -vel.x * BOUNCE;
+        // elle rebondit sur un bord de l'écran ([`Capri::fly`])
+        let (pos, vel, hit) = self.fly(self.pos, vel, dt);
+        self.pos = pos;
+        if hit[0] {
             self.squash = Some((frame + SQUASH_FRAMES, Axis::Horizontal));
         }
-        if self.pos.y < lo.y || self.pos.y > hi.y {
-            self.pos.y = self.pos.y.clamp(lo.y, hi.y);
-            vel.y = -vel.y * BOUNCE;
+        if hit[1] {
             self.squash = Some((frame + SQUASH_FRAMES, Axis::Vertical));
         }
 
@@ -2186,6 +2243,135 @@ mod tests {
             bands[band] = Some((x0 - wide, x1 + wide));
         }
         Shape { bands, top: 1.0 / BANDS as f32, bottom: 1.0 - 1.0 / BANDS as f32 }
+    }
+
+    /// Lancée contre chacun des quatre bords et dans chacun des coins, de près, de loin, ou lâchée
+    /// son image en partie hors de l'écran, vers le bord, le long de lui ou en s'en éloignant, à 120,
+    /// 60 et 24 pas par seconde, avec trois silhouettes (étroite ; ses bras écartés hors de son image ;
+    /// de toute sa hauteur, contre le haut et le bas de son image). En vol : son inclinaison montrée
+    /// est son élan, que rien ne coupe ; elle ne change jamais d'un pas au suivant de plus que
+    /// `Tilting::heel_step_most(dt)` ; aucune bande ne va plus loin hors de l'écran que droite ; et sa
+    /// course est exactement celle qu'elle a droite (ses trois constantes à zéro).
+    #[test]
+    fn in_flight_against_every_edge_and_corner_her_lean_is_her_elan_never_cut() {
+        let standard = Tilting::standard();
+        let tall = Shape { bands: [Some((0.2, 0.8)); BANDS], top: 0.0, bottom: 1.0 };
+        let shapes = [shape(0.25, 0.75, None), shape(0.1, 0.9, Some((5, 0.4))), tall];
+        let (w, h, size) = (1920.0f32, 1080.0f32, Vec2::new(160.0, 300.0));
+        // un bord ou un coin : la direction vers lui
+        let anchors = [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)];
+        let (mut flights, mut tilted, mut cut_back) = (0, 0, 0);
+        for dt in [1.0f32 / 120.0, 1.0 / 60.0, 1.0 / 24.0] {
+            let step_most = standard.heel_step_most(dt);
+            for shape in shapes {
+                let build = Build { hip: Vec2::new(0.5, 0.6), shapes: [Some(shape), None, None, None] };
+                for (ax, ay) in anchors {
+                    // à 300 px du bord, contre lui, ou 40 px dehors (lâchée là)
+                    for out in [-300.0f32, 0.0, 40.0] {
+                        let at = |a: i32, room: f32, side: f32| match a {
+                            -1 => -out,
+                            1 => room - side + out,
+                            _ => (room - side) / 2.0,
+                        };
+                        let from = Vec2::new(at(ax, w, size.x), at(ay, h, size.y));
+                        let toward = Vec2::new(ax as f32, ay as f32);
+                        let along = Vec2::new(-toward.y, toward.x) + toward * 0.2;
+                        for (way, speed) in
+                            [(toward, 2500.0f32), (along, 1800.0), (toward * -1.0, 2500.0), (toward, 500.0)]
+                        {
+                            let vel = way * (speed / way.length().max(1e-3));
+                            let mut c = capri();
+                            c.set_build(build);
+                            let mut upright = capri();
+                            upright.set_build(build);
+                            upright.set_tilting(Tilting::NONE);
+                            for c in [&mut c, &mut upright] {
+                                c.pos = from;
+                                c.stance = Stance::Thrown { vel };
+                            }
+                            flights += 1;
+                            let mut last: Option<f32> = Some(0.0);
+                            for n in 0..(4.0 / dt) as u64 {
+                                c.step(dt, n);
+                                upright.step(dt, n);
+                                assert_eq!(c.position(), upright.position(), "pas {n} : la même course");
+                                assert_eq!(c.stance(), upright.stance(), "pas {n}");
+                                let Stance::Thrown { vel } = c.stance() else { break };
+                                let what =
+                                    format!("dt {dt}, bord {ax} {ay}, à {out} px, vitesse {vel:?}, pas {n}");
+                                let angle = c.tilt().map_or(0.0, |tilt| tilt.angle);
+                                // son inclinaison montrée est son élan
+                                let slack = if c.heel().abs() < TILT_SETTLED { TILT_SETTLED } else { 1e-6 };
+                                assert!(
+                                    (angle - c.heel()).abs() <= slack,
+                                    "{what} : montrée {}°, son élan {}°",
+                                    angle.to_degrees(),
+                                    c.heel().to_degrees()
+                                );
+                                if let Some(last) = last {
+                                    assert!(
+                                        (angle - last).abs() <= step_most + 1e-6,
+                                        "{what} : de {}° à {}° (au plus {}°)",
+                                        last.to_degrees(),
+                                        angle.to_degrees(),
+                                        step_most.to_degrees()
+                                    );
+                                }
+                                last = Some(angle);
+                                assert!(
+                                    further_out(&c) <= 1e-2,
+                                    "{what} : {} px plus loin dehors",
+                                    further_out(&c)
+                                );
+                                tilted += usize::from(angle != 0.0);
+                                cut_back += usize::from(angle.abs() + 1e-3 < c.flight_tilt(vel).abs());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(flights > 800 && tilted > 10_000 && cut_back > 1_000, "{flights} {tilted} {cut_back}");
+    }
+
+    /// Deux sauts relevés après le lot (le 1er décembre 2026), refaits à la main sur `145bc7a` : lancée
+    /// vers le haut et la gauche, elle arrive au bord haut penchée de 0,6° et se montre droite d'une
+    /// image à la suivante, son élan ne passant que de 0,6° à 0,42° ; lâchée son image dépassant de
+    /// 61 px du bord droit et lancée vers la gauche, de même contre le bord gauche (0,58° puis 0°).
+    /// Ses silhouettes : son dessin debout, et une planche de vie de toute sa case (comme les essais
+    /// de `look`). En vol, son inclinaison montrée ne change jamais plus que son élan.
+    #[test]
+    fn near_the_top_edge_or_let_go_beyond_the_right_one_her_lean_is_never_cut() {
+        let stand = Shape { bands: [Some((0.37, 0.71)); BANDS], top: 0.05, bottom: 0.96 };
+        let full = Shape { bands: [Some((-0.63, 1.44)); BANDS], top: 0.0, bottom: 1.0 };
+        let build = Build { hip: Vec2::new(0.59, 0.625), shapes: [Some(stand), Some(full), None, None] };
+        for (from, vel) in [
+            (Vec2::new(1419.137, 547.60443), Vec2::new(-3433.2236, -1387.2107)),
+            (Vec2::new(1820.8523, 274.1997), Vec2::new(-4175.102, 439.439)),
+        ] {
+            let mut c = capri();
+            c.set_build(build);
+            c.pos = from;
+            c.stance = Stance::Thrown { vel };
+            let (mut shown, mut heel) = (0.0f32, 0.0f32);
+            for n in 0..96u64 {
+                c.step(1.0 / 24.0, n);
+                if !matches!(c.stance(), Stance::Thrown { .. }) {
+                    break;
+                }
+                let now = c.tilt().map_or(0.0, |tilt| tilt.angle);
+                assert!(
+                    (now - shown).abs() <= (c.heel() - heel).abs() + 1e-6,
+                    "{from:?}, pas {n} : montrée de {}° à {}°, son élan de {}° à {}°",
+                    shown.to_degrees(),
+                    now.to_degrees(),
+                    heel.to_degrees(),
+                    c.heel().to_degrees()
+                );
+                assert!(further_out(&c) <= 1e-2, "{from:?}, pas {n}");
+                (shown, heel) = (now, c.heel());
+            }
+        }
     }
 
     #[test]

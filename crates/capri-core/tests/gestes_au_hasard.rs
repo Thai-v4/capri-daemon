@@ -3163,6 +3163,17 @@ fn tilting(
     let flying = matches!(capri.stance(), Stance::Thrown { .. });
     let angle = picture.tilt.map_or(0.0, |tilt| tilt.angle);
     let state = leans.then_some((angle, capri.heel(), flying));
+    // en vol, son inclinaison montrée est son élan, que la place près d'un bord ne coupe jamais (son
+    // élan s'y redresse lui-même, `Capri::flight_room`) : d'un pas au suivant, elle ne change donc
+    // que de ce que son élan peut changer, `Tilting::heel_step_most` (vérifié plus bas)
+    let slack = if capri.heel().abs() < 1e-4 { 1e-4 } else { 1e-6 };
+    if leans && flying && (angle - capri.heel()).abs() > slack {
+        return Err(format!(
+            "en vol, montrée penchée de {}°, son élan de {}°",
+            angle.to_degrees(),
+            capri.heel().to_degrees()
+        ));
+    }
     if let (Some((now, heel, _)), Some((at, before, heel_before, flew))) = (state, *last)
         && !reset
         && frame - at <= 3
@@ -3188,6 +3199,15 @@ fn tilting(
         if flying && flew {
             let cut = (change - heel_change).max(0.0).to_degrees();
             tally.flight_cut_most = tally.flight_cut_most.max(cut);
+            // la borne, tirée du code : ce que son élan lissé peut changer en un pas
+            if change > eased + 1e-4 {
+                return Err(format!(
+                    "en vol, un saut d'inclinaison de {}° à {}° (au plus {}°)",
+                    before.to_degrees(),
+                    now.to_degrees(),
+                    eased.to_degrees()
+                ));
+            }
         }
         if heel_change > eased + 1e-4 || change > heel_change + standard.sway + room + 1e-4 {
             return Err(format!(
@@ -3751,9 +3771,9 @@ fn random_gestures_never_leave_her_stuck_hidden_or_off_her_edge() {
                 && tally.settled_checks > 10_000,
             "{wardrobe:?} : {tally:?}"
         );
-        // en vol, la place près d'un bord ne retranche presque rien d'un pas à l'autre : son élan s'y
-        // prépare (au plus 0,41° mesuré le 1er décembre 2026, d'une image à la suivante)
-        assert!(tally.flight_cut_most < 0.5, "{wardrobe:?} : {tally:?}");
+        // en vol, la place près d'un bord ne retranche jamais rien à son élan (vérifié à chaque pas) :
+        // seul un élan de moins de 1e-4 rad se montre droit (`TILT_SETTLED`, dans `body`)
+        assert!(tally.flight_cut_most < 1e-4f32.to_degrees(), "{wardrobe:?} : {tally:?}");
     }
     println!("en tout : {total:?}");
     assert!(failures.is_empty(), "{} vies en échec sur {}", failures.len(), SEEDS as usize * WARDROBES.len());
@@ -3870,6 +3890,9 @@ fn random_caresses_among_her_gestures_never_break_a_rule() {
             println!("{failure}");
         }
         assert!(failures.is_empty(), "{} vies en échec ; voir plus haut", failures.len());
+        // en vol, la place près d'un bord ne retranche jamais rien à son élan (vérifié à chaque pas) :
+        // seul un élan de moins de 1e-4 rad se montre droit (`TILT_SETTLED`, dans `body`)
+        assert!(tally.flight_cut_most < 1e-4f32.to_degrees(), "{wardrobe:?} : {tally:?}");
         let (stand_sheets, perch_sheets, _, moves) = wardrobe;
         let on = |bit: u8| moves & (1 << bit) != 0;
         // ses cheveux : sur sa pose debout ou assise (son dessin d'avant n'a pas de cheveux mesurés) ;

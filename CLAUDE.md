@@ -386,7 +386,13 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   même partie droite au même endroit** : ses silhouettes (`Build`, jusqu'à `SHAPES` `Shape` de
   `BANDS` bandes : son dessin debout, sa planche en l'air, celle où elle se relève, son
   sourire ; `AlphaMask::bands` les tire des masques) bornent l'angle toutes ensemble, bande
-  par bande (`Capri::bands_fit`), et en vol son élan s'y prépare d'avance (`TILT_AHEAD`). Elle
+  par bande (`Capri::bands_fit`). Au repos, c'est l'angle montré qui est réduit ; **en vol,
+  c'est son élan lui-même qui est borné** par ce qui tiendra sur la suite de sa course
+  (`Capri::flight_room`, qui la prévoit par le calcul même du pas, `fly`) : l'angle montré est
+  toujours son élan, jamais coupé, et ne change d'un pas au suivant que de ce que l'élan lissé
+  permet (`Tilting::heel_step_most`), bords, coins, haut et bas compris ; il s'y prépare aussi
+  d'avance (`TILT_AHEAD`). Limite connue : la borne suppose des pas de même durée pendant un
+  vol (un écran qui change de cadence, ou un pas de plus d'un vingt-quatrième de seconde). Elle
   est toujours droite en apparaissant et en s'effaçant (`arrive`, `leave`), en marche,
   endormie debout, tenue, assise, allongée et en chute d'intro (`Look::leans`,
   `Capri::straighten`) ; quand elle guette, sa pose (`Lean`) n'en est pas changée. Son masque
@@ -1311,8 +1317,9 @@ une fausse commande `security` placée en tête du `PATH`.
   réponse à un appel avant `WAITS_AT_LEAST` d'attente sans interruption, jamais deux venues
   dans la même minute, ni départ ni dérobade pendant qu'elle attend près du curseur, une
   attente ordinaire ensuite, et cachée elle reste cachée ; depuis son élan : jamais un saut
-  d'élan au-delà de sa borne, aucune bande de sa silhouette penchée plus loin hors de l'écran
-  que droite, `visible` contient son dessin penché, son masque suit l'inclinaison, une prise
+  d'élan au-delà de sa borne, en vol son inclinaison montrée toujours égale à son élan (la
+  place près d'un bord ne la coupe jamais), aucune bande de sa silhouette penchée plus loin
+  hors de l'écran que droite, `visible` contient son dessin penché, son masque suit l'inclinaison, une prise
   réussit toujours et ne déplace son corps que de ce que le redressement impose, droite dès le
   premier pas en marche, endormie debout, en apparaissant ou en s'effaçant, et son élan
   toujours retombé après une seconde et quart de calme ; et, dans 1 000 vies de plus où on la
