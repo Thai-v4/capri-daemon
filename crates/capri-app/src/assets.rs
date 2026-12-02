@@ -108,7 +108,7 @@ fn union_mask<'a>(cell: (u32, u32), cells: impl Iterator<Item = (&'a [u8], u32, 
 /// Les planches de sa pose assise (`assets/capri/perch/`, voir CREDITS.md et
 /// `capri_core::sheets`).
 pub mod perch {
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use capri_core::AlphaMask;
     use capri_core::look::PerchMasks;
@@ -130,9 +130,16 @@ pub mod perch {
         strips: Vec<PerchStrip>,
         /// Parmi `Strip::EXTRA`, celles qui sont là.
         extras: Vec<PerchStrip>,
+        /// Le dossier des images d'où elles viennent : lâchées, elles s'y rechargent (`on_demand`).
+        dir: PathBuf,
     }
 
     impl PerchSheets {
+        /// Le dossier des images d'où elles viennent.
+        pub fn dir(&self) -> &Path {
+            &self.dir
+        }
+
         /// Une planche de `Strip::SET`.
         pub fn get(&self, strip: Strip) -> &PerchStrip {
             // `load_from` les range toutes, dans l'ordre : la recherche trouve toujours
@@ -233,7 +240,7 @@ pub mod perch {
             })
             .collect();
         log::info!("pose assise : {} planches, et {} facultatives", strips.len(), extras.len());
-        Some(PerchSheets { strips, extras })
+        Some(PerchSheets { strips, extras, dir: dir.to_owned() })
     }
 }
 
@@ -452,7 +459,7 @@ pub mod rest {
 
     use capri_core::AlphaMask;
     use capri_core::look::{LieMasks, NapMasks};
-    use capri_core::sheets::{Shown, lie, life};
+    use capri_core::sheets::{Aspect, Shown, lie, life};
 
     use crate::on_demand::Kind;
 
@@ -537,12 +544,12 @@ pub mod rest {
         AlphaMask::from_rgba(1, 1, &[0, 0, 0, 0], super::ALPHA_THRESHOLD, 0)
     }
 
-    /// Le dossier des images, si les planches de `K` y sont toutes, à la bonne taille, d'après leur
-    /// seul en-tête (rien n'est décodé) ; une ligne au journal sinon (le nom du fichier et des
-    /// nombres).
-    fn present<K: Kind>(dir: &Path) -> bool {
-        K::strips().iter().all(|&strip| {
-            let file = K::file(strip);
+    /// Le dossier des images, si les planches `strips` de `K` de son côté `aspect` y sont toutes, à
+    /// la bonne taille, d'après leur seul en-tête (rien n'est décodé) ; une ligne au journal sinon (le
+    /// nom du fichier et des nombres).
+    pub(crate) fn present<K: Kind>(dir: &Path, aspect: Aspect, strips: &[K::Strip]) -> bool {
+        strips.iter().all(|&strip| {
+            let file = aspect.file(&K::file(strip));
             let expected = K::shown(strip).strip_size();
             let found = image::ImageReader::open(dir.join(&file))
                 .ok()
@@ -568,17 +575,146 @@ pub mod rest {
 
     /// Le dossier des images, si sa pose allongée y est.
     pub fn lying() -> Option<PathBuf> {
-        super::assets_dir().filter(|dir| present::<Lying>(dir))
+        super::assets_dir().filter(|dir| present::<Lying>(dir, Aspect::Ordinary, Lying::strips()))
     }
 
     /// Le dossier des images, si son sommeil et son réveil debout y sont.
     pub fn sleeping() -> Option<PathBuf> {
-        super::assets_dir().filter(|dir| present::<Napping>(dir))
+        super::assets_dir().filter(|dir| present::<Napping>(dir, Aspect::Ordinary, Napping::strips()))
     }
 
     #[cfg(test)]
     pub(crate) fn present_in<K: Kind>(dir: &Path) -> bool {
-        present::<K>(dir)
+        present::<K>(dir, Aspect::Ordinary, K::strips())
+    }
+}
+
+/// Ses planches de chaque côté, chargées à la demande (le lot 7, `capri_core::sheets::Aspect`) : sa pose
+/// debout tournée, ses poses assises (l'ordinaire, confiée au lancement, s'y lâche et s'y recharge ; la
+/// tournée), et sa pose allongée tournée ([`rest::Lying`], de son côté tourné). Au lancement, seuls les
+/// en-têtes de ses planches tournées sont lus ([`sides::turned`]) : de quoi savoir dans quelles poses
+/// elle pourra se tourner, sans rien décoder. Ses planches `_flipped` sont retournées par `on_demand`
+/// en les chargeant.
+pub mod sides {
+    use std::path::PathBuf;
+
+    use capri_core::AlphaMask;
+    use capri_core::look::PerchMasks;
+    use capri_core::sheets::{self, Aspect, Shown, stand};
+
+    use super::rest::Lying;
+    use crate::on_demand::Kind;
+
+    /// Sa pose assise : ses six planches, et celles de ses planches facultatives que l'ordinaire a
+    /// (`OnDemand::sided` en choisit la liste).
+    pub struct Perching;
+
+    impl Kind for Perching {
+        type Strip = sheets::Strip;
+        type Masks = PerchMasks;
+        const NAME: &'static str = "pose assise";
+        /// L'union de ses quatre boucles (cases étroites), et celle de son arrivée et de son départ
+        /// (cases larges), comme au lancement (`perch::PerchSheets::masks`).
+        const MASKS: &'static [(u32, u32)] =
+            &[(sheets::NARROW, sheets::CELL_HEIGHT), (sheets::WIDE, sheets::CELL_HEIGHT)];
+
+        fn strips() -> &'static [sheets::Strip] {
+            &sheets::Strip::ALL
+        }
+
+        fn file(strip: sheets::Strip) -> String {
+            format!("{}/{}", sheets::DIR, strip.file())
+        }
+
+        fn shown(strip: sheets::Strip) -> Shown {
+            sheets::shown(strip)
+        }
+
+        fn mask(strip: sheets::Strip) -> Option<usize> {
+            match strip {
+                sheets::Strip::Perch
+                | sheets::Strip::PerchBlink
+                | sheets::Strip::PerchTalk
+                | sheets::Strip::PerchMusic => Some(0),
+                sheets::Strip::PerchArrive | sheets::Strip::PerchLeave => Some(1),
+                sheets::Strip::PerchGlitch | sheets::Strip::PerchBlinkGlitch => None,
+            }
+        }
+
+        fn masks(masks: Vec<AlphaMask>) -> PerchMasks {
+            let mut masks = masks.into_iter();
+            let narrow = masks.next().unwrap_or_else(empty);
+            let wide = masks.next().unwrap_or_else(empty);
+            PerchMasks { narrow, wide }
+        }
+    }
+
+    /// Sa pose debout : sa boucle et son clignement, et sa variante glitchée si l'ordinaire l'a ; jamais
+    /// sa bouche (il n'y en a pas de tournée).
+    pub struct Standing;
+
+    impl Kind for Standing {
+        type Strip = stand::Strip;
+        type Masks = AlphaMask;
+        const NAME: &'static str = "pose debout";
+        /// L'union de sa boucle et de son clignement, comme au lancement (`stand::StandSheets::mask`).
+        const MASKS: &'static [(u32, u32)] = &[(stand::CELL_WIDTH, sheets::CELL_HEIGHT)];
+
+        fn strips() -> &'static [stand::Strip] {
+            &[stand::Strip::Stand, stand::Strip::StandBlink, stand::Strip::StandBlinkGlitch]
+        }
+
+        fn file(strip: stand::Strip) -> String {
+            format!("{}/{}", stand::DIR, strip.file())
+        }
+
+        fn shown(strip: stand::Strip) -> Shown {
+            stand::shown(strip)
+        }
+
+        fn mask(strip: stand::Strip) -> Option<usize> {
+            matches!(strip, stand::Strip::Stand | stand::Strip::StandBlink).then_some(0)
+        }
+
+        fn masks(masks: Vec<AlphaMask>) -> AlphaMask {
+            masks.into_iter().next().unwrap_or_else(empty)
+        }
+    }
+
+    /// Un masque où rien n'attrape (ce qui n'arrive pas : le thread en fait toujours un par case).
+    fn empty() -> AlphaMask {
+        AlphaMask::from_rgba(1, 1, &[0, 0, 0, 0], super::ALPHA_THRESHOLD, 0)
+    }
+
+    /// Ses planches tournées, là où elles sont : pose par pose, le dossier des images si elles y sont
+    /// toutes, à la bonne taille (leurs en-têtes seulement).
+    #[derive(Clone, Debug, Default)]
+    pub struct Turned {
+        pub stand: Option<(PathBuf, Vec<stand::Strip>)>,
+        pub perch: Option<(PathBuf, Vec<sheets::Strip>)>,
+        pub lying: Option<PathBuf>,
+    }
+
+    /// Ses planches tournées de chaque pose, si elles sont toutes là : celles qui retournent ses
+    /// planches ordinaires présentes (`stand_extra` : sa variante de clignement debout ;
+    /// `perch_extras` : ses planches assises facultatives). Sans elles, elle ne se tourne pas dans
+    /// cette pose.
+    pub fn turned(stand_extra: bool, perch_extras: &[sheets::Strip]) -> Turned {
+        let Some(dir) = super::assets_dir() else { return Turned::default() };
+        let mut stands = vec![stand::Strip::Stand, stand::Strip::StandBlink];
+        if stand_extra {
+            stands.push(stand::Strip::StandBlinkGlitch);
+        }
+        let mut perches = sheets::Strip::SET.to_vec();
+        perches.extend(perch_extras.iter().copied().filter(|strip| sheets::Strip::EXTRA.contains(strip)));
+        // une planche tournée absente ou d'une autre taille : une ligne au journal (`rest::present`, le
+        // nom du fichier `_flipped` et des nombres), et elle ne se tourne pas dans cette pose
+        let turned = Aspect::Turned;
+        Turned {
+            stand: super::rest::present::<Standing>(&dir, turned, &stands).then(|| (dir.clone(), stands)),
+            perch: super::rest::present::<Perching>(&dir, turned, &perches).then(|| (dir.clone(), perches)),
+            lying: super::rest::present::<Lying>(&dir, turned, Lying::strips()).then_some(dir),
+        }
     }
 }
 
@@ -926,6 +1062,22 @@ mod tests {
                     );
                 }
             }
+            // son côté tourné (le lot 7) : ses planches `_flipped` retournées, dans sa silhouette tournée
+            let dir = super::assets_dir().expect("ses images");
+            let turned = capri_core::sheets::Aspect::Turned;
+            for strip in [stand::Strip::Stand, stand::Strip::StandBlink, stand::Strip::StandBlinkGlitch] {
+                let shape = look
+                    .shape_on(Drawing::Stand(stand::Cell { strip, index: 0 }), turned)
+                    .expect("sa silhouette tournée");
+                let cells = sided_cells(&dir, stand::DIR, strip.file(), stand::CELL_WIDTH, turned)
+                    .expect("ses planches tournées");
+                for (index, rgba) in cells.iter().enumerate() {
+                    keep(
+                        format!("{strip:?} tournée {index}"),
+                        beyond(&shape, rgba, strip.cell(), 0.0, (w, h), seen),
+                    );
+                }
+            }
             for strip in [life::Strip::Dangle, life::Strip::Glitch, life::Strip::Grin] {
                 let grid = lives.get(strip).expect("sa planche");
                 let shape =
@@ -1089,6 +1241,352 @@ mod tests {
         assert_eq!(&still[1..=6], [271, 140, 149, 70, 73, 304], "mesuré le 1er décembre 2026");
     }
 
+    /// Les cases d'une planche de son côté `aspect` (`sub` : son dossier dans les images ; `file` : le
+    /// nom de sa planche ordinaire), comme `on_demand` les lit : de son côté tourné, sa planche
+    /// `_flipped`, chaque case retournée. `None` si elle n'est pas là.
+    fn sided_cells(
+        dir: &Path,
+        sub: &str,
+        file: &str,
+        cell: u32,
+        aspect: capri_core::sheets::Aspect,
+    ) -> Option<Vec<Vec<u8>>> {
+        let path = dir.join(sub).join(aspect.file(file));
+        let mut image = image::open(path).ok()?.into_rgba8();
+        let (w, h) = image.dimensions();
+        if aspect == capri_core::sheets::Aspect::Turned {
+            assert!(capri_core::sheets::mirror_cells(&mut image, w, h, cell));
+        }
+        Some(
+            (0..w / cell)
+                .map(|i| image::imageops::crop_imm(&image, i * cell, 0, cell, h).to_image().into_raw())
+                .collect(),
+        )
+    }
+
+    /// Le miroir d'une case de `width` pixels de large.
+    fn mirrored(cell: &[u8], width: u32) -> Vec<u8> {
+        let mut out = cell.to_vec();
+        let height = cell.len() as u32 / 4 / width;
+        assert!(capri_core::sheets::mirror_cells(&mut out, width, height, width));
+        out
+    }
+
+    /// Le décalage (au plus 3 pixels de côté, 2 en hauteur) qui rapproche le plus les pixels pleins
+    /// (alpha > 96) de `b` de ceux de `a` (`width` pixels de large), et ce qui en diffère encore,
+    /// rapporté aux pixels pleins de `a`. Nul : `b` est à la place de `a` (un meilleur ailleurs serait
+    /// plus loin que le moindre décalage, ce qui se verrait dans ses voisins immédiats).
+    fn closest_shift(a: &[u8], b: &[u8], width: u32) -> ((i32, i32), f64) {
+        let (w, h) = (width as i32, (a.len() / 4) as i32 / width as i32);
+        let solid = |p: &[u8]| {
+            p.as_chunks::<4>().0.iter().map(|q| q[3] > super::ALPHA_THRESHOLD).collect::<Vec<bool>>()
+        };
+        let (sa, sb) = (solid(a), solid(b));
+        let full = sa.iter().filter(|&&on| on).count().max(1);
+        let at = |s: &[bool], x: i32, y: i32| {
+            (0..w).contains(&x) && (0..h).contains(&y) && s[(y * w + x) as usize]
+        };
+        let mut best = ((0, 0), usize::MAX);
+        for dx in -3..=3 {
+            for dy in -2..=2 {
+                let mut apart = 0;
+                for y in 0..h {
+                    for x in 0..w {
+                        apart += usize::from(sa[(y * w + x) as usize] != at(&sb, x - dx, y - dy));
+                    }
+                }
+                if apart < best.1 || (apart == best.1 && (dx, dy) == (0, 0)) {
+                    best = ((dx, dy), apart);
+                }
+            }
+        }
+        (best.0, best.1 as f64 / full as f64)
+    }
+
+    /// Le lot 7, sur les vraies planches (si `tools/fetch-assets.sh` a téléchargé ses planches
+    /// tournées ; rien n'est téléchargé ici) : ses planches `_flipped`, chaque case retournée, sont son
+    /// dessin exactement à la place du miroir de son dessin ordinaire (le meilleur décalage est nul, et
+    /// leurs silhouettes ne diffèrent que de `SILHOUETTE_MARGIN` : 1 %, et 10 % allongée et dans ses
+    /// dessins glitchés, mesuré au plus 6,5 % pour ses boucles allongées, 9,3 % pour son départ allongée, le 2 décembre 2026) ; ce qui est mesuré sur ses planches
+    /// ordinaires vaut, retourné, pour elles, à `TURNED_MARGIN` près (ses yeux, son point posé), et ce
+    /// qui ne le vaut pas a sa propre mesure, vérifiée ici (sa largeur assise, sa silhouette debout, le
+    /// dessin le plus fermé de son clignement allongée).
+    #[test]
+    fn the_real_turned_sheets_match_their_description_when_present() {
+        use capri_core::sheets::{Aspect, lie, stand};
+        /// Ses yeux et son point posé tournés, mesurés, à tant de pixels de planche au plus du miroir
+        /// de leur mesure ordinaire.
+        const TURNED_MARGIN: u32 = 1;
+        /// Ce qui diffère encore de leurs silhouettes (pixels pleins), rapporté à celle de son dessin
+        /// ordinaire retourné : debout et assise ; et allongée, où son autre bras pend devant la fenêtre,
+        /// et dans ses clignements glitchés, dont les bandes décalées ne sont pas les mêmes.
+        const SILHOUETTE_MARGIN: [f64; 2] = [0.01, 0.10];
+        let Some(dir) = super::assets_dir() else { return };
+        let (o, t) = (Aspect::Ordinary, Aspect::Turned);
+        let Some(perch_t) = sided_cells(&dir, sheets::DIR, Strip::Perch.file(), sheets::NARROW, t) else {
+            return;
+        };
+        let cells = |sub: &str, file: &str, width: u32, aspect: Aspect| {
+            sided_cells(&dir, sub, file, width, aspect).expect("sa planche")
+        };
+        // chaque case de ses planches tournées : à la place du miroir de l'ordinaire
+        let pairs = [
+            (sheets::DIR, Strip::Perch.file(), sheets::NARROW, 0),
+            (sheets::DIR, Strip::PerchBlink.file(), sheets::NARROW, 0),
+            (sheets::DIR, Strip::PerchTalk.file(), sheets::NARROW, 0),
+            (sheets::DIR, Strip::PerchMusic.file(), sheets::NARROW, 0),
+            (sheets::DIR, Strip::PerchArrive.file(), sheets::WIDE, 0),
+            (sheets::DIR, Strip::PerchLeave.file(), sheets::WIDE, 0),
+            (sheets::DIR, Strip::PerchGlitch.file(), sheets::WIDE, 0),
+            (sheets::DIR, Strip::PerchBlinkGlitch.file(), sheets::NARROW, 1),
+            (stand::DIR, stand::Strip::Stand.file(), stand::CELL_WIDTH, 0),
+            (stand::DIR, stand::Strip::StandBlink.file(), stand::CELL_WIDTH, 0),
+            (stand::DIR, stand::Strip::StandBlinkGlitch.file(), stand::CELL_WIDTH, 1),
+            (lie::DIR, lie::Strip::Lie.file(), lie::NARROW, 1),
+            (lie::DIR, lie::Strip::LieBlink.file(), lie::NARROW, 1),
+            (lie::DIR, lie::Strip::LieTalk.file(), lie::NARROW, 1),
+            (lie::DIR, lie::Strip::LieSleep.file(), lie::NARROW, 1),
+            (lie::DIR, lie::Strip::LieGlitch.file(), lie::WIDE, 1),
+            (lie::DIR, lie::Strip::LieLeave.file(), lie::WIDE, 1),
+        ];
+        for (sub, file, width, margin) in pairs {
+            let (ordinary, turned) = (cells(sub, file, width, o), cells(sub, file, width, t));
+            assert_eq!(ordinary.len(), turned.len(), "{file}");
+            let mut worst = 0.0f64;
+            for (index, (a, b)) in ordinary.iter().zip(&turned).enumerate() {
+                // jamais la planche ordinaire elle-même : un autre dessin, case par case
+                assert_ne!(mirrored(a, width), *b, "{file} {index} : le miroir de l'ordinaire");
+                // un dessin sur cinq (leurs boucles changent peu d'un dessin au suivant), et pas les
+                // cases presque vides de ses départs (la fin d'un trait)
+                let full = a.as_chunks::<4>().0.iter().filter(|p| p[3] > super::ALPHA_THRESHOLD).count();
+                if index % 5 != 0 || full < 400 {
+                    continue;
+                }
+                let (shift, apart) = closest_shift(&mirrored(a, width), b, width);
+                assert_eq!(shift, (0, 0), "{file} {index} : décalé de {shift:?}");
+                worst = worst.max(apart);
+            }
+            println!("{file} : sa silhouette tournée diffère du miroir de {:.1} % au plus", worst * 100.0);
+            assert!(worst <= SILHOUETTE_MARGIN[margin], "{file} : {:.1} %", worst * 100.0);
+        }
+
+        // assise : ce qui repose sur le bord, exactement le miroir de `REST` ; son point posé
+        let (rest, seat) = (Aspect::Turned.columns(sheets::REST, sheets::NARROW), sheets::SEAT_Y);
+        let alpha = |cell: &[u8], x: u32, y: u32| cell[((y * sheets::NARROW + x) * 4 + 3) as usize];
+        let mut extent = (u32::MAX, 0);
+        for cell in &perch_t {
+            let solid: Vec<u32> = (0..sheets::NARROW).filter(|&x| alpha(cell, x, seat) > 96).collect();
+            extent = (extent.0.min(solid[0]), extent.1.max(*solid.last().unwrap()));
+        }
+        assert_eq!(extent, rest, "ce qui repose sur le bord");
+        let middle = (rest.0 + rest.1) / 2;
+        assert!(Strip::Perch.seat_on(t).0.abs_diff(middle) <= TURNED_MARGIN, "son point posé");
+        assert!(alpha(&perch_t[0], rest.0 + 3, seat) > 96 && alpha(&perch_t[0], rest.1 - 3, seat) > 96);
+        assert!(alpha(&perch_t[0], rest.0 - 6, seat) == 0 && alpha(&perch_t[0], rest.1 + 6, seat) == 0);
+        // chaque dessin de sa boucle, de son arrivée et de son départ tournés : ce qui repose sur le bord
+        // (sa ligne d'assise) est le miroir de celui du même dessin ordinaire, à `TURNED_MARGIN` près, aux
+        // deux bouts : posée de son côté tourné par le miroir de son point posé (`Strip::seat_on`), elle
+        // est sur son bord dans chacun de ses dessins
+        let mut worst = (0u32, String::new());
+        for strip in [
+            Strip::Perch,
+            Strip::PerchBlink,
+            Strip::PerchTalk,
+            Strip::PerchMusic,
+            Strip::PerchArrive,
+            Strip::PerchLeave,
+            Strip::PerchGlitch,
+            Strip::PerchBlinkGlitch,
+        ] {
+            let width = strip.cell().0;
+            let (ordinary, turned) =
+                (cells(sheets::DIR, strip.file(), width, o), cells(sheets::DIR, strip.file(), width, t));
+            let on_ledge = |cell: &[u8]| {
+                let solid: Vec<u32> =
+                    (0..width).filter(|&x| cell[((seat * width + x) * 4 + 3) as usize] > 96).collect();
+                solid.first().map(|&first| (first, *solid.last().unwrap()))
+            };
+            let mut compared = 0;
+            for (index, (a, b)) in ordinary.iter().zip(&turned).enumerate() {
+                match (on_ledge(a), on_ledge(b)) {
+                    (Some(ext), Some((t0, t1))) => {
+                        let (m0, m1) = Aspect::Turned.columns(ext, width);
+                        let off = m0.abs_diff(t0).max(m1.abs_diff(t1));
+                        // le trait d'où elle naît et où elle s'efface (son arrivée 0 et 2, son départ 7
+                        // et 8, mesuré) : un effet, d'une autre longueur de son côté tourné ; il passe
+                        // par son point posé
+                        let trait_line = matches!(
+                            (strip, index),
+                            (Strip::PerchArrive, 0 | 2) | (Strip::PerchLeave, 7 | 8)
+                        );
+                        if trait_line {
+                            let at = strip.seat_on(t).0;
+                            assert!(
+                                t0 <= at && at <= t1,
+                                "{strip:?} {index} : son trait loin de son point posé"
+                            );
+                            continue;
+                        }
+                        if off > worst.0 {
+                            worst = (off, format!("{strip:?} {index}"));
+                        }
+                        compared += 1;
+                    }
+                    // rien sur sa ligne (la fin de son départ) : rien de part ni d'autre
+                    (None, None) => {}
+                    other => panic!("{strip:?} {index} : sur le bord d'un côté seulement : {other:?}"),
+                }
+            }
+            assert!(compared > 0, "{strip:?}");
+        }
+        println!("sur sa ligne d'assise, au plus {} px du miroir ({})", worst.0, worst.1);
+        assert!(worst.0 <= TURNED_MARGIN, "{} px : {}", worst.0, worst.1);
+        // sa largeur tournée, mesurée ; et sa hauteur, du haut de ses cheveux au bas de ce qui pend,
+        // exactement celle de ses quatre boucles ordinaires
+        let extent = |aspect: Aspect| {
+            let (mut span, mut rows) = ((u32::MAX, 0), (u32::MAX, 0));
+            for strip in [Strip::Perch, Strip::PerchBlink, Strip::PerchTalk, Strip::PerchMusic] {
+                for cell in cells(sheets::DIR, strip.file(), sheets::NARROW, aspect) {
+                    for y in 0..sheets::CELL_HEIGHT {
+                        for x in 0..sheets::NARROW {
+                            if alpha(&cell, x, y) != 0 {
+                                span = (span.0.min(x), span.1.max(x + 1));
+                                rows = (rows.0.min(y), rows.1.max(y + 1));
+                            }
+                        }
+                    }
+                }
+            }
+            (span, rows)
+        };
+        let ((span, rows), (span_o, rows_o)) = (extent(t), extent(o));
+        assert_eq!((span, span_o), (sheets::TURNED_SPAN, sheets::SPAN));
+        assert_eq!(rows, rows_o, "sa hauteur assise");
+        // ses yeux, dans la boîte du miroir de `EYES` (à un pixel près) ; ses cheveux, le miroir exact ;
+        // rien de vert au-dessus de ses yeux
+        let eyes_o = sheets::EYES;
+        let (ex0, ex1) = Aspect::Turned.columns((eyes_o.0.0, eyes_o.1.0), sheets::NARROW);
+        let (mut eyes, mut hair) = (None, None);
+        for strip in [Strip::Perch, Strip::PerchBlink, Strip::PerchTalk] {
+            for pixels in cells(sheets::DIR, strip.file(), sheets::NARROW, t) {
+                eyes = eye_box(eyes, &pixels, sheets::NARROW, (ex0 - 9..ex1 + 10, 146..177));
+                hair = hair_box(hair, &pixels, sheets::NARROW, eyes_o.0.1, sheets::NARROW);
+                assert_eq!(green_above(&pixels, sheets::NARROW, eyes_o.0.1), 0, "{strip:?}");
+            }
+        }
+        let ((x0, y0), (x1, y1)) = eyes.expect("ses yeux");
+        assert_eq!((y0, y1), (eyes_o.0.1, eyes_o.1.1), "ses yeux à la même hauteur");
+        assert!(x0.abs_diff(ex0) <= TURNED_MARGIN && x1.abs_diff(ex1) <= TURNED_MARGIN, "{eyes:?}");
+        let ((h0, hy0), (h1, hy1)) = sheets::HAIR;
+        let (hx0, hx1) = Aspect::Turned.columns((h0, h1), sheets::NARROW);
+        assert_eq!(hair, Some(((hx0, hy0), (hx1, hy1))), "ses cheveux");
+        // le plus fermé de son clignement tourné : le même que l'ordinaire
+        let blink = cells(sheets::DIR, Strip::PerchBlink.file(), sheets::NARROW, t);
+        closest_of(&blink, sheets::NARROW, ((x0, y0), (x1, y1)), sheets::CLOSEST)
+            .unwrap_or_else(|what| panic!("son clignement assise tourné : {what}"));
+        // ses cases larges : la même place, décalées de `WIDE_SHIFT` (le miroir de l'ordinaire)
+        let arrive = cells(sheets::DIR, Strip::PerchArrive.file(), sheets::WIDE, t);
+        let leave = cells(sheets::DIR, Strip::PerchLeave.file(), sheets::WIDE, t);
+        for wide in [arrive.last().expect("son arrivée"), &leave[0]] {
+            let best = (30..=60u32)
+                .min_by_key(|&shift| {
+                    let mut placed = vec![0u8; (sheets::WIDE * sheets::CELL_HEIGHT * 4) as usize];
+                    for y in 0..sheets::CELL_HEIGHT {
+                        let from = ((y * sheets::NARROW) * 4) as usize;
+                        let to = ((y * sheets::WIDE + shift) * 4) as usize;
+                        let row = (sheets::NARROW * 4) as usize;
+                        placed[to..to + row].copy_from_slice(&perch_t[0][from..from + row]);
+                    }
+                    placed
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .zip(wide.as_chunks::<4>().0)
+                        .filter(|(p, q)| (p[3] > 96) != (q[3] > 96))
+                        .count()
+                })
+                .expect("un décalage");
+            assert_eq!(sheets::WIDE - sheets::NARROW - best, sheets::WIDE_SHIFT, "ses cases larges");
+        }
+
+        // debout : sa silhouette tournée, mesurée, bande par bande ; sa hanche et ses pieds, le miroir
+        let mut stand_t = cells(stand::DIR, stand::Strip::Stand.file(), stand::CELL_WIDTH, t);
+        let blink_t = cells(stand::DIR, stand::Strip::StandBlink.file(), stand::CELL_WIDTH, t);
+        let glitchy_t = cells(stand::DIR, stand::Strip::StandBlinkGlitch.file(), stand::CELL_WIDTH, t);
+        let w = stand::CELL_WIDTH;
+        let alpha = |cell: &[u8], x: u32, y: u32| cell[((y * w + x) * 4 + 3) as usize];
+        let mut outline = [None::<(u32, u32)>; 15];
+        for cell in stand_t.iter().chain(&blink_t).chain(&glitchy_t) {
+            for y in 0..sheets::CELL_HEIGHT {
+                for x in 0..w {
+                    if alpha(cell, x, y) == 0 {
+                        continue;
+                    }
+                    assert!((stand::TOP..stand::BOTTOM).contains(&y), "hors de sa hauteur : ligne {y}");
+                    let band = ((y - stand::TOP) / stand::BAND) as usize;
+                    outline[band] = Some(outline[band].map_or((x, x), |(a, b)| (a.min(x), b.max(x))));
+                }
+            }
+        }
+        assert_eq!(outline.map(|band| band.expect("une bande")), stand::TURNED_OUTLINE);
+        let hip = stand::hip(t).0;
+        for cell in &stand_t {
+            let solid: Vec<u32> = (0..w).filter(|&x| alpha(cell, x, stand::HIP.1 as u32) > 96).collect();
+            let middle = (solid[0] + solid.last().unwrap()) as f32 / 2.0;
+            assert!((middle - hip).abs() <= 0.5, "sa hanche : {middle} contre {hip}");
+        }
+        let feet = capri_core::AlphaMask::from_rgba(w, sheets::CELL_HEIGHT, &stand_t[0], 96, 0).feet();
+        assert!((feet.x * w as f32 - Aspect::Turned.x(stand::FEET.0, w)).abs() <= 0.5, "ses pieds");
+        // ses yeux et ses cheveux debout : le miroir exact
+        let stand_green = |p: &[u8]| p[3] > 200 && p[1] > 150 && p[0] < 110 && p[2] < 160;
+        let mut eyes: Option<((u32, u32), (u32, u32))> = None;
+        let mut hair = None;
+        stand_t.extend(blink_t.iter().cloned());
+        for cell in &stand_t {
+            for y in 95..130 {
+                for x in 20..100 {
+                    let at = ((y * w + x) * 4) as usize;
+                    if stand_green(&cell[at..at + 4]) {
+                        eyes = Some(eyes.map_or(((x, y), (x, y)), |((a, b), (c, d))| {
+                            ((a.min(x), b.min(y)), (c.max(x), d.max(y)))
+                        }));
+                    }
+                }
+            }
+            hair = hair_box(hair, cell, w, stand::EYES.0.1, w);
+        }
+        let ((s0, sy0), (s1, sy1)) = stand::EYES;
+        let (m0, m1) = Aspect::Turned.columns((s0, s1), w);
+        assert_eq!(eyes, Some(((m0, sy0), (m1, sy1))), "ses yeux debout");
+        let ((h0, hy0), (h1, hy1)) = stand::HAIR;
+        let (m0, m1) = Aspect::Turned.columns((h0, h1), w);
+        assert_eq!(hair, Some(((m0, hy0), (m1, hy1))), "ses cheveux debout");
+
+        // allongée : ses yeux et ses cheveux, le miroir exact ; le plus fermé de son clignement tourné
+        let w = lie::NARROW;
+        let mut loops = Vec::new();
+        for strip in [lie::Strip::Lie, lie::Strip::LieBlink, lie::Strip::LieTalk] {
+            loops.extend(cells(lie::DIR, strip.file(), w, t));
+        }
+        let ((l0, ly0), (l1, ly1)) = lie::EYES;
+        let (m0, m1) = Aspect::Turned.columns((l0, l1), w);
+        let (mut eyes, mut hair) = (None, None);
+        let hip = Aspect::Turned.x(lie::HIP, w) as u32;
+        for pixels in &loops {
+            eyes = eye_box(eyes, pixels, w, (m0 - 10..m1 + 10, 70..110));
+            // ses cheveux : au-dessus de ses yeux, à droite de sa hanche tournée
+            let mut flipped = mirrored(pixels, w);
+            hair = hair_box(hair, &flipped, w, ly0, w - hip);
+            flipped.clear();
+        }
+        assert_eq!(eyes, Some(((m0, ly0), (m1, ly1))), "ses yeux allongée");
+        assert_eq!(hair, Some(lie::HAIR), "ses cheveux allongée, retournés");
+        let blink = cells(lie::DIR, lie::Strip::LieBlink.file(), w, t);
+        closest_of(&blink, w, ((m0, ly0), (m1, ly1)), lie::TURNED_CLOSEST)
+            .unwrap_or_else(|what| panic!("son clignement allongée tourné : {what}"));
+        let _ = TURNED_MARGIN;
+    }
+
     /// Combien de pixels changent d'un dessin à l'autre (une composante RGBA qui diffère).
     fn changed(a: &[u8], b: &[u8]) -> usize {
         a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0).filter(|(p, q)| p != q).count()
@@ -1102,6 +1600,7 @@ mod tests {
         caress: Option<u64>,
         from: u64,
         to: u64,
+        aspect: capri_core::sheets::Aspect,
     ) -> Vec<capri_core::look::Drawing> {
         use capri_core::look::{LieMasks, Look, Moves, PerchMasks, Wants, Wardrobe};
         use capri_core::perch::{Perch, Spot};
@@ -1125,13 +1624,33 @@ mod tests {
             narrow: full(lie::NARROW, lie::CELL_HEIGHT),
             wide: full(lie::WIDE, lie::CELL_HEIGHT),
         }));
+        // son côté tourné (le lot 7) : ses planches tournées là, et posée à droite de l'écran
+        let turned = aspect == capri_core::sheets::Aspect::Turned;
+        if turned {
+            look.offer_turned(capri_core::look::Turns { stand: false, perch: true, lie: true });
+            look.dress_perch(
+                aspect,
+                Some(PerchMasks {
+                    narrow: full(sheets::NARROW, sheets::CELL_HEIGHT),
+                    wide: full(sheets::WIDE, sheets::CELL_HEIGHT),
+                }),
+            );
+            look.dress_lying_on(
+                aspect,
+                Some(LieMasks {
+                    narrow: full(lie::NARROW, lie::CELL_HEIGHT),
+                    wide: full(lie::WIDE, lie::CELL_HEIGHT),
+                }),
+            );
+        }
+        let x = if turned { 2000.0 } else { 1000.0 };
         let screen = Rect::new(Vec2::ZERO, Vec2::new(3024.0, 1964.0));
         let mut c = Capri::new(look.standing_size(), screen, Vec2::new(1000.0, 800.0));
         c.set_feet(look.standing_feet());
         c.step(0.0, 0);
         c.land(Perch {
-            spot: Spot { window: 7, along: 400.0, left: 600.0, width: 1600.0 },
-            feet: Vec2::new(1000.0, 1200.0),
+            spot: Spot { window: 7, along: x - 600.0, left: 600.0, width: 1600.0 },
+            feet: Vec2::new(x, 1200.0),
         });
         let at = |look: &mut Look, c: &mut Capri, frame: u64| {
             c.step(0.0, frame);
@@ -1172,70 +1691,99 @@ mod tests {
         {
             return;
         }
-        let perch = perch::load_from(&dir).expect("les vraies planches");
-        let lie_strip =
-            |strip: lie::Strip| image::open(dir.join(lie::DIR).join(strip.file())).unwrap().into_rgba8();
-        let lies: Vec<(lie::Strip, image::RgbaImage)> =
-            [lie::Strip::Lie, lie::Strip::LieBlink, lie::Strip::LieTalk].map(|s| (s, lie_strip(s))).into();
-        let pixels = |drawing: Drawing| -> Vec<u8> {
-            match drawing {
-                Drawing::Perch(cell) => {
-                    sheets::cell_pixels(cell.strip, &perch.get(cell.strip).rgba, cell.index).unwrap()
+        use capri_core::sheets::Aspect;
+        for aspect in Aspect::ALL {
+            // les cases de ses planches de ce côté, comme `on_demand` (ou le lancement) les lit
+            let strips = [Strip::Perch, Strip::PerchBlink, Strip::PerchTalk, Strip::PerchGlitch];
+            let Some(perches) = strips
+                .iter()
+                .map(|&strip| {
+                    sided_cells(&dir, sheets::DIR, strip.file(), strip.cell().0, aspect).map(|c| (strip, c))
+                })
+                .collect::<Option<Vec<_>>>()
+            else {
+                continue;
+            };
+            let lie_strips =
+                [lie::Strip::Lie, lie::Strip::LieBlink, lie::Strip::LieTalk, lie::Strip::LieGlitch];
+            let Some(lies) = lie_strips
+                .iter()
+                .map(|&strip| {
+                    sided_cells(&dir, lie::DIR, strip.file(), strip.cell().0, aspect).map(|c| (strip, c))
+                })
+                .collect::<Option<Vec<_>>>()
+            else {
+                continue;
+            };
+            let pixels = |drawing: Drawing| -> Vec<u8> {
+                match drawing {
+                    Drawing::Perch(cell) => {
+                        let (_, cells) =
+                            perches.iter().find(|(strip, _)| *strip == cell.strip).expect("sa planche");
+                        cells[cell.index as usize].clone()
+                    }
+                    Drawing::Lie(cell) => {
+                        let (_, cells) =
+                            lies.iter().find(|(strip, _)| *strip == cell.strip).expect("sa planche");
+                        cells[cell.index as usize].clone()
+                    }
+                    other => panic!("{other:?}"),
                 }
-                Drawing::Lie(cell) => {
-                    let (_, image) = lies.iter().find(|(strip, _)| *strip == cell.strip).expect("sa planche");
-                    let (w, h) = cell.strip.cell();
-                    image::imageops::crop_imm(image, cell.index * w, 0, w, h).to_image().into_raw()
+            };
+            let open = |drawing: Drawing| match drawing {
+                Drawing::Perch(cell) if cell.strip == Strip::PerchBlink => cell.index == 0 || cell.index == 7,
+                Drawing::Lie(cell) if cell.strip == lie::Strip::LieBlink => {
+                    cell.index == 0 || cell.index == 7
                 }
-                other => panic!("{other:?}"),
-            }
-        };
-        let open = |drawing: Drawing| match drawing {
-            Drawing::Perch(cell) if cell.strip == Strip::PerchBlink => cell.index == 0 || cell.index == 7,
-            Drawing::Lie(cell) if cell.strip == lie::Strip::LieBlink => cell.index == 0 || cell.index == 7,
-            _ => true,
-        };
-        let biggest = |drawings: &[Drawing]| {
-            drawings
-                .windows(2)
-                .filter(|pair| pair[0] != pair[1])
-                .map(|pair| changed(&pixels(pair[0]), &pixels(pair[1])))
-                .max()
-                .unwrap_or(0)
-        };
-        for (lying, name) in [(false, "assise"), (true, "allongée")] {
-            // (à partir d'une image qui suit déjà sa boucle, la caresse à l'image 0 comprise)
-            let start = 200;
-            let ordinary = biggest(&seated_drawings(lying, None, start, start + 8 * 60));
-            let mut worst = (0, 0);
-            for offset in 0..60 {
-                let drawings =
-                    seated_drawings(lying, Some(start + offset), start - 1, start + offset + 3 * 60);
-                // de l'image d'avant la caresse : le passage de sa boucle à ses yeux fermés compris
-                let most = biggest(&drawings[offset as usize..]);
-                if most > worst.0 {
-                    worst = (most, offset);
-                }
-                // jamais fermés, ouverts une ou deux images, puis fermés de nouveau
-                let shut = |d: Drawing| !open(d);
-                for (i, w) in drawings.windows(3).enumerate() {
-                    let reopened = shut(w[0]) && !shut(w[1]) && shut(w[2]);
-                    assert!(
-                        !reopened,
-                        "{name}, caressée à {offset} : ses yeux rouverts une image à {}",
-                        i + 1
+                _ => true,
+            };
+            let biggest = |drawings: &[Drawing]| {
+                drawings
+                    .windows(2)
+                    .filter(|pair| pair[0] != pair[1])
+                    .map(|pair| changed(&pixels(pair[0]), &pixels(pair[1])))
+                    .max()
+                    .unwrap_or(0)
+            };
+            for (lying, name) in [(false, "assise"), (true, "allongée")] {
+                // (à partir d'une image qui suit déjà sa boucle, la caresse à l'image 0 comprise)
+                let start = 200;
+                let ordinary = biggest(&seated_drawings(lying, None, start, start + 8 * 60, aspect));
+                let mut worst = (0, 0);
+                for offset in 0..60 {
+                    let drawings = seated_drawings(
+                        lying,
+                        Some(start + offset),
+                        start - 1,
+                        start + offset + 3 * 60,
+                        aspect,
                     );
+                    // de l'image d'avant la caresse : le passage de sa boucle à ses yeux fermés compris
+                    let most = biggest(&drawings[offset as usize..]);
+                    if most > worst.0 {
+                        worst = (most, offset);
+                    }
+                    // jamais fermés, ouverts une ou deux images, puis fermés de nouveau
+                    let shut = |d: Drawing| !open(d);
+                    for (i, w) in drawings.windows(3).enumerate() {
+                        let reopened = shut(w[0]) && !shut(w[1]) && shut(w[2]);
+                        assert!(
+                            !reopened,
+                            "{name} ({aspect:?}), caressée à {offset} : ses yeux rouverts une image à {}",
+                            i + 1
+                        );
+                    }
                 }
+                println!(
+                    "{name} ({aspect:?}) : écart ordinaire le plus grand {ordinary} pixels, caressée {} (à l'image {} de sa boucle)",
+                    worst.0, worst.1
+                );
+                assert!(
+                    worst.0 as f64 <= ordinary as f64 * JUMP_MARGIN,
+                    "{name} ({aspect:?}) : {} contre {ordinary}",
+                    worst.0
+                );
             }
-            println!(
-                "{name} : écart ordinaire le plus grand {ordinary} pixels, caressée {} (à l'image {} de sa boucle)",
-                worst.0, worst.1
-            );
-            assert!(
-                worst.0 as f64 <= ordinary as f64 * JUMP_MARGIN,
-                "{name} : {} contre {ordinary}",
-                worst.0
-            );
         }
     }
 
@@ -1323,7 +1871,7 @@ mod tests {
         #[test]
         fn the_app_bundle_carries_exactly_the_images_the_code_reads() {
             use capri_core::intro;
-            use capri_core::sheets::{self, lie, life, stand};
+            use capri_core::sheets::{self, Aspect, lie, life, stand};
 
             let script = include_str!("../../../tools/bundle-macos.sh");
             let mut listed: Vec<&str> = script
@@ -1340,6 +1888,19 @@ mod tests {
             read.extend(life::Strip::ALL.iter().map(|strip| format!("{}/{}", life::DIR, strip.file())));
             read.extend(lie::Strip::ALL.iter().map(|strip| format!("{}/{}", lie::DIR, strip.file())));
             read.extend(intro::FILM.files.iter().map(|file| format!("{}/{}", intro::FILM.dir, file)));
+            // son côté tourné (le lot 7) : les planches `_flipped` de ses poses, chacune lue par
+            // `on_demand` (debout, sans bouche : il n'y en a pas de tournée)
+            use crate::on_demand::Kind;
+            let turned = Aspect::Turned;
+            for &strip in super::super::sides::Standing::strips() {
+                read.push(turned.file(&super::super::sides::Standing::file(strip)));
+            }
+            for &strip in super::super::sides::Perching::strips() {
+                read.push(turned.file(&super::super::sides::Perching::file(strip)));
+            }
+            for &strip in super::super::rest::Lying::strips() {
+                read.push(turned.file(&super::super::rest::Lying::file(strip)));
+            }
             listed.sort_unstable();
             read.sort_unstable();
             read.dedup();

@@ -49,21 +49,37 @@
 //! 372 × 250 px, chacun de leurs dessins, son sommeil un sur trois, son clignement, son éclat, son
 //! départ ; 40,9 Mo quand ses boucles éveillées n'en montraient qu'un sur deux) ; endormie debout :
 //! 11,1 Mo (son sommeil et son réveil, de 240 px).
+//!
+//! **Ses deux côtés** (le lot 7, `capri_core::sheets::Aspect`) : ses planches tournées sont les planches
+//! `_flipped` de son artiste, chacune de leurs cases retournée en les chargeant (`on_demand`) : la
+//! carte graphique reçoit son vrai dessin tourné, sur les mêmes cases que l'ordinaire, et rien ne change
+//! au rendu (le rendu de son côté ordinaire est exactement celui d'avant). Chaque dessin dit son côté
+//! (`Picture::aspect`), et se lit dans la texture de ce côté. **Jamais ses deux côtés d'une pose lourde
+//! à demeure sur la carte graphique** : assise et allongée, seul le côté qu'elle veut
+//! (`Look::side_wants`) est gardé ; l'autre est lâché `on_demand::KEEP` après qu'elle n'en veut plus
+//! (ses planches assises ordinaires aussi, confiées au lancement : elles se rechargent à la demande).
+//! Debout, ses deux côtés restent : son côté tourné (sa boucle et ses deux clignements, sans bouche),
+//! 13,5 Mo, se charge hors du thread principal juste après le lancement, et elle ne se tourne debout
+//! qu'une fois chargé. Mesuré le 2 décembre 2026 (`portraits::sides_weighed_for_real`) : 122,2 Mo au
+//! lancement, 135,7 une fois sa pose debout tournée là (au repos, debout ou assise, de l'un ou l'autre
+//! côté), 210,6 pendant au plus `on_demand::KEEP` quand ses deux côtés assis sont là, 200,5 allongée
+//! tournée.
 
 use std::path::PathBuf;
 use std::time::Instant;
 
 use capri_core::Rect;
 use capri_core::intro::act;
-use capri_core::look::{Drawing, Lean, Look, Moves, Picture, Wants, Wardrobe};
+use capri_core::look::{Drawing, Lean, Look, Moves, Picture, Turns, Wants, Wardrobe};
 use capri_core::perch::Side;
-use capri_core::sheets::{self, Shown, lie, life, stand};
+use capri_core::sheets::{self, Aspect, Shown, lie, life, stand};
 use capri_render::{Crop, GHOST, ImageId, Keep, RenderError, SpriteDraw, SpriteImage, Tint, Turn};
 
 use crate::assets::Sprite;
 use crate::assets::life::LifeSheets;
 use crate::assets::perch::PerchSheets;
 use crate::assets::rest::{Lying, Napping};
+use crate::assets::sides::{Perching, Standing, Turned};
 use crate::assets::stand::StandSheets;
 use crate::intro_view::{Canvas, Part, glitch_layers};
 use crate::on_demand::{Change, OnDemand};
@@ -76,18 +92,31 @@ struct Images {
     cutout: ImageId,
     /// La taille de son dessin d'avant, en pixels.
     cutout_size: (u32, u32),
+    /// Sa pose debout, de son côté ordinaire.
     stand: Vec<(stand::Strip, ImageId)>,
-    perch: Vec<(sheets::Strip, ImageId)>,
     life: Vec<(life::Strip, ImageId)>,
 }
 
 pub struct Figure {
     pub look: Look,
     images: Images,
-    /// Sa pose allongée, chargée à la demande.
-    lying: OnDemand<Lying>,
+    /// Ses planches chargées à la demande.
+    sheets: Demands,
+}
+
+/// Ses planches chargées à la demande, et ce qui les relie à son dessin ([`Demands::sync`]) : à part
+/// de [`Figure`] (générique sur ce qui désigne une image) pour l'essayer sans carte graphique.
+pub struct Demands<Id: Copy = ImageId> {
+    /// Sa pose debout, de son côté tourné, chargée juste après le lancement et gardée (si elle se
+    /// tourne debout : `look::STANDS_TURNED`).
+    stand_turned: OnDemand<Standing, Id>,
+    /// Sa pose assise, de chaque côté (rangées par `Aspect::index`) : l'ordinaire confiée au lancement,
+    /// lâchées et rechargées à la demande.
+    perch: [OnDemand<Perching, Id>; 2],
+    /// Sa pose allongée, de chaque côté, chargée à la demande.
+    lying: [OnDemand<Lying, Id>; 2],
     /// Son sommeil et son réveil debout, chargés à la demande.
-    napping: OnDemand<Napping>,
+    napping: OnDemand<Napping, Id>,
 }
 
 /// Où sont ses planches de repos (le dossier des images, d'après leurs en-têtes lus au lancement :
@@ -129,8 +158,9 @@ impl Figure {
         let cutout = upload(SpriteImage { width: sprite.width, height: sprite.height, rgba: &sprite.rgba })?;
         let mut moves = Moves::default();
         let cutout_size = (sprite.width, sprite.height);
-        let mut images =
-            Images { cutout, cutout_size, stand: Vec::new(), perch: Vec::new(), life: Vec::new() };
+        let mut images = Images { cutout, cutout_size, stand: Vec::new(), life: Vec::new() };
+        let mut perch_ids: Vec<(sheets::Strip, ImageId)> = Vec::new();
+        let perch_dir = perch.as_ref().map(|sheets| sheets.dir().to_owned());
 
         // sa pose debout : les trois ensemble, puis sa variante, à part
         let stand_mask = stand.and_then(|sheets| {
@@ -169,7 +199,7 @@ impl Figure {
                 upload_shown(&mut upload, sheets::shown(strip), &sheets.get(strip).rgba).map(|id| (strip, id))
             });
             match ids.collect::<Result<Vec<_>, _>>() {
-                Ok(ids) => images.perch = ids,
+                Ok(ids) => perch_ids = ids,
                 Err(err) => {
                     log::warn!("pose assise : la carte graphique la refuse ({err}), elle reste debout");
                     return None;
@@ -179,7 +209,7 @@ impl Figure {
                 let Some(grid) = sheets.extra(strip) else { continue };
                 match upload_shown(&mut upload, sheets::shown(strip), &grid.rgba) {
                     Ok(id) => {
-                        images.perch.push((strip, id));
+                        perch_ids.push((strip, id));
                         match strip {
                             sheets::Strip::PerchGlitch => moves.perch_glitch = true,
                             _ => moves.perch_blink_glitch = true,
@@ -237,14 +267,49 @@ impl Figure {
                 }
             }
         }
+        // sa pose assise ordinaire, confiée : lâchée quand elle n'en veut plus, et rechargée de là
+        let ordinary_perch = match (perch_masks.is_some(), perch_dir) {
+            (true, Some(dir)) => {
+                let strips = perch_ids.iter().map(|&(strip, _)| strip).collect();
+                OnDemand::ready(dir, Aspect::Ordinary, strips, perch_ids)
+            }
+            _ => OnDemand::new(None),
+        };
         let wardrobe =
             Wardrobe { cutout: sprite.mask, stand: stand_mask, perch: perch_masks, life: life_mask, moves };
         Ok(Self {
             look: Look::new(wardrobe, height),
             images,
-            lying: OnDemand::new(None),
-            napping: OnDemand::new(None),
+            sheets: Demands {
+                stand_turned: OnDemand::new(None),
+                perch: [ordinary_perch, OnDemand::new(None)],
+                lying: [OnDemand::new(None), OnDemand::new(None)],
+                napping: OnDemand::new(None),
+            },
         })
+    }
+
+    /// Ses planches tournées, là où elles sont (rien n'est lu ici) : elle pourra se tourner dans ces
+    /// poses, une fois leurs planches chargées. Sans elles, elle ne s'y tourne jamais.
+    pub fn offer_turned(&mut self, turned: Turned) {
+        self.look.offer_turned(Turns {
+            stand: turned.stand.is_some(),
+            perch: turned.perch.is_some(),
+            lie: turned.lying.is_some(),
+        });
+        let turns = self.look.turns();
+        let sided = |found: Option<(std::path::PathBuf, Vec<_>)>| match found {
+            Some((dir, strips)) => OnDemand::sided(Some(dir), Aspect::Turned, strips),
+            None => OnDemand::new(None),
+        };
+        self.sheets.stand_turned = match turned.stand.filter(|_| turns.stand) {
+            Some((dir, strips)) => OnDemand::sided(Some(dir), Aspect::Turned, strips),
+            None => OnDemand::new(None),
+        };
+        self.sheets.perch[1] = sided(turned.perch.filter(|_| turns.perch));
+        let lying = turned.lying.filter(|_| turns.lie);
+        self.sheets.lying[1] =
+            OnDemand::sided(lying, Aspect::Turned, <Lying as crate::on_demand::Kind>::strips().to_vec());
     }
 
     /// Ses planches de repos, là où elles sont (rien n'est lu ici) : elle pourra s'allonger
@@ -253,34 +318,21 @@ impl Figure {
     pub fn offer_rests(&mut self, rests: Rests) {
         self.look.offer(Wants { lying: rests.lying.is_some(), sleeping: rests.sleeping.is_some() });
         let offered = self.look.offered();
-        self.lying = OnDemand::new(rests.lying.filter(|_| offered.lying));
-        self.napping = OnDemand::new(rests.sleeping.filter(|_| offered.sleeping));
+        self.sheets.lying[0] = OnDemand::new(rests.lying.filter(|_| offered.lying));
+        self.sheets.napping = OnDemand::new(rests.sleeping.filter(|_| offered.sleeping));
     }
 
     /// Un pas de ses planches de repos, à l'instant `now` : celles que son dessin veut sont
     /// chargées (hors du thread principal) et confiées à `gpu` à mesure qu'elles arrivent, puis
     /// données à son dessin ; celles qu'il ne veut plus depuis une minute, lâchées et reprises. Un
     /// chargement qui échoue : elle s'en passe jusqu'à son prochain lancement. Ne bloque jamais.
+    ///
+    /// De même ses planches de chaque côté (le lot 7) : sa pose debout tournée, voulue toujours ; sa
+    /// pose assise et sa pose allongée, du côté qu'elle veut ([`Look::side_wants`]), l'autre lâchée un
+    /// moment après. Un jeu tourné qui ne se charge pas : elle ne se tourne plus dans cette pose. Le
+    /// journal dit aussi le côté qu'elle vient de prendre, en mots.
     pub fn sync_rests(&mut self, gpu: &mut impl Canvas<Id = ImageId>, now: Instant) {
-        let wants = self.look.wants();
-        match self.lying.step(wants.lying, now, gpu) {
-            Change::Nothing => {}
-            Change::Dressed(masks) => self.look.dress_lying(Some(masks)),
-            Change::Undressed => self.look.dress_lying(None),
-            Change::Failed => {
-                self.look.dress_lying(None);
-                self.look.offer(Wants { lying: false, ..self.look.offered() });
-            }
-        }
-        match self.napping.step(wants.sleeping, now, gpu) {
-            Change::Nothing => {}
-            Change::Dressed(masks) => self.look.dress_sleeping(Some(masks)),
-            Change::Undressed => self.look.dress_sleeping(None),
-            Change::Failed => {
-                self.look.dress_sleeping(None);
-                self.look.offer(Wants { sleeping: false, ..self.look.offered() });
-            }
-        }
+        self.sheets.sync(&mut self.look, gpu, now);
     }
 
     /// Ce qu'il faut dessiner pour `picture`, dans l'ordre : elle, puis sa bouche par-dessus ;
@@ -297,22 +349,77 @@ impl Figure {
     /// Ce qu'il faut dessiner pour `picture`, sans son glitch.
     fn plain_layers(&self, picture: &Picture, screen: Rect) -> Vec<(ImageId, SpriteDraw)> {
         draw_layers(picture, screen, self.images.cutout, |source| match source {
-            Source::Stand(strip) => image_of(&self.images.stand, strip),
-            Source::Perch(strip) => image_of(&self.images.perch, strip),
+            Source::Stand(strip, Aspect::Ordinary) => image_of(&self.images.stand, strip),
+            Source::Stand(strip, Aspect::Turned) => self.sheets.stand_turned.image(strip),
+            Source::Perch(strip, aspect) => self.sheets.perch[aspect.index()].image(strip),
             // son sommeil et son réveil debout : chargés à la demande
-            Source::Life(strip) => image_of(&self.images.life, strip).or_else(|| self.napping.image(strip)),
-            Source::Lie(strip) => self.lying.image(strip),
+            Source::Life(strip) => {
+                image_of(&self.images.life, strip).or_else(|| self.sheets.napping.image(strip))
+            }
+            Source::Lie(strip, aspect) => self.sheets.lying[aspect.index()].image(strip),
         })
     }
 }
 
-/// Une planche dont une image a pu être confiée à la carte graphique.
+impl<Id: Copy> Demands<Id> {
+    /// Un pas de ses planches chargées à la demande, à l'instant `now`, confiées à `gpu` : celles que son
+    /// dessin `look` veut (`Look::wants`, `Look::side_wants`) sont chargées et lui sont données, celles
+    /// qu'il ne veut plus depuis `on_demand::KEEP`, lâchées et reprises. Voir [`Figure::sync_rests`].
+    pub fn sync(&mut self, look: &mut Look, gpu: &mut impl Canvas<Id = Id>, now: Instant) {
+        let wants = look.wants();
+        let sides = look.side_wants();
+        for aspect in Aspect::ALL {
+            match self.lying[aspect.index()].step(sides.lie[aspect.index()], now, gpu) {
+                Change::Nothing => {}
+                Change::Dressed(masks) => look.dress_lying_on(aspect, Some(masks)),
+                Change::Undressed => look.dress_lying_on(aspect, None),
+                Change::Failed => {
+                    look.dress_lying_on(aspect, None);
+                    match aspect {
+                        Aspect::Ordinary => look.offer(Wants { lying: false, ..look.offered() }),
+                        Aspect::Turned => look.offer_turned(Turns { lie: false, ..look.turns() }),
+                    }
+                }
+            }
+        }
+        match self.stand_turned.step(sides.stand[1], now, gpu) {
+            Change::Nothing => {}
+            Change::Dressed(mask) => look.dress_stand_turned(Some(mask)),
+            Change::Undressed => look.dress_stand_turned(None),
+            Change::Failed => look.offer_turned(Turns { stand: false, ..look.turns() }),
+        }
+        for aspect in Aspect::ALL {
+            match self.perch[aspect.index()].step(sides.perch[aspect.index()], now, gpu) {
+                Change::Nothing => {}
+                Change::Dressed(masks) => look.dress_perch(aspect, Some(masks)),
+                Change::Undressed => look.dress_perch(aspect, None),
+                // un échec : ce jeu n'existe plus pour elle ; elle s'assoit de l'autre côté
+                Change::Failed => look.lose_perch(aspect),
+            }
+        }
+        if let Some(change) = look.take_side_change() {
+            log::info!("côté : {}", change.describe());
+        }
+        match self.napping.step(wants.sleeping, now, gpu) {
+            Change::Nothing => {}
+            Change::Dressed(masks) => look.dress_sleeping(Some(masks)),
+            Change::Undressed => look.dress_sleeping(None),
+            Change::Failed => {
+                look.dress_sleeping(None);
+                look.offer(Wants { sleeping: false, ..look.offered() });
+            }
+        }
+    }
+}
+
+/// Une planche dont une image a pu être confiée à la carte graphique : de son côté ordinaire, ou de son
+/// côté tourné (sa planche `_flipped`, retournée en la chargeant). Ses planches de vie n'ont qu'un côté.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Source {
-    Stand(stand::Strip),
-    Perch(sheets::Strip),
+    Stand(stand::Strip, Aspect),
+    Perch(sheets::Strip, Aspect),
     Life(life::Strip),
-    Lie(lie::Strip),
+    Lie(lie::Strip, Aspect),
 }
 
 /// Ce qu'il faut dessiner pour `picture`, sans son glitch, dans l'ordre : son dessin, puis sa bouche
@@ -354,12 +461,15 @@ fn draw_layers<Id: Copy>(
             },
         )]
     };
-    let stand_cell = |cell: stand::Cell| {
-        let id = image(Source::Stand(cell.strip))?;
+    // de son côté ; sa bouche, toujours de l'ordinaire (il n'y en a pas d'autre, et `look` ne la pose
+    // que sur sa boucle ordinaire)
+    let aspect = picture.aspect;
+    let stand_cell = |cell: stand::Cell, aspect: Aspect| {
+        let id = image(Source::Stand(cell.strip, aspect))?;
         Some((id, SpriteDraw { crop: stand_crop(cell)?, ..plain }))
     };
     let perch_cell = |cell: sheets::Cell| {
-        let id = image(Source::Perch(cell.strip))?;
+        let id = image(Source::Perch(cell.strip, aspect))?;
         Some(vec![(id, SpriteDraw { crop: perch_crop(cell)?, ..plain })])
     };
     let life_cell = |cell: life::Cell| {
@@ -368,15 +478,17 @@ fn draw_layers<Id: Copy>(
     };
     match picture.drawing {
         Drawing::Cutout => old(),
-        Drawing::Stand(cell) => match stand_cell(cell) {
-            Some(body) => std::iter::once(body).chain(picture.mouth.and_then(stand_cell)).collect(),
+        Drawing::Stand(cell) => match stand_cell(cell, aspect) {
+            Some(body) => std::iter::once(body)
+                .chain(picture.mouth.and_then(|mouth| stand_cell(mouth, Aspect::Ordinary)))
+                .collect(),
             None => old(),
         },
         Drawing::Perch(cell) => perch_cell(cell).unwrap_or_else(old),
         // sa pose allongée, chargée à la demande : `look` ne la dessine que confiée ; par prudence,
         // rien plutôt que son dessin d'avant déformé à sa taille
         Drawing::Lie(cell) => {
-            let drawn = image(Source::Lie(cell.strip)).zip(lie_crop(cell));
+            let drawn = image(Source::Lie(cell.strip, aspect)).zip(lie_crop(cell));
             drawn.map(|(id, crop)| (id, SpriteDraw { crop, ..plain })).into_iter().collect()
         }
         // sans ces images, `look` ne dessine jamais ses planches de vie ; par prudence, rien plutôt
@@ -715,6 +827,7 @@ mod tests {
             // sans glitch : exactement ce qui se dessine d'habitude, sa bouche comprise
             let picture = Picture {
                 drawing,
+                aspect: capri_core::sheets::Aspect::Ordinary,
                 rect,
                 mouth: None,
                 boil_seed: 3,
@@ -845,6 +958,7 @@ mod tests {
                 SpriteDraw { turn, keep, ..plain_draw(rect, Crop::pixels((0, 0), (16, 16), part.texture)) };
             let picture = Picture {
                 drawing,
+                aspect: capri_core::sheets::Aspect::Ordinary,
                 rect,
                 mouth: None,
                 boil_seed: 3,
@@ -930,6 +1044,7 @@ mod tests {
                 };
                 let picture = Picture {
                     drawing,
+                    aspect: capri_core::sheets::Aspect::Ordinary,
                     rect,
                     mouth: None,
                     boil_seed: 3,
@@ -963,6 +1078,7 @@ mod tests {
 
         let plain = Picture {
             drawing: Drawing::Cutout,
+            aspect: capri_core::sheets::Aspect::Ordinary,
             rect: Rect::new(Vec2::ZERO, Vec2::new(10.0, 10.0)),
             mouth: None,
             boil_seed: 0,
@@ -995,6 +1111,7 @@ mod tests {
         let rect = Rect::new(Vec2::new(1000.0, 400.0), Vec2::new(181.0, 600.0));
         let upright = Picture {
             drawing: Drawing::Stand(stand::Cell { strip: stand::Strip::Stand, index: 12 }),
+            aspect: capri_core::sheets::Aspect::Ordinary,
             rect,
             mouth: Some(stand::Cell { strip: stand::Strip::StandMouth, index: 2 }),
             boil_seed: 0,
@@ -1047,6 +1164,7 @@ mod tests {
         let rect = Rect::new(Vec2::new(1000.0, 400.0), Vec2::new(181.0, 600.0));
         let upright = Picture {
             drawing: Drawing::Stand(stand::Cell { strip: stand::Strip::Stand, index: 12 }),
+            aspect: capri_core::sheets::Aspect::Ordinary,
             rect,
             mouth: Some(stand::Cell { strip: stand::Strip::StandMouth, index: 2 }),
             boil_seed: 0,
@@ -1061,10 +1179,10 @@ mod tests {
         // chaque planche a son image (numérotée), son dessin d'avant la sienne
         let image = |source: Source| {
             Some(match source {
-                Source::Stand(_) => 1u32,
-                Source::Perch(_) => 2,
+                Source::Stand(..) => 1u32,
+                Source::Perch(..) => 2,
                 Source::Life(_) => 3,
-                Source::Lie(_) => 4,
+                Source::Lie(..) => 4,
             })
         };
         let cell = |strip| Drawing::Life(life::Cell { strip, index: 3 });
@@ -1115,5 +1233,194 @@ mod tests {
             assert!(keep.min[1] <= -1e9 && keep.max[1] >= 1e9, "toute la hauteur");
         }
         assert_eq!(leaning(None), (Turn::NONE, Keep::ALL), "droite et entière");
+    }
+
+    /// Le lot 7 : chaque dessin se lit dans la texture de son côté, à la même place de sa grille ; sa
+    /// bouche toujours dans celle de son côté ordinaire ; son dessin d'avant et ses planches de vie,
+    /// d'un seul côté. Rien ne change au dessin de son côté ordinaire.
+    #[test]
+    fn each_drawing_is_read_from_the_texture_of_its_side() {
+        use capri_core::look::{Drawing, Picture};
+        use capri_core::sheets::{self, Aspect, lie, life};
+        use capri_core::{Rect, Vec2};
+
+        use super::{Source, draw_layers};
+
+        let screen = Rect::new(Vec2::ZERO, Vec2::new(3024.0, 1964.0));
+        let rect = Rect::new(Vec2::new(1000.0, 400.0), Vec2::new(181.0, 600.0));
+        // une image par planche et par côté : 1 et 11 debout, 2 et 12 assise, 4 et 14 allongée
+        let image = |source: Source| {
+            Some(match source {
+                Source::Stand(_, aspect) => 1u32 + 10 * aspect.index() as u32,
+                Source::Perch(_, aspect) => 2 + 10 * aspect.index() as u32,
+                Source::Life(_) => 3,
+                Source::Lie(_, aspect) => 4 + 10 * aspect.index() as u32,
+            })
+        };
+        let picture = |drawing: Drawing, aspect: Aspect| Picture {
+            drawing,
+            aspect,
+            rect,
+            mouth: None,
+            boil_seed: 0,
+            ghost: Vec2::ZERO,
+            lean: None,
+            tilt: None,
+            glitch: None,
+            jolt: None,
+        };
+        let stood = Drawing::Stand(stand::Cell { strip: stand::Strip::Stand, index: 12 });
+        let sat = Drawing::Perch(sheets::Cell { strip: sheets::Strip::PerchTalk, index: 40 });
+        let lain = Drawing::Lie(lie::Cell { strip: lie::Strip::LieSleep, index: 9 });
+        for (drawing, base) in [(stood, 1u32), (sat, 2), (lain, 4)] {
+            let ordinary = draw_layers(&picture(drawing, Aspect::Ordinary), screen, 0u32, image);
+            let turned = draw_layers(&picture(drawing, Aspect::Turned), screen, 0u32, image);
+            assert_eq!(ordinary.iter().map(|&(id, _)| id).collect::<Vec<_>>(), [base], "{drawing:?}");
+            assert_eq!(turned.iter().map(|&(id, _)| id).collect::<Vec<_>>(), [base + 10], "{drawing:?}");
+            // la même part de la grille, au même endroit : seule la texture change
+            assert_eq!(ordinary[0].1, turned[0].1, "{drawing:?}");
+        }
+        // sa bouche, jamais tournée (`look` ne la pose que de son côté ordinaire ; par prudence)
+        let talking = Picture {
+            mouth: Some(stand::Cell { strip: stand::Strip::StandMouth, index: 2 }),
+            ..picture(stood, Aspect::Turned)
+        };
+        let layers = draw_layers(&talking, screen, 0u32, image);
+        assert_eq!(layers.iter().map(|&(id, _)| id).collect::<Vec<_>>(), [11, 1]);
+        // ses planches de vie, son dessin d'avant : d'un seul côté
+        let life = Drawing::Life(life::Cell { strip: life::Strip::Grin, index: 3 });
+        assert_eq!(draw_layers(&picture(life, Aspect::Ordinary), screen, 0u32, image)[0].0, 3);
+        assert_eq!(draw_layers(&picture(Drawing::Cutout, Aspect::Ordinary), screen, 0u32, image)[0].0, 0);
+    }
+
+    /// Une fausse carte graphique : des numéros, ce qui est lâché.
+    #[derive(Default)]
+    struct Gpu {
+        made: u32,
+        removed: Vec<u32>,
+    }
+
+    impl crate::intro_view::Canvas for Gpu {
+        type Id = u32;
+        fn create(&mut self, _size: (u32, u32)) -> Result<u32, capri_render::RenderError> {
+            self.made += 1;
+            Ok(1000 + self.made)
+        }
+        fn paint(&mut self, _id: u32, _pixels: &[u8]) -> Result<(), capri_render::RenderError> {
+            Ok(())
+        }
+        fn remove(&mut self, id: u32) {
+            self.removed.push(id);
+        }
+    }
+
+    /// Ce que l'app garde et lâche de ses deux côtés assis (le lot 7, sans carte graphique, le vrai
+    /// chargement à la demande sur des planches d'essai) : tournée au repos, sa pose assise ordinaire,
+    /// confiée au lancement, est lâchée `on_demand::KEEP` après, et son dessin le sait ; rechargée en
+    /// vain (ses fichiers partis), ce jeu n'existe plus pour elle, et elle s'assoit de l'autre côté.
+    #[test]
+    fn the_app_lets_go_of_the_side_she_no_longer_wants_and_a_failed_side_leaves_her_the_other() {
+        use std::time::{Duration, Instant};
+
+        use capri_core::look::{Look, Turns, Wardrobe};
+        use capri_core::perch::{Perch, Spot};
+        use capri_core::sheets::{self, Aspect};
+        use capri_core::{AlphaMask, Capri, Rect, Vec2};
+
+        use super::{Demands, OnDemand};
+
+        // ses planches assises tournées seulement, transparentes, à leur taille
+        let dir = std::env::temp_dir().join(format!("capri-test-cotes-{}", std::process::id()));
+        let folder = dir.join(sheets::DIR);
+        std::fs::create_dir_all(&folder).unwrap();
+        for strip in sheets::Strip::SET {
+            let (w, h) = strip.strip_size();
+            let image = image::RgbaImage::new(w, h);
+            image.save(folder.join(Aspect::Turned.file(strip.file()))).unwrap();
+        }
+        let full = |w: u32, h: u32| AlphaMask::from_rgba(w, h, &vec![255; (w * h * 4) as usize], 96, 0);
+        let masks = || capri_core::look::PerchMasks {
+            narrow: full(sheets::NARROW, sheets::CELL_HEIGHT),
+            wide: full(sheets::WIDE, sheets::CELL_HEIGHT),
+        };
+        let wardrobe = Wardrobe {
+            cutout: full(220, 420),
+            stand: Some(full(stand::CELL_WIDTH, sheets::CELL_HEIGHT)),
+            perch: Some(masks()),
+            life: None,
+            moves: capri_core::look::Moves::default(),
+        };
+        let mut look = Look::new(wardrobe, 600.0);
+        look.offer_turned(Turns { stand: false, perch: true, lie: false });
+        let set = sheets::Strip::SET.to_vec();
+        let given: Vec<(sheets::Strip, u32)> =
+            set.iter().enumerate().map(|(i, &s)| (s, 101 + i as u32)).collect();
+        let mut demands: Demands<u32> = Demands {
+            stand_turned: OnDemand::new(None),
+            perch: [
+                OnDemand::ready(dir.clone(), Aspect::Ordinary, set.clone(), given),
+                OnDemand::sided(Some(dir.clone()), Aspect::Turned, set),
+            ],
+            lying: [OnDemand::new(None), OnDemand::new(None)],
+            napping: OnDemand::new(None),
+        };
+        let mut gpu = Gpu::default();
+        let screen = Rect::new(Vec2::ZERO, Vec2::new(3024.0, 1964.0));
+        let mut c = Capri::new(look.standing_size(), screen, Vec2::new(2500.0, 900.0));
+        c.set_feet(look.standing_feet());
+        let start = Instant::now();
+        let sync_until =
+            |look: &mut Look, demands: &mut Demands<u32>, gpu: &mut Gpu, done: &dyn Fn(&Look) -> bool| {
+                let deadline = Instant::now() + Duration::from_secs(30);
+                while !done(look) {
+                    demands.sync(look, gpu, start);
+                    assert!(Instant::now() < deadline, "rien n'arrive");
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            };
+        // vers la droite : sa pose assise tournée chargée, puis posée tournée
+        look.head_for(2600.0, screen);
+        sync_until(&mut look, &mut demands, &mut gpu, &|look| look.sides_dressed().perch[1]);
+        c.step(0.0, 1);
+        look.update(&mut c, 1, false, false);
+        c.land(Perch {
+            spot: Spot { window: 9, along: 400.0, left: 2000.0, width: 900.0 },
+            feet: Vec2::new(2400.0, 1200.0),
+        });
+        c.step(0.0, 2);
+        look.update(&mut c, 2, false, false);
+        assert_eq!(look.aspect(), Aspect::Turned);
+        // au repos : son côté ordinaire lâché `KEEP` après, et son dessin le sait
+        demands.sync(&mut look, &mut gpu, start);
+        assert!(gpu.removed.is_empty());
+        demands.sync(&mut look, &mut gpu, start + crate::on_demand::KEEP + Duration::from_secs(1));
+        let mut removed = gpu.removed.clone();
+        removed.sort_unstable();
+        assert_eq!(removed, (101..107).collect::<Vec<_>>(), "ses textures ordinaires lâchées");
+        assert_eq!(look.sides_dressed().perch, [false, true], "son dessin le sait");
+        // vers la gauche : son côté ordinaire voulu, rechargé en vain (ses fichiers ne sont pas là)
+        look.head_for(300.0, screen);
+        sync_until(&mut look, &mut demands, &mut gpu, &|look| {
+            !look.side_wants().perch[0] || !look.has_perch()
+        });
+        assert!(look.has_perch(), "son côté tourné lui reste");
+        assert_eq!(look.side_wants().perch, [false, true]);
+        assert_eq!(look.sides_dressed().perch, [false, true]);
+        // posée à gauche : assise, de son côté tourné
+        c.take_off();
+        c.step(0.0, 50);
+        look.update(&mut c, 50, false, false);
+        c.land(Perch {
+            spot: Spot { window: 3, along: 300.0, left: 100.0, width: 900.0 },
+            feet: Vec2::new(400.0, 1200.0),
+        });
+        c.step(0.0, 51);
+        look.update(&mut c, 51, false, false);
+        let sat = look.picture(&c);
+        assert!(
+            matches!(sat.drawing, capri_core::look::Drawing::Perch(_)) && sat.aspect == Aspect::Turned,
+            "{sat:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -94,6 +94,17 @@
 //!   fois, jamais plus d'une fois en vingt secondes, sa réaction finit toujours (ses yeux fermés :
 //!   seulement son clignement, sur son bord), endormie elle dort encore ; une prise pendant un
 //!   va-et-vient réussit toujours ;
+//! - ses deux côtés (le lot 7 ; `random_gestures_with_her_two_sides_never_break_a_rule`, ses planches
+//!   tournées offertes, chargées à la demande comme dans l'app, chacune plus ou moins vite, parfois
+//!   jamais ou en échouant, une pose sans elles une vie sur cinq, ses planches assises ordinaires
+//!   lâchées et rechargées) : son côté ne change qu'en prenant une place (au bout d'un trajet, en se
+//!   posant, lâchée, en apparaissant, au bout d'une marche, venue près du curseur), ou debout au début
+//!   d'une parole (vers son côté ordinaire) ; jamais un dessin d'un côté dont les planches ne sont pas
+//!   là ; tournée, seulement sa pose debout, assise ou allongée (jamais ses planches de vie, son dessin
+//!   d'avant ni ses bandes : aucun miroir d'autre chose qu'une planche tournée), jamais avec sa bouche,
+//!   jamais guettant ; son dessin assis sur son bord de ses deux côtés ; allongée, de son côté, la
+//!   place qu'il lui faut de ce côté-là ; et au repos (ni tenue, ni en chemin), jamais les deux côtés
+//!   de sa pose assise ou allongée voulus à la fois ;
 //! - la même graine donne la même vie.
 //!
 //! Sans écran ni bruit ; une trentaine de secondes en version de débogage (une vingtaine avant son
@@ -109,14 +120,14 @@ use capri_core::intro::glitch::{AWAY, HIT};
 use capri_core::intro::{self, Act, After, End, Entry, Part, Play, Suite};
 use capri_core::look::{
     CARESS_EVERY, Drawing, Gesture, JOLT_EVERY, LONGEST_GESTURE, LieMasks, Look, Moves, NapMasks, PerchMasks,
-    Rest, Unsettled, Wants, Wardrobe, Way,
+    Rest, SideWhy, Turns, Unsettled, Wants, Wardrobe, Way,
 };
 use capri_core::perch::{self, LurkStature, Seen, Stature, Support};
 use capri_core::roam::{
     AVOID, BY_HAND, Busy, Choice, DODGES, Event, FLOOR, Hold, LIE_LONGEST, LIE_LOW, LURK_STAY, Rng, Roamer,
     SEATED, SHY, STANDING, STARTLE, TAME, UP_ASLEEP, WALK_LONGEST, World,
 };
-use capri_core::sheets::{self, lie, life, stand};
+use capri_core::sheets::{self, Aspect, lie, life, stand};
 use capri_core::summon::{self, Answer, COME_EVERY, Calls, Venue};
 use capri_core::{AlphaMask, Capri, Rect, Stance, Vec2};
 
@@ -180,6 +191,11 @@ impl Loader {
         Self { arrival, started: None, ready: false, unwanted: None, failed: false }
     }
 
+    /// Déjà confiées (au lancement : ses planches assises ordinaires), rechargées de même ensuite.
+    fn ready(arrival: Arrival) -> Self {
+        Self { ready: true, ..Self::new(arrival) }
+    }
+
     fn step(&mut self, wanted: bool, step: u64, now: f64) -> Load {
         if self.failed {
             return Load::Nothing;
@@ -214,6 +230,37 @@ impl Loader {
         }
         Load::Nothing
     }
+}
+
+/// Le lot 7 : ses planches de chaque côté, chargées à la demande comme dans l'app
+/// (`Figure::sync_rests`) : sa pose debout tournée, sa pose assise de chaque côté (l'ordinaire déjà là),
+/// sa pose allongée tournée (l'ordinaire : `lying_sheets`).
+struct Sided {
+    stand: Loader,
+    perch: [Loader; 2],
+    lie: Loader,
+}
+
+/// Une place : posée le long de quelle fenêtre et où, guettant, dessinée assise.
+type Place = (Option<(u64, i64)>, bool, bool);
+
+/// Est-elle à une place, à la fin d'un pas : ni tenue, ni lancée, ni en train de tomber (une intro),
+/// ni au moment de son pas (`seen_carried` : lâchée depuis, elle prend sa place au pas suivant), là, ni en marche, ni dans une intro, ni cachée, ni en chemin ; et laquelle (posée sur quelle
+/// fenêtre, guettant, dessinée assise). D'un pas à l'autre à la même place, son côté ne change que
+/// pour parler.
+fn place(look: &Look, capri: &Capri, seen_carried: bool) -> Option<Place> {
+    let still = !seen_carried
+        && matches!(capri.stance(), Stance::Floating | Stance::Perched { .. } | Stance::Lurking { .. });
+    let there = still
+        && look.is_here()
+        && !look.is_walking(capri)
+        && !look.is_performing()
+        && !look.is_gone()
+        && !look.is_traveling();
+    // posée, debout sur son bord le temps que sa pose assise se recharge, puis assise : elle s'y pose
+    // (le long de quelle fenêtre : sa fenêtre qui bouge l'emporte, sans qu'elle change de place)
+    let perched = capri.perched().map(|spot| (spot.window, spot.along.round() as i64));
+    there.then(|| (perched, capri.lurking().is_some(), look.is_seated(capri)))
 }
 
 fn lie_masks() -> LieMasks {
@@ -442,6 +489,14 @@ impl Dice {
 /// Ce que les vies ont exercé, pour s'assurer que l'essai passe bien par chaque chemin.
 #[derive(Debug, Default)]
 struct Tally {
+    /// Le lot 7 : ses changements de côté (en prenant une place, pour parler), des pas dessinée
+    /// tournée (debout, assise, allongée), ses planches assises ordinaires lâchées et rechargées.
+    side_changes: usize,
+    side_talks: usize,
+    turned_standing: usize,
+    turned_seated: usize,
+    turned_lying: usize,
+    ordinary_perch_released: usize,
     to_ledge: usize,
     to_floor: usize,
     stays: usize,
@@ -743,6 +798,7 @@ fn live(
     seed: u64,
     dressed: (bool, bool, bool, u8),
     caresses: bool,
+    sides: Option<bool>,
     tally: &mut Tally,
 ) -> Result<u64, String> {
     let mut dice = Dice(Rng::new(seed.wrapping_mul(0x2545_f491_4f6c_dd1d) ^ 0x5eed));
@@ -758,6 +814,20 @@ fn live(
     };
     let mut lying_sheets = Loader::new(arrival(seed));
     let mut sleeping_sheets = Loader::new(arrival(seed / 9 + 4));
+    // le lot 7 : une vie sur cinq, une pose sans ses planches tournées ; elles arrivent plus ou moins
+    // vite, parfois jamais, ou échouent ; sa pose assise ordinaire, là au lancement, se recharge de
+    // même (parfois jamais, ou en échouant) ; debout, elle se tourne ou non (`STANDS_TURNED`)
+    let mut sided = sides.map(|stands_turned| {
+        look.set_stands_turned(stands_turned);
+        let missing = seed % 5;
+        look.offer_turned(Turns { stand: missing != 1, perch: missing != 2, lie: missing != 3 });
+        Sided {
+            stand: Loader::new(arrival(seed / 3 + 2)),
+            perch: [Loader::ready(arrival(seed / 11 + 7)), Loader::new(arrival(seed / 5 + 5))],
+            lie: Loader::new(arrival(seed / 7 + 3)),
+        }
+    });
+    let sides = sides.is_some();
     let mut steps = 0u64;
     // personne ne s'occupe d'elle pendant tant de pas encore (le temps passe alors vite)
     let mut alone = 0u64;
@@ -937,8 +1007,11 @@ fn live(
         Err(format!("{what} ; derniers gestes : {:?}", &story[story.len().saturating_sub(10)..]))
     };
 
+    // le lot 7 : sa place à la fin du pas précédent
+    let mut last_place: Option<Place> = None;
     for _ in 0..STEPS {
         steps += 1;
+        let told = story.len();
         // le temps passe, par à-coups
         frame += 1 + dice.below(3) as u64;
         if dice.chance(400) {
@@ -1550,7 +1623,10 @@ fn live(
             || matches!(shown, Some(Drawing::Lie(_)));
         let uses_sleeping = matches!(look.rest(), Rest::Asleep { lying: false } | Rest::Waking)
             || matches!(shown, Some(Drawing::Life(cell)) if life::Strip::NAP.contains(&cell.strip));
-        match lying_sheets.step(wants.lying, steps, now) {
+        // de chaque côté (le lot 7) : sa pose allongée de son côté seulement
+        let side_wants = look.side_wants();
+        let uses_lying = uses_lying && (!sides || look.aspect() == Aspect::Ordinary);
+        match lying_sheets.step(if sides { side_wants.lie[0] } else { wants.lying }, steps, now) {
             Load::Nothing => {}
             Load::Dress => look.dress_lying(Some(lie_masks())),
             Load::Undress if uses_lying => {
@@ -1580,9 +1656,75 @@ fn live(
                 look.offer(Wants { sleeping: false, ..look.offered() });
             }
         }
+        if let Some(sided) = sided.as_mut() {
+            let picture = (!look.is_gone()).then(|| look.picture(&capri));
+            let resting_lying = matches!(look.rest(), Rest::Lying | Rest::Asleep { lying: true });
+            let uses = |pose: fn(Drawing) -> bool, aspect: Aspect| {
+                picture.is_some_and(|p| pose(p.drawing) && p.aspect == aspect)
+            };
+            let perch_pose = |drawing: Drawing| matches!(drawing, Drawing::Perch(_));
+            let lie_pose = |drawing: Drawing| matches!(drawing, Drawing::Lie(_));
+            match sided.stand.step(side_wants.stand[1], steps, now) {
+                Load::Nothing => {}
+                Load::Dress => look.dress_stand_turned(Some(full(stand::CELL_WIDTH, sheets::CELL_HEIGHT))),
+                Load::Undress => {
+                    return fail(format!("image {frame} : sa pose debout tournée lâchée"), &story);
+                }
+                Load::Fail => look.offer_turned(Turns { stand: false, ..look.turns() }),
+            }
+            for aspect in Aspect::ALL {
+                let masks = || PerchMasks {
+                    narrow: full(sheets::NARROW, sheets::CELL_HEIGHT),
+                    wide: full(sheets::WIDE, sheets::CELL_HEIGHT),
+                };
+                match sided.perch[aspect.index()].step(side_wants.perch[aspect.index()], steps, now) {
+                    Load::Nothing => {}
+                    Load::Dress => look.dress_perch(aspect, Some(masks())),
+                    Load::Undress if uses(perch_pose, aspect) => {
+                        return fail(
+                            format!(
+                                "image {frame} : sa pose assise {aspect:?} reprise alors qu'elle s'en sert"
+                            ),
+                            &story,
+                        );
+                    }
+                    Load::Undress => {
+                        tally.ordinary_perch_released += usize::from(aspect == Aspect::Ordinary);
+                        look.dress_perch(aspect, None);
+                    }
+                    // un échec : ce jeu n'existe plus pour elle (`Figure::sync_rests`)
+                    Load::Fail => look.lose_perch(aspect),
+                }
+            }
+            match sided.lie.step(side_wants.lie[1], steps, now) {
+                Load::Nothing => {}
+                Load::Dress => look.dress_lying_on(Aspect::Turned, Some(lie_masks())),
+                Load::Undress
+                    if uses(lie_pose, Aspect::Turned)
+                        || (resting_lying && look.aspect() == Aspect::Turned) =>
+                {
+                    return fail(
+                        format!("image {frame} : sa pose allongée tournée reprise alors qu'elle s'en sert"),
+                        &story,
+                    );
+                }
+                Load::Undress => look.dress_lying_on(Aspect::Turned, None),
+                Load::Fail => {
+                    look.dress_lying_on(Aspect::Turned, None);
+                    look.offer_turned(Turns { lie: false, ..look.turns() });
+                }
+            }
+        }
 
         // --- le pas (`Running::tick`) : la boucle n'en fait pas quand elle est partie ---
         if look.is_gone() {
+            last_place = None;
+            // cachée (le lot 7) : jamais ses deux côtés d'une pose lourde voulus et chargés à la fois
+            let (wanted, dressed) = (look.side_wants(), look.sides_dressed());
+            let both = |want: [bool; 2], there: [bool; 2]| want == [true, true] && there == [true, true];
+            if sides && (both(wanted.perch, dressed.perch) || both(wanted.lie, dressed.lie)) {
+                return fail(format!("image {frame} : cachée, ses deux côtés voulus : {wanted:?}"), &story);
+            }
             continue;
         }
         // un appui qui dure ou se déplace devient une prise, faite là et quand il a commencé
@@ -1813,6 +1955,10 @@ fn live(
         let music_on = music && look.wants_music(&capri);
         let acting = look.gesture();
         look.update(&mut capri, frame, talking, music_on);
+        // le lot 7 : tenue, lancée ou tombant au moment de son pas (elle ne prend sa place, lâchée,
+        // qu'au pas où son dessin la voit lâchée)
+        let seen_carried =
+            matches!(capri.stance(), Stance::Held { .. } | Stance::Thrown { .. } | Stance::Falling { .. });
         if talking && matches!(look.rest(), Rest::Asleep { .. }) {
             return fail(format!("image {frame} : endormie pendant qu'on lui parle"), &story);
         }
@@ -2259,8 +2405,11 @@ fn live(
                         Choice::Ledge(perch) => {
                             tally.to_ledge += 1;
                             // posée là, elle y resterait (au centième de pixel près : `Spot` garde
-                            // une distance au côté de sa fenêtre, recalculée en flottants)
-                            let fits = perch::follow(&desk.windows, SCREEN, look.stature(), perch.spot);
+                            // une distance au côté de sa fenêtre, recalculée en flottants) ; de ce
+                            // qu'il lui faut du côté qu'elle y prendra (le lot 7 : `Look::stature_at`,
+                            // la même que la sienne sans ses planches tournées)
+                            let need = look.stature_at(perch.feet.x, SCREEN);
+                            let fits = perch::follow(&desk.windows, SCREEN, need, perch.spot);
                             let stays = |p: &perch::Perch| {
                                 p.spot.window == perch.spot.window && (p.feet - perch.feet).length() < 0.01
                             };
@@ -2306,9 +2455,17 @@ fn live(
                             // une fenêtre, « S'asseoir » cochée ; depuis un bord de l'écran, sans côté de
                             // fenêtre libre non plus (derrière une fenêtre, sans autre, si on le demande)
                             let Event::Leaves { benches, flanks, edges, .. } = event else { unreachable!() };
-                            let open = perch::benches(&desk.windows, SCREEN, look.stature())
+                            // (le lot 7 : chaque morceau de bord mesuré du côté qu'elle y prendrait,
+                            // comme `roam` ; sans ses planches tournées, comme avant)
+                            let regions = look.seated_regions(SCREEN);
+                            let widest = regions
                                 .iter()
-                                .any(|bench| free_bench(bench, desk.cursor, look.stature()));
+                                .map(|&(stature, _, _)| stature)
+                                .reduce(capri_core::look::wider)
+                                .expect("une part");
+                            let open = capri_core::roam::benches_by_side(&desk.windows, SCREEN, &regions)
+                                .iter()
+                                .any(|bench| free_bench(bench, desk.cursor, widest));
                             let fair = benches == 0 || !open || (by_hand && perched_before);
                             let lurking = look.lurk_stature().expect("ses planches debout");
                             let on_window = lurked_window_before.is_some();
@@ -3027,9 +3184,20 @@ fn live(
             && let Some(seat) = capri.seat()
         {
             let picture = look.picture(&capri);
+            // de son côté (le lot 7 : tournée, son point posé est le miroir de l'ordinaire). Ce calcul
+            // reprend celui du code (`Strip::seat_on`) : il ne prouve que son dessin est posé là où son
+            // côté le dit ; que ce point soit bien sur ce qui repose sur le bord, de chaque dessin de sa
+            // boucle, de son arrivée et de son départ tournés, l'essai sur ses vraies planches le prouve
+            // (`the_real_turned_sheets_match_their_description_when_present`, dans l'app)
             let seat_uv = match picture.drawing {
-                Drawing::Perch(cell) => Some(cell.strip.seat_uv()),
-                Drawing::Lie(cell) => Some(cell.strip.seat_uv()),
+                Drawing::Perch(cell) => {
+                    let ((x, y), (w, h)) = (cell.strip.seat_on(picture.aspect), cell.strip.cell());
+                    Some(Vec2::new(x as f32 / w as f32, y as f32 / h as f32))
+                }
+                Drawing::Lie(cell) => {
+                    let ((x, y), (w, h)) = (cell.strip.seat_on(picture.aspect), cell.strip.cell());
+                    Some(Vec2::new(x / w as f32, y as f32 / h as f32))
+                }
                 _ => None,
             };
             match seat_uv {
@@ -3043,6 +3211,8 @@ fn live(
                         );
                     }
                 }
+                // sans aucun côté de sa pose assise chargé (ses planches assises ordinaires lâchées et
+                // pas encore rechargées : le lot 7), elle se tient debout sur son bord
                 _ if !look.is_away() => {
                     return fail(
                         format!("image {frame} : posée, mais dessinée debout : {picture:?}"),
@@ -3105,6 +3275,99 @@ fn live(
                         "image {frame} : son élan pas retombé ({}°, penchée de {}°)",
                         capri.heel().to_degrees(),
                         angle.to_degrees()
+                    ),
+                    &story,
+                );
+            }
+        }
+        // ses deux côtés (le lot 7)
+        if sides {
+            let here = place(&look, &capri, seen_carried);
+            let before = std::mem::replace(&mut last_place, here);
+            // ce pas l'a fait partir, arriver, apparaître (montrée, une intro) : une place prise
+            let moved = story[told.min(story.len())..].iter().any(|line| {
+                ["Leaves", "Arrived", "Summoned", "intro", "film", "cachée"]
+                    .iter()
+                    .any(|word| line.contains(word))
+            });
+            let stayed = before.is_some() && before == here && !moved;
+            if let Some(change) = look.take_side_change() {
+                tally.side_changes += 1;
+                story.push(format!("{frame} : {}", change.describe()));
+                match change.why {
+                    SideWhy::Talk => {
+                        tally.side_talks += 1;
+                        if !talking
+                            || change.aspect != Aspect::Ordinary
+                            || capri.perched().is_some_and(|_| look.is_seated(&capri))
+                        {
+                            return fail(format!("image {frame} : {change:?} sans parler debout"), &story);
+                        }
+                    }
+                    _ if stayed => {
+                        return fail(format!("image {frame} : {change:?} sans prendre une place"), &story);
+                    }
+                    _ => {}
+                }
+            }
+            if !look.is_gone() {
+                let picture = look.picture(&capri);
+                let dressed = look.sides_dressed();
+                let ready = match (picture.drawing, picture.aspect) {
+                    (Drawing::Perch(_), aspect) => dressed.perch[aspect.index()],
+                    (Drawing::Stand(_), Aspect::Turned) => dressed.stand[1],
+                    (Drawing::Lie(_), aspect) => dressed.lie[aspect.index()],
+                    (_, Aspect::Ordinary) => true,
+                    // tournée, jamais autre chose que ses poses : aucun miroir d'une autre image
+                    (_, Aspect::Turned) => false,
+                };
+                if !ready {
+                    return fail(
+                        format!("image {frame} : dessinée sans ses planches de ce côté : {picture:?}"),
+                        &story,
+                    );
+                }
+                if picture.aspect == Aspect::Turned {
+                    if picture.mouth.is_some() || picture.lean.is_some() || capri.lurking().is_some() {
+                        return fail(
+                            format!("image {frame} : tournée avec sa bouche, ou guettant : {picture:?}"),
+                            &story,
+                        );
+                    }
+                    match picture.drawing {
+                        Drawing::Stand(_) => tally.turned_standing += 1,
+                        Drawing::Perch(_) => tally.turned_seated += 1,
+                        _ => tally.turned_lying += 1,
+                    }
+                }
+                // allongée de son côté, la place qu'il lui faut de ce côté-là
+                if let Drawing::Lie(_) = picture.drawing {
+                    let need = capri_core::look::lying_stature_on(look.stature().height, look.aspect());
+                    if picture.aspect != look.aspect() || look.lying_stature() != Some(need) {
+                        return fail(
+                            format!(
+                                "image {frame} : allongée {:?}, son côté {:?}",
+                                picture.aspect,
+                                look.aspect()
+                            ),
+                            &story,
+                        );
+                    }
+                }
+            }
+            // au repos (ni tenue, ni en chemin, ni dans une intro), jamais ses deux côtés d'une pose lourde
+            // voulus et chargés à la fois (son côté pas encore chargé, l'autre, qui l'est, reste voulu)
+            let (wanted, dressed) = (look.side_wants(), look.sides_dressed());
+            let restful = stayed;
+            let both = |want: [bool; 2], there: [bool; 2]| want == [true, true] && there == [true, true];
+            if restful && (both(wanted.perch, dressed.perch) || both(wanted.lie, dressed.lie)) {
+                return fail(
+                    format!(
+                        "image {frame} : au repos, ses deux côtés voulus : {wanted:?} ; là {}, en chemin {}, {:?}, {:?}",
+                        look.is_here(),
+                        look.is_traveling(),
+                        capri.stance(),
+                        here
                     ),
                     &story,
                 );
@@ -3573,7 +3836,7 @@ fn random_gestures_never_leave_her_stuck_hidden_or_off_her_edge() {
         let mut tally = Tally::default();
         let before = failures.len();
         for seed in 0..SEEDS {
-            if let Err(what) = live(seed, wardrobe, false, &mut tally) {
+            if let Err(what) = live(seed, wardrobe, false, None, &mut tally) {
                 failures.push(format!("graine {seed}, garde-robe {wardrobe:?} : {what}"));
             }
         }
@@ -3869,7 +4132,7 @@ fn random_caresses_among_her_gestures_never_break_a_rule() {
         let mut tally = Tally::default();
         let before = failures.len();
         for seed in 0..CARESSED_SEEDS {
-            if let Err(what) = live(seed, wardrobe, true, &mut tally) {
+            if let Err(what) = live(seed, wardrobe, true, None, &mut tally) {
                 failures.push(format!("graine {seed}, garde-robe {wardrobe:?}, caressée : {what}"));
             }
         }
@@ -3942,9 +4205,62 @@ fn the_same_seed_gives_the_same_life() {
     let mut tally = Tally::default();
     for seed in [3, 17] {
         for caresses in [false, true] {
-            let first = live(seed, WARDROBES[0], caresses, &mut tally).expect("une vie");
-            assert_eq!(live(seed, WARDROBES[0], caresses, &mut tally), Ok(first), "graine {seed}");
+            let first = live(seed, WARDROBES[0], caresses, None, &mut tally).expect("une vie");
+            assert_eq!(live(seed, WARDROBES[0], caresses, None, &mut tally), Ok(first), "graine {seed}");
         }
     }
-    assert_ne!(live(3, WARDROBES[0], false, &mut tally), live(17, WARDROBES[0], false, &mut tally));
+    assert_ne!(
+        live(3, WARDROBES[0], false, None, &mut tally),
+        live(17, WARDROBES[0], false, None, &mut tally)
+    );
+}
+
+/// Le lot 7 : ses deux côtés, au milieu de tous ses gestes (voir le module), dans quatre garde-robes
+/// (tout ; sans ses gestes ; sans pose debout ; ses gestes sans sa planche en l'air) ; et la même graine
+/// donne la même vie.
+#[test]
+fn random_gestures_with_her_two_sides_never_break_a_rule() {
+    let mut failures = Vec::new();
+    let mut total = Tally::default();
+    for wardrobe in [WARDROBES[0], WARDROBES[1], WARDROBES[3], WARDROBES[7]] {
+        let mut tally = Tally::default();
+        for seed in 0..SEEDS {
+            // debout, elle se tourne une vie sur deux (`STANDS_TURNED`, ses deux valeurs)
+            if let Err(what) = live(seed, wardrobe, seed % 2 == 1, Some(seed % 4 < 2), &mut tally) {
+                failures.push(format!("graine {seed}, garde-robe {wardrobe:?} : {what}"));
+            }
+        }
+        println!(
+            "{wardrobe:?} : {} changements de côté ({} pour parler), tournée debout {}, assise {}, allongée {} ; \
+             sa pose assise ordinaire lâchée {} fois",
+            tally.side_changes,
+            tally.side_talks,
+            tally.turned_standing,
+            tally.turned_seated,
+            tally.turned_lying,
+            tally.ordinary_perch_released
+        );
+        for failure in failures.iter().take(4) {
+            println!("{failure}");
+        }
+        assert!(failures.is_empty(), "{} vies en échec ; voir plus haut", failures.len());
+        total.side_changes += tally.side_changes;
+        total.side_talks += tally.side_talks;
+        total.turned_standing += tally.turned_standing;
+        total.turned_seated += tally.turned_seated;
+        total.turned_lying += tally.turned_lying;
+        total.ordinary_perch_released += tally.ordinary_perch_released;
+    }
+    // chaque chemin exercé
+    assert!(total.side_changes > 200 && total.side_talks > 10, "{total:?}");
+    assert!(
+        total.turned_standing > 1000 && total.turned_seated > 1000 && total.turned_lying > 100,
+        "{total:?}"
+    );
+    assert!(total.ordinary_perch_released > 10, "{total:?}");
+    for seed in [3, 17] {
+        let mut tally = Tally::default();
+        let first = live(seed, WARDROBES[0], false, Some(true), &mut tally).expect("une vie");
+        assert_eq!(live(seed, WARDROBES[0], false, Some(true), &mut tally), Ok(first), "graine {seed}");
+    }
 }

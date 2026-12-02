@@ -60,7 +60,9 @@ Fetch 'mochiiwuff/capri-desktop' 'c011764ca1fdbd191925321e3aaa8af5b84babe8' 'ass
 })
 
 # 2026-11-23 (une seule révision pour ce dépôt ; les images de la pose assise et de la pose debout
-# n'ont pas changé depuis celle du 2026-11-11) ; seulement la pose assise, de l'artiste du projet
+# n'ont pas changé depuis celle du 2026-11-11) ; seulement la pose assise, de l'artiste du projet,
+# et son côté gauche, dessiné à part par l'artiste (`_flipped`, ajoutées le 2026-12-02 : rangées
+# retournées, pour être affichées en miroir)
 Fetch 'lachydotmcg/capri-desktop' 'b40fc2ed271976545c7a06ef78038a07a38f1dd5' 'assets/sprites' (Join-Path $Dest 'perch') ([ordered]@{
     'perch.png' = '431e418dcb419d92a2893ec026493ce9fd8b6e5942b76c734e53c459ff9df66b'
     'perch_arrive.png' = 'b9091804740d6e71a16292ecd296748e3ef5ba668f30f62c96d5f7613621abd7'
@@ -70,14 +72,27 @@ Fetch 'lachydotmcg/capri-desktop' 'b40fc2ed271976545c7a06ef78038a07a38f1dd5' 'as
     'perch_talk.png' = '0f2cdeb193b805dd379d05cb8fc6a8ea1dcba1b197ad3c0731204d91862069d7'
     'perch_glitch.png' = '195c2e1b0c87a8ac0f37438f899e8fee9248fa488f3437f7e001b1a88e2ccb1f'
     'perch_blink_glitch.png' = '57d521c58fd3e6fe55e44d602a3cb34479d23fc39435093fe8193a1cb7ae8348'
+    'perch_flipped.png' = '3dc01ef943d5a3a3fab4e88d6c937f7609f88d37c42cd2fcf5ef1aec82f4d845'
+    'perch_blink_flipped.png' = '14d30bd95e8697032e8636086323ed2f6ba526267c7c9f4fc4d564f0d97e6a94'
+    'perch_talk_flipped.png' = '49ff4a2cedd2e8616124cba32c6c48246282b1f8452ffb13876c2d57cd0155d4'
+    'perch_music_flipped.png' = '89735935b55e2a8e37803447ed1bd77c047913f6309aa99e059027bc016969b0'
+    'perch_arrive_flipped.png' = 'd416fadf1d6902815a682aa342c57a49c5c6fe06082616c18ab55982c1121546'
+    'perch_leave_flipped.png' = '826fd106fdf1d0234aafa5f284baa614ac8cf0ae868e1806d3ca2093c2908eed'
+    'perch_glitch_flipped.png' = '3f69ced1e3da97d87caa60e5d436897285094b2d914c07cd59a5d324905ea8a5'
+    'perch_blink_glitch_flipped.png' = '0a0eae658da5b968b1996cd735ea30c026e83d83488a77c21d78c60948d5469c'
 })
 
-# même dépôt, même révision ; seulement sa pose debout, la boucle que le dépôt attribue à l'artiste
+# même dépôt, même révision ; seulement sa pose debout, la boucle que le dépôt attribue à l'artiste,
+# et son côté gauche, dessiné à part par l'artiste (`_flipped` : rangées retournées, pour être
+# affichées en miroir ; pas de bouche retournée)
 Fetch 'lachydotmcg/capri-desktop' 'b40fc2ed271976545c7a06ef78038a07a38f1dd5' 'assets/sprites' (Join-Path $Dest 'stand') ([ordered]@{
     'idle.png' = 'a3657cdd00c8b730b215510a8ed3599b6c646a4b2e953d68399ac8afaf9cd0a1'
     'idle_blink.png' = '16dddd29ff55790654f974298845f43f28d978ea18c21a28727fafb531a9a178'
     'idle_mouth.png' = 'e8c3e5fbdeb1647406da3149e4f24ff129d723e905d4b42585fca89efdcba75f'
     'idle_blink_glitch.png' = '34b25c40e7d1d39b8bc236855221f7f46ef49f9cccbf14eba5d27db7088cd4b6'
+    'idle_flipped.png' = 'd42b71da6cf74dbca88733e7d12cf1a5d9da432dfd0c59071aa5ca42c15af86c'
+    'idle_blink_flipped.png' = '79894cbde8e4e8bc15412124ec7bdbced547cee1ea664d5149cb321b00f2b56e'
+    'idle_blink_glitch_flipped.png' = 'e0994e2aab07dfca6c2899cae715cfb74469c21853598ed39289274e8acf8852'
 })
 
 # même dépôt, même révision ; les planches de sa vie : elle apparaît, elle s'efface, elle marche,
@@ -97,8 +112,9 @@ Fetch 'lachydotmcg/capri-desktop' 'b40fc2ed271976545c7a06ef78038a07a38f1dd5' 'as
 
 # même dépôt, même révision ; sa pose allongée, du nouveau jeu de son artiste (le commit
 # ff478644 du dépôt : « …in her artist's new lay-down frames… ») : elle s'allonge sur son bord,
-# cligne, parle, dort, et s'en efface. Pas ses variantes retournées (`_flipped`), ni son
-# clignement glitché
+# cligne, parle, dort, et s'en efface ; et son côté gauche, dessiné à part par l'artiste
+# (`_flipped`, ajoutées le 2026-12-02 : rangées retournées, pour être affichées en miroir). Pas
+# son clignement glitché, ni sa variante retournée
 Fetch 'lachydotmcg/capri-desktop' 'b40fc2ed271976545c7a06ef78038a07a38f1dd5' 'assets/sprites' (Join-Path $Dest 'laydown') ([ordered]@{
     'laydown.png' = 'c13153f60c3543efaea6006bfa64221a5923651bae382aa302d6801ac7704cbf'
     'laydown_blink.png' = '4cf6bc933bd3384610e6a1c6f0e287e23a1feb5ef0863204f8adbd47fbe4f32c'
@@ -106,6 +122,12 @@ Fetch 'lachydotmcg/capri-desktop' 'b40fc2ed271976545c7a06ef78038a07a38f1dd5' 'as
     'laydown_sleep.png' = '5a747bbe66379e4f65f3f398a97198d8182eac5cd52c40aa4bf4ba8f3905dc49'
     'laydown_glitch.png' = '6f8b2461d3560d23b2516de41affb96e4368d7d34b807a5655d46ea8a7dc417a'
     'laydown_leave.png' = '59bbad7255ac06957cdd8ddead9fd1393e5a0e4719c42c74c41a0c4be017cfcb'
+    'laydown_flipped.png' = '42346f75a80dd0753ce2ffab34719c6af5f019afa5098541ef57d3a3755c9fbb'
+    'laydown_blink_flipped.png' = 'fd3dc72c5b560bea8e6036a3d6fb7f79dc4007d4b77b8430dd69b1a1f2a2d5bf'
+    'laydown_talk_flipped.png' = '6d246172d6d23b8ea297656ad837b6e88cc5c79a58032b57097f48a77f580ee5'
+    'laydown_sleep_flipped.png' = '2926fb9127e9df6e723a640d8f02b95e323e4022cd1d6b38429e2bcfc7e2cf7a'
+    'laydown_glitch_flipped.png' = '1466e59b5dfe55b7f41437df6dfb058fe958628a99927eb73c8d02c1088e7eef'
+    'laydown_leave_flipped.png' = 'ee5dcfd21b852c4587206b5957abd0a3993fcd1f69aac3fffcc70f2864edc83e'
 })
 
 # même dépôt, même révision ; l'intro « Up close » du lancement (22 images de 1920 × 1080 : elle

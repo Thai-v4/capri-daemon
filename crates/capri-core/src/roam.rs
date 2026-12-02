@@ -422,6 +422,29 @@ struct Room {
     weight: f32,
 }
 
+/// Les morceaux de bord où elle tient (`perch::benches`), chacun mesuré de ce qu'il lui faut du côté
+/// qu'elle y prendra : `regions`, les parts de l'écran de chacun de ses côtés (`Look::seated_regions`),
+/// chaque morceau coupé à la part où il est mesuré. Une seule part (sans son côté tourné assis) : les
+/// morceaux de `perch::benches`, tels quels.
+pub fn benches_by_side(seen: &[Seen], screen: Rect, regions: &[(Stature, f32, f32)]) -> Vec<Bench> {
+    let mut benches = Vec::new();
+    for &(stature, from, to) in regions {
+        for bench in perch::benches(seen, screen, stature) {
+            let (lo, hi) = (bench.lo.max(from), bench.hi.min(to));
+            if lo <= hi {
+                benches.push(Bench { lo, hi, ..bench });
+            }
+        }
+    }
+    benches
+}
+
+/// Ce qu'il lui faut sur un bord, le plus de ses parts de l'écran (`Look::seated_regions`) : pour
+/// s'écarter du curseur (`choose` : jamais sous lui), quel que soit son côté là-bas.
+fn widest(regions: &[(Stature, f32, f32)]) -> Stature {
+    regions.iter().map(|&(stature, _, _)| stature).reduce(crate::look::wider).unwrap_or(regions[0].0)
+}
+
 /// Où aller ensuite (voir le module) : un bord, sinon le côté d'une fenêtre, sinon un bord de
 /// l'écran ou debout en bas de l'écran (tirés au sort), sinon rester.
 pub fn choose(rng: &mut Rng, options: &Options) -> Choice {
@@ -1630,6 +1653,7 @@ impl Roamer {
         frame: u64,
     ) -> Vec<Event> {
         let (Some(here), Some(lurking)) = (capri.lurking(), look.lurk_stature()) else { return Vec::new() };
+        // (la liste des fenêtres et les bords de l'écran ne dépendent que de sa hauteur)
         let stature = look.stature();
         let screen = world.screen();
         let cursor = world.cursor();
@@ -1692,11 +1716,14 @@ impl Roamer {
     ) -> Vec<Event> {
         let stature = look.stature();
         let screen = world.screen();
+        // chaque morceau de bord mesuré de ce qu'il lui faut du côté qu'elle y prendra
+        // (`Look::seated_regions` ; sans son côté tourné assis, une seule part : comme avant)
+        let regions = look.seated_regions(screen);
         // guetter : seulement en vivant sa vie, et avec ses planches debout
         let lurking = look.lurk_stature().filter(|_| self.enabled);
         let (benches, flanks) = match world.perch_allowed().then(|| world.seen(stature)).flatten() {
             Some(seen) => (
-                perch::benches(&seen, screen, stature),
+                benches_by_side(&seen, screen, &regions),
                 lurking.map(|lurking| perch::flanks(&seen, screen, lurking)).unwrap_or_default(),
             ),
             None => (Vec::new(), Vec::new()),
@@ -1724,6 +1751,7 @@ impl Roamer {
             from,
             asked,
         };
+        let options = Options { seated: widest(&regions), ..options };
         let choice = choose(&mut self.roam.rng, &options);
         let (count, sides, rims) = (benches.len(), flanks.len(), edges.len());
         // sans bord : d'elle-même, elle ne va debout ou guetter ailleurs que de loin en loin ; elle
@@ -1762,6 +1790,12 @@ impl Roamer {
             return vec![Event::Stays { benches: count, flanks: sides, edges: rims, asked }];
         }
         self.trip = Some(choice);
+        // ses planches assises du côté qu'elle prendra là-bas, voulues d'avance (rien n'est tiré ici)
+        match choice {
+            Choice::Ledge(perch) => look.head_for(perch.feet.x, screen),
+            Choice::Floor(feet) => look.head_for(feet.x, screen),
+            Choice::Flank(_) | Choice::Stay => {}
+        }
         let leaves = Event::Leaves {
             to: choice,
             benches: count,
@@ -1856,7 +1890,9 @@ impl Roamer {
         match to {
             Some(Choice::Ledge(perch)) => {
                 capri.set_on(perch);
-                world.recheck(capri, look.stature(), look.lurk_stature());
+                // ce qu'il lui faut là, du côté qu'elle y prendra
+                let stature = look.stature_at(perch.feet.x, world.screen());
+                world.recheck(capri, stature, look.lurk_stature());
             }
             Some(Choice::Flank(lurk)) => {
                 match look.lurk_fit().filter(|_| self.enabled) {
@@ -1876,7 +1912,11 @@ impl Roamer {
                 // près du curseur : à côté de là où il est maintenant (il a pu bouger pendant son
                 // trajet), sinon là où elle allait
                 let feet = match (self.venue, world.cursor()) {
-                    (Venue::Coming, Some(cursor)) => self.beside(look, &*world, cursor).unwrap_or(feet),
+                    (Venue::Coming, Some(cursor)) => {
+                        // près de lui, elle se tourne vers lui (le lot 7)
+                        look.look_toward(cursor.x);
+                        self.beside(look, &*world, cursor).unwrap_or(feet)
+                    }
                     _ => feet,
                 };
                 capri.set_at(feet);
@@ -4720,6 +4760,18 @@ mod tests {
     #[test]
     fn when_claude_code_waits_she_comes_beside_the_cursor_in_a_glitch_and_stays_until_it_is_answered() {
         let (mut roamer, mut look, mut capri) = launched(4, true);
+        // le lot 7 : sa pose debout tournée là, et elle se tourne debout (`STANDS_TURNED` à `true`) ;
+        // rien de sa vie n'en change : ni ses places, ni ses haltes
+        look.set_stands_turned(true);
+        look.offer_turned(crate::look::Turns { stand: true, perch: false, lie: false });
+        let (w, h) = (crate::sheets::stand::CELL_WIDTH, crate::sheets::CELL_HEIGHT);
+        look.dress_stand_turned(Some(crate::AlphaMask::from_rgba(
+            w,
+            h,
+            &vec![255; (w * h * 4) as usize],
+            96,
+            0,
+        )));
         let mut desk = Desk { cursor: Some(FAR), ..world() };
         let first = (roamer.next() * 24.0).ceil() as u64;
         assert!(first > 24 * 15, "son premier départ, plus tard");
@@ -4763,6 +4815,9 @@ mod tests {
         assert_eq!(capri.stance(), Stance::Floating);
         assert!(her.min.x >= 0.0 && her.max().x <= SCREEN.max().x && her.max().y <= SCREEN.max().y);
         assert!(her.min.x > FAR.x, "à sa droite : elle le regarde");
+        // et tournée vers lui (le lot 7), bien que dans la moitié gauche de l'écran
+        assert!(capri.feet().x < SCREEN.size.x * 0.45);
+        assert_eq!(look.aspect(), crate::sheets::Aspect::Turned, "tournée vers le curseur");
         assert!((her.min.x - FAR.x - summon::BESIDE * HEIGHT).abs() < 0.5, "{her:?}");
         assert!(matches!(roamer.venue(), Venue::Staying { .. }));
         // elle y reste tant qu'il attend : ni départ, ni dérobade, même bien après l'heure du sien
@@ -4794,6 +4849,44 @@ mod tests {
             answered + 1..answered + 24 * 130,
         );
         assert!(later.iter().any(|(_, event)| matches!(event, Event::Leaves { .. })), "{later:?}");
+    }
+
+    /// Le lot 7, `STANDS_TURNED` à `false` (sa valeur) : venue près du curseur, debout, elle garde son
+    /// côté ordinaire, ses planches debout tournées là ou non.
+    #[test]
+    fn coming_near_the_cursor_standing_she_keeps_her_ordinary_side() {
+        let (mut roamer, mut look, mut capri) = launched(4, true);
+        assert!(!look.stands_turned());
+        look.offer_turned(crate::look::Turns { stand: true, perch: false, lie: false });
+        let (w, h) = (crate::sheets::stand::CELL_WIDTH, crate::sheets::CELL_HEIGHT);
+        look.dress_stand_turned(Some(crate::AlphaMask::from_rgba(
+            w,
+            h,
+            &vec![255; (w * h * 4) as usize],
+            96,
+            0,
+        )));
+        let mut desk = Desk { cursor: Some(FAR), ..world() };
+        let (called, answered) = (24 * 10, 24 * 200);
+        let calls = waits(called, answered);
+        run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), 1..called);
+        let mut events = Vec::new();
+        let mut frame = called;
+        while !events.iter().any(|(_, event)| matches!(event, Event::Arrived { .. })) {
+            events.extend(heard(
+                &mut roamer,
+                &mut look,
+                &mut capri,
+                &mut desk,
+                Busy::default(),
+                &calls,
+                frame..frame + 1,
+            ));
+            frame += 1;
+            assert!(frame < called + DELAY + 80, "elle arrive : {events:?}");
+        }
+        assert!(capri.feet().x > FAR.x, "à sa droite");
+        assert_eq!(look.aspect(), crate::sheets::Aspect::Ordinary, "debout, de son côté ordinaire");
     }
 
     #[test]

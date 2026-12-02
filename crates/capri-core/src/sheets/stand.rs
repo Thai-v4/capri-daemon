@@ -133,8 +133,44 @@ pub const OUTLINE: [(u32, u32); 15] = [
     (43, 61),
     (48, 57),
 ];
+/// Sa silhouette bande par bande de son côté tourné (le lot 7, `super::Aspect::Turned`), mesurée comme
+/// [`OUTLINE`] sur ses planches tournées (sa boucle, son clignement et sa variante glitchée ; elle n'a
+/// pas de bouche tournée). Le miroir d'[`OUTLINE`] n'y suffit pas : du ventre à ses genoux (bandes 6 à
+/// 13), son dessin tourné dépasse de 2 ou 3 colonnes ce miroir, vers la droite (mesuré le 2 décembre
+/// 2026). Toujours du même haut ([`TOP`]) ; son pied tourné s'arrête deux lignes plus haut (la 364).
+pub const TURNED_OUTLINE: [(u32, u32); 15] = [
+    (28, 95),
+    (12, 108),
+    (4, 111),
+    (2, 111),
+    (8, 105),
+    (33, 105),
+    (40, 89),
+    (36, 77),
+    (34, 74),
+    (33, 63),
+    (38, 64),
+    (42, 69),
+    (48, 74),
+    (54, 74),
+    (58, 65),
+];
 /// La hauteur d'une bande de [`OUTLINE`], en lignes.
 pub const BAND: u32 = 24;
+
+/// Sa silhouette bande par bande de son côté `aspect` : [`OUTLINE`], ou [`TURNED_OUTLINE`].
+pub fn outline(aspect: super::Aspect) -> &'static [(u32, u32); 15] {
+    match aspect {
+        super::Aspect::Ordinary => &OUTLINE,
+        super::Aspect::Turned => &TURNED_OUTLINE,
+    }
+}
+
+/// Sa hanche de son côté `aspect` : [`HIP`], ou son miroir (48, la ligne 240 de ses dessins tournés
+/// étant pleine des colonnes 36 à 59 ou 60, le miroir exact de celle de ses dessins ordinaires).
+pub fn hip(aspect: super::Aspect) -> (f32, f32) {
+    (aspect.x(HIP.0, CELL_WIDTH), HIP.1)
+}
 /// Guettant, elle est penchée de tant de degrés vers l'extérieur de la fenêtre, autour de sa hanche
 /// (la maquette, variante n° 2).
 pub const LEAN_DEGREES: f32 = 22.0;
@@ -738,5 +774,24 @@ mod tests {
         // assise, des cheveux (ligne 29) au bout des pieds (ligne 380), elle est moins haute que debout
         let sitting = (crate::sheets::HEADROOM + crate::sheets::HANG) as f32 * perch_scale(height);
         assert!(sitting < height, "{sitting} ≥ {height}");
+    }
+
+    /// Le lot 7 : sa hanche tournée est le miroir de l'ordinaire ; sa silhouette tournée, mesurée, est
+    /// au moins le miroir de l'ordinaire (jamais moins large), de la même hauteur.
+    #[test]
+    fn her_turned_hip_and_silhouette() {
+        use super::super::Aspect;
+        assert_eq!(hip(Aspect::Ordinary), HIP);
+        assert_eq!(hip(Aspect::Turned), (CELL_WIDTH as f32 - HIP.0, HIP.1));
+        assert_eq!(outline(Aspect::Ordinary), &OUTLINE);
+        assert_eq!(outline(Aspect::Turned), &TURNED_OUTLINE);
+        let mut wider = 0;
+        for (band, (&(x0, x1), &(t0, t1))) in OUTLINE.iter().zip(&TURNED_OUTLINE).enumerate() {
+            let (m0, m1) = (CELL_WIDTH - 1 - x1, CELL_WIDTH - 1 - x0);
+            // de 2 colonnes au plus en deçà du miroir, de 3 au plus au-delà
+            assert!(t0 + 2 >= m0 && t0 <= m0 + 2 && t1 + 2 >= m1 && t1 <= m1 + 3, "bande {band}");
+            wider += u32::from(t1 > m1);
+        }
+        assert_eq!(wider, 8, "du ventre aux genoux, plus large que le miroir");
     }
 }

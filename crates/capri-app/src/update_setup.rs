@@ -207,7 +207,7 @@ mod tests {
     fn what_runs_here_is_this_version_with_this_bundle_format() {
         let here = installed();
         assert_eq!(here.version.to_string(), env!("CARGO_PKG_VERSION"));
-        assert_eq!(here.bundle, 2);
+        assert_eq!(here.bundle, 3);
         assert_eq!(here.target, update::TARGET);
     }
 
@@ -237,9 +237,9 @@ mod tests {
         /// retiré).
         /// Cette liste a pu changer sans
         /// que le numéro change : aucune version n'a été publiée au format 2 (la 0.2.0, la dernière
-        /// publiée, le 23 novembre 2026, est au format 1), et aucune app installée ne l'attend
-        /// encore. Une fois une version publiée à ce format, elle ne change plus : toute nouvelle
-        /// image demande le format 3.
+        /// publiée, le 23 novembre 2026, est au format 1). Elle ne change plus : une `Capri.app` de ce
+        /// format est installée depuis le 25 novembre 2026 sur la machine de l'utilisateur (voir le
+        /// format 3).
         const FORMAT_2: [&str; 49] = [
             "capri/capri-cutout.png",
             "capri/perch/perch.png",
@@ -291,6 +291,82 @@ mod tests {
             "capri/intro/21.png",
             "capri/intro/22.png",
         ];
+        /// Au format 3, son côté tourné en plus (le lot 7, le 2 décembre 2026) : les planches `_flipped`
+        /// de ses poses debout, assise et allongée. Le format 2 ne pouvait plus changer : une
+        /// `Capri.app` de ce format, à 49 images, est installée depuis le 25 novembre 2026 sur la machine
+        /// de l'utilisateur (`tools/install-macos.sh`) ; une version publiée au format 2 s'y installerait
+        /// depuis son menu sans ses planches tournées, et elle ne se tournerait jamais, sans rien dire. Au
+        /// format 3, son app dit d'utiliser `tools/install-macos.sh`. Tant qu'aucune version n'est publiée
+        /// à ce format, cette liste peut encore changer ; ensuite, toute nouvelle image demande le format
+        /// 4.
+        const FORMAT_3: [&str; 66] = [
+            "capri/capri-cutout.png",
+            "capri/perch/perch.png",
+            "capri/perch/perch_blink.png",
+            "capri/perch/perch_talk.png",
+            "capri/perch/perch_music.png",
+            "capri/perch/perch_arrive.png",
+            "capri/perch/perch_leave.png",
+            "capri/perch/perch_glitch.png",
+            "capri/perch/perch_blink_glitch.png",
+            "capri/perch/perch_flipped.png",
+            "capri/perch/perch_blink_flipped.png",
+            "capri/perch/perch_talk_flipped.png",
+            "capri/perch/perch_music_flipped.png",
+            "capri/perch/perch_arrive_flipped.png",
+            "capri/perch/perch_leave_flipped.png",
+            "capri/perch/perch_glitch_flipped.png",
+            "capri/perch/perch_blink_glitch_flipped.png",
+            "capri/stand/idle.png",
+            "capri/stand/idle_blink.png",
+            "capri/stand/idle_mouth.png",
+            "capri/stand/idle_blink_glitch.png",
+            "capri/stand/idle_flipped.png",
+            "capri/stand/idle_blink_flipped.png",
+            "capri/stand/idle_blink_glitch_flipped.png",
+            "capri/life/arrive.png",
+            "capri/life/leave.png",
+            "capri/life/walk.png",
+            "capri/life/dangle.png",
+            "capri/life/glitch.png",
+            "capri/life/grin.png",
+            "capri/life/sleep.png",
+            "capri/life/wake.png",
+            "capri/laydown/laydown.png",
+            "capri/laydown/laydown_blink.png",
+            "capri/laydown/laydown_talk.png",
+            "capri/laydown/laydown_sleep.png",
+            "capri/laydown/laydown_glitch.png",
+            "capri/laydown/laydown_leave.png",
+            "capri/laydown/laydown_flipped.png",
+            "capri/laydown/laydown_blink_flipped.png",
+            "capri/laydown/laydown_talk_flipped.png",
+            "capri/laydown/laydown_sleep_flipped.png",
+            "capri/laydown/laydown_glitch_flipped.png",
+            "capri/laydown/laydown_leave_flipped.png",
+            "capri/intro/01.png",
+            "capri/intro/02.png",
+            "capri/intro/03.png",
+            "capri/intro/04.png",
+            "capri/intro/05.png",
+            "capri/intro/06.png",
+            "capri/intro/07.png",
+            "capri/intro/08.png",
+            "capri/intro/09.png",
+            "capri/intro/10.png",
+            "capri/intro/11.png",
+            "capri/intro/12.png",
+            "capri/intro/13.png",
+            "capri/intro/14.png",
+            "capri/intro/15.png",
+            "capri/intro/16.png",
+            "capri/intro/17.png",
+            "capri/intro/18.png",
+            "capri/intro/19.png",
+            "capri/intro/20.png",
+            "capri/intro/21.png",
+            "capri/intro/22.png",
+        ];
         let script = include_str!("../../../tools/bundle-macos.sh");
         let mut listed: Vec<&str> = script
             .lines()
@@ -305,6 +381,7 @@ mod tests {
         let mut expected = match format {
             1 => FORMAT_1.to_vec(),
             2 => FORMAT_2.to_vec(),
+            3 => FORMAT_3.to_vec(),
             other => panic!("format {other} : écris sa liste d'images dans cet essai"),
         };
         expected.sort_unstable();

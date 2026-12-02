@@ -3234,3 +3234,314 @@ fn her_largest_grids_are_accepted_here_and_refused_she_does_without() {
     .expect("son dessin d'avant suffit");
     assert!(figure.look.has_stand() && figure.look.has_life() && !figure.look.has_perch());
 }
+
+/// Le lot 7 : ses planches tournées offertes (`assets::sides::turned`), comme au lancement de l'app.
+fn offer_sides(scene: &mut Scene) {
+    let moves = scene.figure.look.moves();
+    let mut extras = Vec::new();
+    if moves.perch_glitch {
+        extras.push(sheets::Strip::PerchGlitch);
+    }
+    if moves.perch_blink_glitch {
+        extras.push(sheets::Strip::PerchBlinkGlitch);
+    }
+    let turned = assets::sides::turned(moves.stand_blink_glitch, &extras);
+    scene.figure.offer_turned(turned);
+    let turns = scene.figure.look.turns();
+    assert!(turns.stand && turns.perch && turns.lie, "il faut ses planches tournées : {turns:?}");
+}
+
+/// Ses planches de chaque côté chargées comme dans l'app (`Figure::sync_rests`), jusqu'à ce que
+/// `ready` le dise.
+fn sync_until(scene: &mut Scene, ready: impl Fn(&capri_core::look::Look) -> bool) -> std::time::Duration {
+    let started = Instant::now();
+    while !ready(&scene.figure.look) {
+        scene.figure.sync_rests(&mut scene.offscreen, Instant::now());
+        assert!(started.elapsed().as_secs() < 60, "ses planches n'arrivent pas");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    started.elapsed()
+}
+
+/// Le lot 7 : chacune de ses poses de ses deux côtés, côte à côte (à gauche de l'écran son côté
+/// ordinaire, à droite son côté tourné : `cotes-*.png`) : debout, assise, parlant, en musique,
+/// allongée, endormie, son arrivée et son départ assise, un éclat ; une scène où elle est à gauche et
+/// à droite de l'écran (`cotes-gauche-et-droite.png`). Vérifie, sur les images rendues, que son côté
+/// tourné est bien un autre dessin que le miroir de l'ordinaire. Et mesure ce que change la coupe
+/// quand, debout et tournée, elle se met à parler (elle revient à son côté ordinaire).
+#[test]
+#[ignore = "écrit des images PNG dans CAPRI_PORTRAITS_DIR, avec les vraies planches et la vraie carte graphique"]
+fn sides_portraits() {
+    use capri_core::look::Gesture;
+    use capri_core::sheets::{Aspect, lie};
+
+    let _shared = together();
+    let dir = directory();
+    // une scène assez large pour la voir entière allongée, de chaque côté (ordinaire, sa tête à
+    // gauche de son point posé ; tournée, à droite)
+    let size = (1400, 900);
+    // à gauche (son côté ordinaire) et à droite (son côté tourné) de l'écran, hors de la bande morte
+    let window_at = |x: f32| Rect::new(Vec2::new(x - 300.0, 480.0), Vec2::new(600.0, 420.0));
+    let places = [(Aspect::Ordinary, 600.0), (Aspect::Turned, 800.0)];
+    let mut sheets_of: Vec<(&str, Vec<Vec<u8>>)> = Vec::new();
+    let mut push = |name: &'static str, image: Vec<u8>| match sheets_of.iter_mut().find(|(n, _)| *n == name) {
+        Some((_, images)) => images.push(image),
+        None => sheets_of.push((name, vec![image])),
+    };
+    let mut standing_pictures = Vec::new();
+    for (aspect, x) in places {
+        let mut scene = Scene::new(size, HEIGHT);
+        scene.figure.offer_rests(crate::figure::Rests { lying: assets::rest::lying(), sleeping: None });
+        offer_sides(&mut scene);
+        // debout aussi, pour la voir (`look::STANDS_TURNED`, `false` dans l'app : debout, toujours
+        // son côté ordinaire)
+        scene.figure.look.set_stands_turned(true);
+        scene.figure.look.set_room_to_lie(true);
+        // ses planches debout tournées, puis assises du côté où elle ira
+        let took = sync_until(&mut scene, |look| look.sides_dressed().stand[1]);
+        println!("debout tournée chargée en {} ms", took.as_millis());
+        scene.figure.look.head_for(x, Rect::new(Vec2::ZERO, Vec2::new(size.0 as f32, size.1 as f32)));
+        sync_until(&mut scene, |look| look.sides_dressed().perch[aspect.index()]);
+        // debout, là : elle y apparaît
+        let mut c = capri(&scene.figure, size, Vec2::new(x, 820.0));
+        scene.figure.look.enter(&mut c, 0);
+        let stood = step(&mut scene, &mut c, 60);
+        assert_eq!((scene.figure.look.aspect(), stood.aspect), (aspect, aspect));
+        push("cotes-debout.png", scene.render(None, &[stood]));
+        standing_pictures.push(stood);
+        // assise, sur le bord d'une fenêtre là
+        let window = window_at(x);
+        let seat = Vec2::new(x, window.min.y);
+        let mut c = perched(&mut scene, window, seat, 100);
+        assert_eq!(scene.figure.look.aspect(), aspect, "assise");
+        let mut arrive = Vec::new();
+        for frame in (100..100 + sheets::arriving().len()).step_by(6) {
+            let picture = step(&mut scene, &mut c, frame);
+            assert_eq!(picture.aspect, aspect);
+            arrive.push(scene.render(Some(window), &[picture]));
+        }
+        push("cotes-arrivee-assise.png", contact(&arrive, size, arrive.len()).0);
+        let since = 100 + sheets::arriving().len();
+        let sitting = step(&mut scene, &mut c, since + 3);
+        push("cotes-assise.png", scene.render(Some(window), &[sitting]));
+        c.step(0.0, since + 13);
+        scene.figure.look.update(&mut c, since + 13, true, false);
+        push("cotes-assise-parlant.png", scene.render(Some(window), &[scene.figure.look.picture(&c)]));
+        for frame in [since + 60, since + 90] {
+            c.step(0.0, frame);
+            scene.figure.look.update(&mut c, frame, false, true);
+        }
+        let grooving = scene.figure.look.picture(&c);
+        assert!(matches!(grooving.drawing, Drawing::Perch(cell) if cell.strip == sheets::Strip::PerchMusic));
+        push("cotes-assise-musique.png", scene.render(Some(window), &[grooving]));
+        // un éclat
+        let poked = since + 200;
+        step(&mut scene, &mut c, poked);
+        assert_eq!(scene.figure.look.poke(&mut c, poked), Some(Gesture::PerchGlitch));
+        let mut glitch = Vec::new();
+        for frame in (poked..poked + Gesture::PerchGlitch.frames()).step_by(4) {
+            let picture = step(&mut scene, &mut c, frame);
+            glitch.push(scene.render(Some(window), &[picture]));
+        }
+        push("cotes-eclat-assise.png", contact(&glitch, size, glitch.len()).0);
+        // allongée, de son côté, puis endormie
+        let lie_at = poked + 100;
+        step(&mut scene, &mut c, lie_at);
+        assert!(!scene.figure.look.lie_down(&mut c, lie_at), "pas encore chargée");
+        sync_until(&mut scene, |look| look.dressed().lying);
+        assert!(scene.figure.look.lie_down(&mut c, lie_at));
+        let lain = step(&mut scene, &mut c, lie_at + Gesture::LieGlitch.frames() + 5);
+        assert!(matches!(lain.drawing, Drawing::Lie(_)) && lain.aspect == aspect, "{lain:?}");
+        push("cotes-allongee.png", scene.render(Some(window), &[lain]));
+        let asleep = lie_at + 100;
+        step(&mut scene, &mut c, asleep);
+        assert!(scene.figure.look.doze(&mut c, asleep));
+        let sleeping = step(&mut scene, &mut c, asleep + 9);
+        push("cotes-endormie.png", scene.render(Some(window), &[sleeping]));
+        assert!(
+            scene.figure.look.rouse(&mut c, asleep + 20) && scene.figure.look.sit_up(&mut c, asleep + 20)
+        );
+        // son départ assise
+        let gone = asleep + 100;
+        step(&mut scene, &mut c, gone);
+        c.take_off();
+        let mut leave = Vec::new();
+        for frame in (gone..gone + sheets::leaving().len()).step_by(4) {
+            let picture = step(&mut scene, &mut c, frame);
+            leave.push(scene.render(Some(window), &[picture]));
+        }
+        push("cotes-depart-assise.png", contact(&leave, size, leave.len()).0);
+        let _ = lie::Strip::Lie;
+    }
+    for (name, images) in &sheets_of {
+        assert_eq!(images.len(), 2, "{name}");
+        // l'image de chaque côté est déjà une planche (une ligne d'images) : l'une sous l'autre
+        let width = images[0].len() / 4 / size.1 as usize;
+        let (sheet, sheet_size) = contact(images, (width as u32, size.1), 1);
+        save(&dir, name, &sheet, sheet_size);
+    }
+    // son côté tourné n'est pas le miroir de l'ordinaire : debout, rendue à la même place, la moitié
+    // de ses pixels au moins diffère de ce miroir (les couleurs de ses membres échangées)
+    let mut scene = Scene::new(size, HEIGHT);
+    offer_sides(&mut scene);
+    scene.figure.look.set_stands_turned(true);
+    sync_until(&mut scene, |look| look.sides_dressed().stand[1]);
+    let at = Rect::new(Vec2::new(300.0, 200.0), standing_pictures[0].rect.size);
+    let ordinary = scene.render(None, &[Picture { rect: at, ..standing_pictures[0] }]);
+    let turned = scene
+        .render(None, &[Picture { rect: at, drawing: standing_pictures[0].drawing, ..standing_pictures[1] }]);
+    let background = scene.render(None, &[]);
+    let mirrored_ordinary = {
+        // le miroir du rendu ordinaire, autour du milieu de son rectangle
+        let mut out = background.clone();
+        let (x0, x1) = (at.min.x as usize, (at.min.x + at.size.x) as usize);
+        for y in 0..size.1 as usize {
+            for x in x0..x1 {
+                let from = (y * size.0 as usize + x) * 4;
+                let to = (y * size.0 as usize + (x0 + x1 - 1 - x)) * 4;
+                out[to..to + 4].copy_from_slice(&ordinary[from..from + 4]);
+            }
+        }
+        out
+    };
+    let covered = drawn(&turned, &background).iter().filter(|&&d| d).count();
+    let differ = turned
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(mirrored_ordinary.as_chunks::<4>().0)
+        .zip(background.as_chunks::<4>().0)
+        .filter(|((t, m), b)| {
+            t != b && (0..3).map(|k| (i32::from(t[k]) - i32::from(m[k])).abs()).sum::<i32>() > 60
+        })
+        .count();
+    println!("debout tournée : {differ} pixels sur {covered} diffèrent nettement du miroir de l'ordinaire");
+    assert!(differ * 10 > covered, "son côté tourné ressemble trop au miroir de l'ordinaire");
+    save(
+        &dir,
+        "cotes-debout-miroir-de-l-ordinaire.png",
+        &contact(&[ordinary, mirrored_ordinary, turned], size, 3).0,
+        (size.0 * 3, size.1),
+    );
+
+    // à gauche et à droite de l'écran, en même temps : ordinaire à gauche, tournée à droite
+    let wide = (1800, 900);
+    let mut scene = Scene::new(wide, HEIGHT);
+    offer_sides(&mut scene);
+    let screen = Rect::new(Vec2::ZERO, Vec2::new(wide.0 as f32, wide.1 as f32));
+    let mut pictures = Vec::new();
+    for x in [400.0, 1400.0] {
+        scene.figure.look.head_for(x, screen);
+        let aspect = if x < 900.0 { Aspect::Ordinary } else { Aspect::Turned };
+        sync_until(&mut scene, |look| look.sides_dressed().perch[aspect.index()]);
+        let window = Rect::new(Vec2::new(x - 300.0, 480.0), Vec2::new(600.0, 420.0));
+        let mut c = perched(&mut scene, window, Vec2::new(x, window.min.y), 0);
+        pictures.push((window, step(&mut scene, &mut c, sheets::arriving().len() + 20)));
+    }
+    assert_eq!(
+        pictures.iter().map(|(_, p)| p.aspect).collect::<Vec<_>>(),
+        [Aspect::Ordinary, Aspect::Turned]
+    );
+    let mut layers = vec![Scene::rect(scene.desk, screen)];
+    for (window, _) in &pictures {
+        layers.push(Scene::rect(scene.window, *window));
+        layers.push(Scene::rect(scene.title, Rect::new(window.min, Vec2::new(window.size.x, 56.0))));
+    }
+    for (_, picture) in &pictures {
+        layers.extend(scene.figure.layers(picture, screen));
+    }
+    let both = scene.offscreen.render(&layers, None).expect("rendue");
+    save(&dir, "cotes-gauche-et-droite.png", &both, wide);
+
+    // la coupe quand, debout et tournée, elle se met à parler : comparée à l'écart le plus grand de deux
+    // dessins voisins de sa boucle ordinaire, rendus au même endroit (sans son flottement : seuls ses
+    // dessins changent)
+    let mut scene = Scene::new(size, HEIGHT);
+    offer_sides(&mut scene);
+    scene.figure.look.set_stands_turned(true);
+    sync_until(&mut scene, |look| look.sides_dressed().stand[1]);
+    let mut c = capri(&scene.figure, size, Vec2::new(1000.0, 820.0));
+    scene.figure.look.enter(&mut c, 0);
+    let before = step(&mut scene, &mut c, 59);
+    let fixed = before.rect;
+    let mut last = scene.render(None, &[Picture { tilt: None, ..before }]);
+    assert_eq!(scene.figure.look.aspect(), Aspect::Turned);
+    // ce qui change nettement d'une image à l'autre (comme `drawn` le voit d'elle sur le bureau)
+    let changed = |a: &[u8], b: &[u8]| drawn(a, b).iter().filter(|&&d| d).count();
+    c.step(0.0, 60);
+    scene.figure.look.update(&mut c, 60, true, false);
+    c.settle_tilt();
+    let talking = scene.render(None, &[Picture { rect: fixed, tilt: None, ..scene.figure.look.picture(&c) }]);
+    assert_eq!(scene.figure.look.aspect(), Aspect::Ordinary);
+    let cut = changed(&last, &talking);
+    last = talking.clone();
+    let mut ordinary_most = 0;
+    for frame in 61..61 + 60 {
+        let picture = Picture { rect: fixed, tilt: None, ..step(&mut scene, &mut c, frame) };
+        let now = scene.render(None, &[picture]);
+        ordinary_most = ordinary_most.max(changed(&last, &now));
+        last = now;
+    }
+    let pixels = drawn(&talking, &scene.render(None, &[])).iter().filter(|&&d| d).count();
+    println!(
+        "debout, tournée puis parlant : la coupe change {cut} pixels ; deux dessins voisins de sa boucle, \
+         {ordinary_most} au plus ; elle couvre {pixels} pixels"
+    );
+}
+
+/// Ce que pèsent ses textures (`image_bytes`) au repos dans chacun de ses états, ses planches tournées
+/// offertes (le lot 7) : au lancement, sa pose debout tournée chargée, assise tournée (son côté
+/// ordinaire encore là, puis lâché `on_demand::KEEP` après), allongée tournée, de retour à gauche.
+#[test]
+#[ignore = "charge ses planches sur la vraie carte graphique"]
+fn sides_weighed_for_real() {
+    use capri_core::sheets::Aspect;
+
+    let _shared = together();
+    let size = (900, 900);
+    let mb = |scene: &Scene| scene.offscreen.image_bytes() as f64 / 1e6;
+    // debout, elle se tourne ou non (`look::STANDS_TURNED`) : ses deux valeurs
+    for stands_turned in [false, true] {
+        let mut scene = Scene::new(size, HEIGHT);
+        scene.figure.offer_rests(crate::figure::Rests {
+            lying: assets::rest::lying(),
+            sleeping: assets::rest::sleeping(),
+        });
+        offer_sides(&mut scene);
+        scene.figure.look.set_stands_turned(stands_turned);
+        let screen = Rect::new(Vec2::ZERO, Vec2::new(size.0 as f32, size.1 as f32));
+        let mut rows = vec![("au lancement".to_owned(), mb(&scene))];
+        if stands_turned {
+            sync_until(&mut scene, |look| look.sides_dressed().stand[1]);
+        } else {
+            // jamais voulue : rien ne se charge
+            for _ in 0..50 {
+                scene.figure.sync_rests(&mut scene.offscreen, Instant::now());
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            assert!(!scene.figure.look.sides_dressed().stand[1]);
+        }
+        rows.push(("debout, au repos".to_owned(), mb(&scene)));
+        // vers la droite : sa pose assise tournée voulue d'avance, puis posée tournée
+        scene.figure.look.head_for(640.0, screen);
+        sync_until(&mut scene, |look| look.sides_dressed().perch[1]);
+        let window = Rect::new(Vec2::new(340.0, 480.0), Vec2::new(600.0, 420.0));
+        let mut c = perched(&mut scene, window, Vec2::new(640.0, 480.0), 0);
+        step(&mut scene, &mut c, 100);
+        assert_eq!(scene.figure.look.aspect(), Aspect::Turned);
+        rows.push(("assise tournée, ses deux côtés assis là".to_owned(), mb(&scene)));
+        let later = Instant::now() + crate::on_demand::KEEP + std::time::Duration::from_secs(1);
+        scene.figure.sync_rests(&mut scene.offscreen, Instant::now());
+        scene.figure.sync_rests(&mut scene.offscreen, later);
+        assert_eq!(scene.figure.look.sides_dressed().perch, [false, true]);
+        rows.push(("assise tournée, au repos (KEEP passé)".to_owned(), mb(&scene)));
+        scene.figure.look.set_room_to_lie(true);
+        assert!(!scene.figure.look.lie_down(&mut c, 100));
+        sync_until(&mut scene, |look| look.dressed().lying);
+        assert!(scene.figure.look.lie_down(&mut c, 100));
+        rows.push(("allongée tournée".to_owned(), mb(&scene)));
+        for (what, bytes) in &rows {
+            println!("debout tournée {stands_turned} ; {what} : {bytes:.1} Mo de mémoire graphique comptée");
+        }
+    }
+}

@@ -39,6 +39,23 @@
 //!
 //! Le texte est en pixels des planches (y vers le bas, origine en haut à gauche de la case) ;
 //! [`Strip::seat_uv`] le donne en coordonnées normalisées, comme `AlphaMask::feet`.
+//!
+//! **Ses deux côtés** ([`Aspect`], le lot 7, décidé par l'utilisateur le 2 décembre 2026). Son
+//! artiste a dessiné son côté gauche à part : ses planches `*_flipped.png`, rangées **déjà
+//! retournées**, sur les mêmes cases que ses planches ordinaires, pour être affichées en miroir.
+//! Affichée telle quelle, une de ces planches la montrerait du même côté que l'ordinaire, les
+//! couleurs de ses membres échangées (son dessin n'est pas symétrique) ; retournée, c'est le vrai
+//! dessin de son artiste, tournée de l'autre côté. **Le seul miroir permis est celui d'une planche
+//! `_flipped`** ([`mirror_cells`], fait au chargement, case par case) : jamais celui d'une planche
+//! ordinaire, de ses planches de vie, de son dessin d'avant ni de sa bouche (il n'existe pas de
+//! bouche retournée). Mesuré le 2 décembre 2026 sur les vraies planches, une fois retournées : leurs
+//! dessins sont exactement à la place du miroir des dessins ordinaires (le meilleur décalage qui les
+//! rapproche est nul, dans chaque case de chaque planche), et leurs silhouettes n'en diffèrent que
+//! de 0,1 à 0,7 % de leurs pixels pleins (debout et assise ; 6,6 % allongée, où son autre bras pend
+//! devant la fenêtre) : ce qui en est mesuré sur ses planches ordinaires vaut, retourné
+//! ([`Aspect::x`], [`Aspect::columns`]), pour son côté tourné, sauf ce qui ne le vaut pas et a sa
+//! propre mesure ([`TURNED_SPAN`], `stand::TURNED_OUTLINE`, `lie::TURNED_CLOSEST`). L'essai des vraies
+//! planches de l'app le vérifie, mesure par mesure.
 
 use crate::anim::Sheet;
 use crate::geom::Vec2;
@@ -112,6 +129,103 @@ pub const HAIR: ((u32, u32), (u32, u32)) = ((37, 35), (181, 148));
 /// repos) : 70 pixels au 4, 73 au 5, 140 au 2, 271 au 1. Caressée, elle ferme les yeux jusqu'à lui,
 /// et le tient ([`shutting`]).
 pub const CLOSEST: u32 = 4;
+/// Ce qu'elle occupe en largeur dans une case étroite, de son côté tourné : de la colonne 3 à la 190
+/// incluse, mesuré comme [`SPAN`] sur ses quatre boucles tournées. Le miroir de [`SPAN`] s'arrêterait
+/// à la 188 : ses cheveux dépassent de deux pixels de plus de ce côté-là.
+pub const TURNED_SPAN: (u32, u32) = (3, 191);
+
+/// Son côté (voir le module) : l'ordinaire, celui de ses planches ordinaires (assise, elle regarde
+/// vers la droite ; allongée, sa tête est à gauche), ou le tourné, celui de ses planches `_flipped`
+/// retournées (assise, elle regarde vers la gauche ; allongée, sa tête est à droite).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Aspect {
+    #[default]
+    Ordinary,
+    Turned,
+}
+
+impl Aspect {
+    pub const ALL: [Aspect; 2] = [Aspect::Ordinary, Aspect::Turned];
+
+    /// 0 pour l'ordinaire, 1 pour le tourné (pour ranger ce qui va par côté).
+    pub fn index(self) -> usize {
+        match self {
+            Aspect::Ordinary => 0,
+            Aspect::Turned => 1,
+        }
+    }
+
+    /// L'autre côté.
+    pub fn other(self) -> Aspect {
+        match self {
+            Aspect::Ordinary => Aspect::Turned,
+            Aspect::Turned => Aspect::Ordinary,
+        }
+    }
+
+    /// Pour le journal.
+    pub fn describe(self) -> &'static str {
+        match self {
+            Aspect::Ordinary => "son côté ordinaire",
+            Aspect::Turned => "son côté tourné",
+        }
+    }
+
+    /// Le nom du fichier de la planche `ordinary` (celui de sa planche ordinaire, `perch.png`) de ce
+    /// côté : tourné, celui que son artiste lui a donné, `perch_flipped.png`.
+    pub fn file(self, ordinary: &str) -> String {
+        match self {
+            Aspect::Ordinary => ordinary.to_owned(),
+            Aspect::Turned => match ordinary.strip_suffix(".png") {
+                Some(stem) => format!("{stem}_flipped.png"),
+                None => format!("{ordinary}_flipped"),
+            },
+        }
+    }
+
+    /// Le point d'abscisse `x` de son dessin ordinaire (en pixels d'une case de `width` px, une
+    /// coordonnée continue : le bord gauche de la case vaut 0, le droit `width`), à sa place dans son
+    /// dessin de ce côté : le même, ou son miroir.
+    pub fn x(self, x: f32, width: u32) -> f32 {
+        match self {
+            Aspect::Ordinary => x,
+            Aspect::Turned => width as f32 - x,
+        }
+    }
+
+    /// Les colonnes `x0` à `x1` incluses de son dessin ordinaire (une case de `width` px), à leur place
+    /// dans son dessin de ce côté : les mêmes, ou leur miroir.
+    pub fn columns(self, (x0, x1): (u32, u32), width: u32) -> (u32, u32) {
+        match self {
+            Aspect::Ordinary => (x0, x1),
+            Aspect::Turned => (width - 1 - x1, width - 1 - x0),
+        }
+    }
+}
+
+/// Retourne de gauche à droite, sur place, chaque case d'une bande RGBA 8 bits (`width` × `height`,
+/// des cases de `cell` px de large côte à côte) : ce qui fait d'une planche `_flipped` le vrai dessin
+/// de son artiste (voir le module). Rien d'autre ne change : la case `i` reste la case `i`. Une bande
+/// qui n'a pas cette taille, ou dont la largeur n'est pas un nombre entier de cases, est laissée telle
+/// quelle (rend `false`).
+pub fn mirror_cells(rgba: &mut [u8], width: u32, height: u32, cell: u32) -> bool {
+    let (w, h, c) = (width as usize, height as usize, cell as usize);
+    if c == 0 || !w.is_multiple_of(c) || rgba.len() != w * h * 4 {
+        return false;
+    }
+    for row in rgba.chunks_exact_mut(w * 4) {
+        for case in row.chunks_exact_mut(c * 4) {
+            let (mut left, mut right) = (0, c - 1);
+            while left < right {
+                let (a, b) = case.split_at_mut(right * 4);
+                a[left * 4..left * 4 + 4].swap_with_slice(&mut b[..4]);
+                left += 1;
+                right -= 1;
+            }
+        }
+    }
+    true
+}
 
 /// Une planche.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -230,10 +344,31 @@ impl Strip {
         (SEAT_X + shift, SEAT_Y)
     }
 
-    /// [`Strip::seat`] en coordonnées normalisées de la case (0..1).
+    /// [`Strip::seat_uv`] en coordonnées normalisées de la case (0..1).
     pub fn seat_uv(self) -> Vec2 {
         let ((x, y), (w, h)) = (self.seat(), self.cell());
         Vec2::new(x as f32 / w as f32, y as f32 / h as f32)
+    }
+
+    /// [`Strip::seat`] de son côté `aspect` : le même point d'elle dans son dessin de ce côté, son
+    /// miroir (120 dans une case étroite, 166 dans une large : ses cases larges y sont décalées
+    /// d'autant, 288 − 196 − 46 = 46, mesuré). Mesuré sur ses planches tournées : ce qui repose sur le
+    /// bord y va des colonnes 53 à 185, le miroir exact de [`REST`] ; son milieu, à un pixel près.
+    pub fn seat_on(self, aspect: Aspect) -> (u32, u32) {
+        let ((x, y), w) = (self.seat(), self.cell().0);
+        match aspect {
+            Aspect::Ordinary => (x, y),
+            Aspect::Turned => (w - x, y),
+        }
+    }
+}
+
+/// Ce qu'elle occupe en largeur dans une case étroite, de son côté `aspect` : [`SPAN`], ou
+/// [`TURNED_SPAN`] (la première colonne, et celle qui suit la dernière).
+pub fn span(aspect: Aspect) -> (u32, u32) {
+    match aspect {
+        Aspect::Ordinary => SPAN,
+        Aspect::Turned => TURNED_SPAN,
     }
 }
 
@@ -965,5 +1100,67 @@ mod tests {
         assert_eq!(AFTER_BLINK, lie::BLINK_FROM + lie::Strip::LieBlink.count());
         // un seul dessin tenu : 0 ou 1 image compte pour une
         assert_eq!(shutting(1).len(), u64::from(Strip::PerchBlink.count()));
+    }
+
+    /// Le lot 7 : son côté tourné, les noms de ses planches, et le miroir de ce qui est mesuré.
+    #[test]
+    fn her_turned_side_reads_the_flipped_sheets_and_mirrors_what_is_measured() {
+        assert_eq!(Aspect::Ordinary.file("perch.png"), "perch.png");
+        assert_eq!(Aspect::Turned.file("perch.png"), "perch_flipped.png");
+        assert_eq!(Aspect::Turned.file("capri/stand/idle_blink.png"), "capri/stand/idle_blink_flipped.png");
+        assert_eq!(Aspect::default(), Aspect::Ordinary);
+        assert_eq!(Aspect::ALL.map(Aspect::index), [0, 1]);
+        assert_eq!(Aspect::Turned.other(), Aspect::Ordinary);
+        // un point continu, et des colonnes
+        assert_eq!(Aspect::Turned.x(76.0, NARROW), 120.0);
+        assert_eq!(Aspect::Ordinary.x(76.0, NARROW), 76.0);
+        assert_eq!(Aspect::Turned.columns(REST, NARROW), (53, 185));
+        assert_eq!(Aspect::Turned.columns((HAIR.0.0, HAIR.1.0), NARROW), (14, 158));
+        // son point posé tourné : le même point d'elle, dans ses cases étroites et larges
+        for strip in Strip::ALL {
+            let ((x, y), (tx, ty)) = (strip.seat(), strip.seat_on(Aspect::Turned));
+            assert_eq!((tx, ty), (strip.cell().0 - x, y), "{strip:?}");
+            assert_eq!(strip.seat_on(Aspect::Ordinary), strip.seat());
+        }
+        // sa largeur tournée, mesurée : deux colonnes de plus que le miroir, à droite
+        assert_eq!(span(Aspect::Ordinary), SPAN);
+        assert_eq!((NARROW - SPAN.1, NARROW - SPAN.0), (3, 189));
+        assert_eq!(span(Aspect::Turned), (3, 191));
+    }
+
+    /// Retourner une planche retourne chacune de ses cases, et rien d'autre ; deux fois, elle est
+    /// telle qu'avant ; une bande qui n'a pas la taille dite reste telle quelle.
+    #[test]
+    fn mirroring_turns_each_cell_over_in_place() {
+        let (cell, count, height) = (5u32, 3u32, 2u32);
+        let width = cell * count;
+        // chaque pixel porte sa case, sa colonne dans la case et sa ligne
+        let strip: Vec<u8> = (0..width * height)
+            .flat_map(|i| [((i % width) / cell) as u8, (i % width % cell) as u8, (i / width) as u8, 255])
+            .collect();
+        let mut turned = strip.clone();
+        assert!(mirror_cells(&mut turned, width, height, cell));
+        for y in 0..height {
+            for x in 0..width {
+                let at = ((y * width + x) * 4) as usize;
+                assert_eq!(
+                    turned[at..at + 4],
+                    [(x / cell) as u8, (cell - 1 - x % cell) as u8, y as u8, 255],
+                    "({x}, {y})"
+                );
+            }
+        }
+        assert!(mirror_cells(&mut turned, width, height, cell));
+        assert_eq!(turned, strip, "deux fois : telle qu'avant");
+        // de mauvaises tailles : rien ne change
+        let mut same = strip.clone();
+        assert!(!mirror_cells(&mut same, width + 1, height, cell));
+        assert!(!mirror_cells(&mut same, width, height, 4));
+        assert!(!mirror_cells(&mut same, width, height, 0));
+        assert_eq!(same, strip);
+        // une case de largeur impaire : sa colonne du milieu reste à sa place
+        let mut odd = vec![0u8, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3];
+        assert!(mirror_cells(&mut odd, 3, 1, 3));
+        assert_eq!(odd, [0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 1]);
     }
 }

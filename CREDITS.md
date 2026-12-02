@@ -60,6 +60,26 @@ Les six planches où elle est allongée sur le bord d'une fenêtre (`laydown.png
 par le commit `ff478644` du 30 octobre 2026, dont le message les attribue à son artiste : « she
 lies down along her window in her artist's new lay-down frames… ».
 
+### Son côté gauche (`*_flipped.png`, dans `perch/`, `stand/` et `laydown/`)
+
+Dix-sept planches de plus viennent du même projet, à la même révision : son côté gauche, que son
+artiste a dessiné à part parce que son dessin n'est pas symétrique. Huit assise
+(`perch_flipped.png`, `perch_blink_flipped.png`, `perch_talk_flipped.png`,
+`perch_music_flipped.png`, `perch_arrive_flipped.png`, `perch_leave_flipped.png`,
+`perch_glitch_flipped.png`, `perch_blink_glitch_flipped.png`), trois debout (`idle_flipped.png`,
+`idle_blink_flipped.png`, `idle_blink_glitch_flipped.png`) et six allongée
+(`laydown_flipped.png`, `laydown_blink_flipped.png`, `laydown_talk_flipped.png`,
+`laydown_sleep_flipped.png`, `laydown_glitch_flipped.png`, `laydown_leave_flipped.png`).
+
+Elles sont rangées déjà retournées, sur les mêmes cases que les planches ordinaires, pour être
+affichées en miroir : c'est ainsi que Capri les montre, et c'est le seul miroir qu'elle
+s'autorise (jamais celui d'une planche ordinaire). Leur attribution a été vérifiée le
+2 décembre 2026 : la licence du projet dit que « Capri's art and animations are by her artist »,
+son README ne les range pas parmi les parties faites par d'autres, et les commits qui les ont
+apportées les rattachent à son artiste (`c54734a` : « she perches facing left in her artist's
+flipped frames, not a mirror of the right-facing ones », `163bd61`, `ff47864` et `cf3fa56`, déjà
+cités : « …facing left in its flipped set… »). Il n'existe pas de bouche debout de ce côté.
+
 ### Les planches de sa vie (`assets/capri/life/`)
 
 Huit planches viennent du même projet, à la même révision : elle apparaît et s'efface

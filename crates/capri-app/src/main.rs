@@ -431,6 +431,18 @@ impl App {
         let mut figure =
             figure::Figure::new(sprite, stand, perch, life, standing, |image| renderer.add_image(image))?;
         figure.offer_rests(rests);
+        // ses planches tournées (le lot 7) : leurs en-têtes seulement, celles qui retournent ses
+        // planches ordinaires présentes ; chargées à la demande
+        let moves = figure.look.moves();
+        let perch_extras: Vec<capri_core::sheets::Strip> = [
+            (capri_core::sheets::Strip::PerchGlitch, moves.perch_glitch),
+            (capri_core::sheets::Strip::PerchBlinkGlitch, moves.perch_blink_glitch),
+        ]
+        .into_iter()
+        .filter_map(|(strip, there)| there.then_some(strip))
+        .collect();
+        let turned = assets::sides::turned(moves.stand_blink_glitch, &perch_extras);
+        figure.offer_turned(turned);
         let look = &figure.look;
         let offered = look.offered();
         log::info!(
@@ -446,6 +458,19 @@ impl App {
                 (false, false) => "aucun",
             },
             renderer.image_bytes() as f64 / 1_000_000.0
+        );
+        let turns = figure.look.turns();
+        let poses: Vec<&str> = [(turns.stand, "debout"), (turns.perch, "assise"), (turns.lie, "allongée")]
+            .into_iter()
+            .filter_map(|(there, pose)| there.then_some(pose))
+            .collect();
+        log::info!(
+            "son côté tourné : {}",
+            if poses.is_empty() {
+                "aucune pose".to_owned()
+            } else {
+                format!("{}, à la demande", poses.join(", "))
+            }
         );
         let body = figure.look.standing_size();
         // en bas à droite, au-dessus du Dock ou de la barre des tâches

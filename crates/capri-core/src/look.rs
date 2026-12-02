@@ -222,7 +222,7 @@ use crate::mask::AlphaMask;
 use crate::pace::Changes;
 use crate::perch::{FOOT, LurkStature, Reach, Side, Stature};
 use crate::roam::Hold;
-use crate::sheets::{self, lie, life, stand};
+use crate::sheets::{self, Aspect, lie, life, stand};
 
 /// Un tour de sa boucle, debout comme assise : 60 images, 2,5 s.
 pub const TOUR: u64 = 60;
@@ -410,6 +410,109 @@ pub struct NapMasks {
     pub wake: AlphaMask,
 }
 
+/// Ses planches tournées qui existent, pose par pose (le lot 7 ; leurs en-têtes lus au lancement :
+/// [`Look::offer_turned`]). Sans le jeu d'une pose, elle ne se tourne jamais dans cette pose.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Turns {
+    pub stand: bool,
+    pub perch: bool,
+    pub lie: bool,
+}
+
+/// Ce qu'elle veut de ses planches de chaque côté maintenant, pose par pose (rangées par
+/// [`Aspect::index`] : l'ordinaire, puis le tourné) : l'app charge celles qu'elle veut, hors du thread
+/// principal, et lâche les autres un moment après qu'elle n'en veut plus. Debout, ses deux côtés
+/// toujours ; assise, son côté, et celui vers lequel elle va ; allongée, son côté, quand elle en veut
+/// ([`Look::wants`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SideWants {
+    pub stand: [bool; 2],
+    pub perch: [bool; 2],
+    pub lie: [bool; 2],
+}
+
+/// Pourquoi elle a pris un côté ([`Look::take_side_change`]), pour le journal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SideWhy {
+    /// Elle prend une place : vers l'intérieur de l'écran ([`SIDE_BAND`]).
+    Place,
+    /// Elle vient près du curseur pour Claude Code : tournée vers lui.
+    Cursor,
+    /// Debout et tournée, elle parle : elle n'a pas de bouche tournée.
+    Talk,
+    /// Elle guette : toujours de son côté ordinaire.
+    Lurk,
+    /// Le côté qu'elle voulait n'était pas prêt (ses planches pas encore chargées, ou absentes) :
+    /// elle prend sa place de l'autre.
+    Unready,
+    /// Debout, elle ne se tourne pas ([`STANDS_TURNED`]) : son côté ordinaire.
+    Standing,
+}
+
+/// Elle a pris un côté : lequel, et pourquoi ([`Look::take_side_change`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SideChange {
+    pub aspect: Aspect,
+    pub why: SideWhy,
+}
+
+impl SideChange {
+    /// La ligne du journal : ce qu'elle décide, en mots.
+    pub fn describe(&self) -> String {
+        let why = match self.why {
+            SideWhy::Place => "vers l'intérieur de l'écran",
+            SideWhy::Cursor => "vers le curseur",
+            SideWhy::Talk => "pour parler",
+            SideWhy::Lurk => "pour guetter",
+            SideWhy::Unready => "l'autre côté n'étant pas prêt",
+            SideWhy::Standing => "debout",
+        };
+        format!("elle prend {} ({why})", self.aspect.describe())
+    }
+}
+
+/// Se tourne-t-elle debout ? Non, pour l'instant (décidé le 2 décembre 2026) : sa bouche n'existe que
+/// de son côté ordinaire, et revenir à ce côté pour parler changeait 27 982 pixels d'un coup (163 fois
+/// l'écart de deux dessins voisins de sa boucle, mesuré sur ses vraies planches). Debout, elle est donc
+/// toujours de son côté ordinaire, ses planches debout tournées ne sont jamais chargées, et venue près
+/// du curseur elle garde ce côté ; assise et allongée, elle se tourne vers l'intérieur de l'écran. À
+/// `true`, elle se tourne aussi debout, et revient à son côté ordinaire pour parler. Les essais passent
+/// par les deux valeurs ([`Look::set_stands_turned`]).
+pub const STANDS_TURNED: bool = false;
+
+/// Autour du milieu de son écran, une bande morte, de tant de sa largeur : elle y garde le côté
+/// qu'elle avait. À gauche de la bande, son côté ordinaire ; à droite, son côté tourné (le lot 7 :
+/// vers l'intérieur de l'écran). Un dixième : de 45 à 55 % de la largeur de l'écran.
+pub const SIDE_BAND: f32 = 0.1;
+
+/// Le côté qu'elle prend à une place d'abscisse `x` (là où elle est assise, ou ses pieds) sur un écran
+/// `screen`, elle qui avait `had` : vers l'intérieur de l'écran (ordinaire dans sa moitié gauche,
+/// tourné dans sa droite), le sien dans la bande morte du milieu ([`SIDE_BAND`]). Rien n'y est tiré au
+/// hasard.
+pub fn inward(x: f32, screen: Rect, had: Aspect) -> Aspect {
+    let middle = screen.min.x + screen.size.x / 2.0;
+    let half = screen.size.x * SIDE_BAND / 2.0;
+    if x < middle - half {
+        Aspect::Ordinary
+    } else if x > middle + half {
+        Aspect::Turned
+    } else {
+        had
+    }
+}
+
+/// Le côté tourné vers le curseur en `cursor`, elle à l'abscisse `x` : à sa droite (elle regarde alors
+/// vers la gauche), tournée ; à sa gauche, ordinaire ; dessus, celui qu'elle avait (`had`).
+pub fn facing(x: f32, cursor: f32, had: Aspect) -> Aspect {
+    if x > cursor {
+        Aspect::Turned
+    } else if x < cursor {
+        Aspect::Ordinary
+    } else {
+        had
+    }
+}
+
 /// Ses yeux fermés à venir, caressée ([`Look::caress`]) : lesquels (assise ou allongée), à quelle image
 /// (celle où sa boucle passe par le dessin où son clignement commence, [`sheets::BLINK_FROM`]), et le
 /// début de sa boucle alors (s'il change, ils n'ont plus lieu).
@@ -500,6 +603,10 @@ pub enum Drawing {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Picture {
     pub drawing: Drawing,
+    /// De quel côté (le lot 7, [`Look::aspect`]) : la planche de ce côté de sa pose debout, assise ou
+    /// allongée. Toujours l'ordinaire pour son dessin d'avant, ses planches de vie et ses bandes d'une
+    /// intro, qui n'ont qu'un côté, et pour sa bouche, posée seulement sur sa boucle ordinaire.
+    pub aspect: Aspect,
     /// Où, et à quelle taille (pixels entiers).
     pub rect: Rect,
     /// Sa bouche, posée par-dessus, dans le même rectangle.
@@ -690,9 +797,10 @@ enum Clip {
     /// `glitch::TELEPORT_HOLD` ; assise (`seat`), posé sur son bord, debout, à la place de son image
     /// debout. `stamp` : l'image où ce bout de son trajet a commencé (la graine de son glitch) ;
     /// `pose` : assise, où en était sa pose assise à cette image-là, pour qu'elle reprenne au dessin
-    /// figé quand elle se refait (voir [`Look::resume_after`]).
+    /// figé quand elle se refait (voir [`Look::resume_after`]) ; `aspect` : le côté de ce dessin.
     Glitch {
         drawing: Drawing,
+        aspect: Aspect,
         seat: Option<Vec2>,
         stamp: u64,
         pose: Seat,
@@ -868,6 +976,8 @@ struct Sheets {
     lying_glitch: Sheet<lie::Cell>,
     lying_leave: Sheet<lie::Cell>,
     lying_shut: Sheet<lie::Cell>,
+    /// De son côté tourné : tenu à son dessin le plus fermé de ce côté (`lie::TURNED_CLOSEST`).
+    lying_shut_turned: Sheet<lie::Cell>,
     nap: Sheet<life::Cell>,
     wake: Sheet<life::Cell>,
 }
@@ -880,13 +990,13 @@ struct Sheets {
 /// image debout comme elles, [`life::STAND_LEFT`]). Son inclinaison les borne toutes ensemble : elle ne
 /// change pas quand son dessin passe de l'une à l'autre (lancée, arrêtée, relevée, souriante). Son
 /// arrivée et son départ, sa marche, son sommeil debout ne penchent jamais.
-fn build_of(wardrobe: &Wardrobe, stand: bool) -> Build {
+fn build_of(wardrobe: &Wardrobe, stand: bool, aspect: Aspect) -> Build {
     let (w, h) = (stand::CELL_WIDTH as f32, sheets::CELL_HEIGHT as f32);
     let core = if stand {
-        // sa boucle : ses bandes mesurées, de `BAND` lignes depuis `TOP`
+        // sa boucle : ses bandes mesurées, de `BAND` lignes depuis `TOP` (de son côté)
         let mut bands = [None; BANDS];
         let band_of = |row: u32| ((row as usize * BANDS) / h as usize).min(BANDS - 1);
-        for (index, &(x0, x1)) in stand::OUTLINE.iter().enumerate() {
+        for (index, &(x0, x1)) in stand::outline(aspect).iter().enumerate() {
             let top = stand::TOP + index as u32 * stand::BAND;
             let bottom = (top + stand::BAND).min(stand::BOTTOM);
             let (first, last) = (band_of(top), band_of(bottom.saturating_sub(1)));
@@ -900,7 +1010,8 @@ fn build_of(wardrobe: &Wardrobe, stand: bool) -> Build {
         shape_of(&wardrobe.cutout, 0.0, wardrobe.cutout.size().0.max(1) as f32)
     };
     let hip = if stand {
-        Vec2::new(stand::HIP.0 / w, stand::HIP.1 / h)
+        let (x, y) = stand::hip(aspect);
+        Vec2::new(x / w, y / h)
     } else {
         let (cw, ch) = wardrobe.cutout.size();
         Vec2::new(CUTOUT_HIP.0 / cw.max(1) as f32, CUTOUT_HIP.1 / ch.max(1) as f32)
@@ -943,9 +1054,43 @@ fn shape_of(mask: &AlphaMask, shift: f32, width: f32) -> Option<Shape> {
 pub struct Look {
     wardrobe: Wardrobe,
     /// Sa hanche et les silhouettes de ses dessins qui peuvent pencher, pour son corps ([`build_of`]),
-    /// et le numéro qui les distingue de celles de tout autre `Look` (`Capri::set_build_from`).
-    build: Build,
-    build_id: u64,
+    /// de chacun de ses côtés (rangées par [`Aspect::index`]), et les numéros qui les distinguent de
+    /// celles de tout autre `Look` (`Capri::set_build_from`).
+    builds: [Build; 2],
+    build_ids: [u64; 2],
+    /// Son côté, à sa place (le lot 7 : voir [`Look::aspect`]).
+    aspect: Aspect,
+    /// Le côté qu'elle prendra sans doute à sa prochaine place (son trajet, ou tenue, là où elle est) :
+    /// ses planches assises de ce côté-là sont voulues d'avance ([`Look::side_wants`]).
+    heading: Option<Aspect>,
+    /// Elle vient près du curseur, en x = cette abscisse : à sa prochaine place, elle se tourne vers
+    /// lui ([`Look::look_toward`]).
+    toward: Option<f32>,
+    /// Ses planches tournées qui existent ([`Look::offer_turned`]).
+    turns: Turns,
+    /// Debout, de son côté tourné : le masque de clic de sa pose, une fois ses planches chargées.
+    stand_turned: Option<AlphaMask>,
+    /// Assise, de chaque côté : ses planches sont-elles chargées ? (L'ordinaire, au lancement ; l'app
+    /// peut les lâcher et les recharger, et les masques de [`Wardrobe::perch`] restent.)
+    perch_ready: [bool; 2],
+    /// Assise, de son côté tourné : ses masques de clic, une fois chargés.
+    perch_turned: Option<PerchMasks>,
+    /// Le dernier côté qu'elle a pris, pas encore relevé ([`Look::take_side_change`]).
+    side_change: Option<SideChange>,
+    /// Ses planches debout tournées étaient-elles là quand elle a pris sa place ? Sinon, debout, elle
+    /// reste de son côté ordinaire jusqu'à sa prochaine place, même si elles arrivent entre-temps :
+    /// jamais une bascule au milieu de sa boucle.
+    stand_turned_at_place: bool,
+    /// Se tourne-t-elle debout ([`STANDS_TURNED`] ; les essais passent par les deux valeurs) ?
+    stands_turned: bool,
+    /// Assise, le jeu de ce côté a échoué à se charger : il n'existe plus pour elle jusqu'à son
+    /// prochain lancement ([`Look::lose_perch`]).
+    perch_lost: [bool; 2],
+    /// Ce qu'il lui faut sur un bord là où elle est (relu à chaque pas, [`Look::stature_at`]) : tant
+    /// qu'elle n'y est pas ([`Look::stature`]).
+    here: Option<Stature>,
+    /// Les silhouettes que son corps a reçues en dernier ([`Look::build`]).
+    shown_build: usize,
     /// Sa hauteur debout, en pixels de l'overlay.
     height: f32,
     /// Apparaître et s'effacer.
@@ -985,8 +1130,9 @@ pub struct Look {
     greeting_due: bool,
     /// Les jeux de planches de repos qui existent (leurs en-têtes lus au lancement : [`Look::offer`]).
     offered: Wants,
-    /// Ses planches de repos, chargées (avec leurs masques de clic), ou non.
-    lie: Option<LieMasks>,
+    /// Ses planches de repos, chargées (avec leurs masques de clic), ou non ; allongée, de chaque côté
+    /// (rangées par [`Aspect::index`]).
+    lie: [Option<LieMasks>; 2],
     nap: Option<NapMasks>,
     /// Il y a la place pour elle allongée, là où elle est posée ([`Look::set_room_to_lie`]).
     room_to_lie: bool,
@@ -1014,9 +1160,24 @@ impl Look {
     /// `height` : sa hauteur debout, en pixels de l'overlay. Elle est là tout de suite ; pour
     /// qu'elle apparaisse, [`Look::enter`].
     pub fn new(wardrobe: Wardrobe, height: f32) -> Self {
+        let stand = wardrobe.stand.is_some();
+        let id = || BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Self {
-            build: build_of(&wardrobe, wardrobe.stand.is_some()),
-            build_id: BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            builds: Aspect::ALL.map(|aspect| build_of(&wardrobe, stand, aspect)),
+            build_ids: [id(), id()],
+            aspect: Aspect::Ordinary,
+            heading: None,
+            toward: None,
+            turns: Turns::default(),
+            stand_turned: None,
+            perch_ready: [wardrobe.perch.is_some(), false],
+            perch_turned: None,
+            side_change: None,
+            stand_turned_at_place: false,
+            stands_turned: STANDS_TURNED,
+            perch_lost: [false; 2],
+            here: None,
+            shown_build: 0,
             wardrobe,
             height,
             presence: Presence::Here,
@@ -1038,7 +1199,7 @@ impl Look {
             performed: None,
             greeting_due: false,
             offered: Wants::default(),
-            lie: None,
+            lie: [None, None],
             nap: None,
             room_to_lie: false,
             repose: Repose::Awake,
@@ -1076,6 +1237,7 @@ impl Look {
                 lying_glitch: lie::glitching(),
                 lying_leave: lie::leaving(),
                 lying_shut: lie::shutting(EYES_SHUT),
+                lying_shut_turned: lie::shutting_on(EYES_SHUT, Aspect::Turned),
                 nap: life::sleeping(),
                 wake: life::waking(),
             },
@@ -1117,6 +1279,7 @@ impl Look {
             self.finish(entrance, Some(intro::Cut::Talked), frame);
         }
         self.leave_stage(capri);
+        self.take_place(capri);
         self.presence = self.entrance(capri, frame);
     }
 
@@ -1146,6 +1309,8 @@ impl Look {
     /// dessin où elle en est ; partie, elle réapparaît (en chemin, comme elle serait arrivée
     /// là-bas : jamais ses planches de vie).
     fn reverse(&mut self, capri: &mut Capri, frame: u64) {
+        // elle n'ira pas là-bas : ses planches assises de ce côté-là ne sont plus voulues d'avance
+        self.heading = None;
         // en chemin : elle revient comme elle allait arriver ; sinon (cachée), comme d'habitude
         let trip = match self.presence {
             Presence::Vanishing(_, Exit::Trip(way)) | Presence::Gone(_, Exit::Trip(way)) => Some(way),
@@ -1153,7 +1318,11 @@ impl Look {
         };
         let back = |look: &mut Self, capri: &mut Capri| match trip {
             Some(way) => look.trip_arrival(capri, frame, way),
-            None => look.entrance(capri, frame),
+            // elle apparaît : sa place
+            None => {
+                look.take_place(capri);
+                look.entrance(capri, frame)
+            }
         };
         self.presence = match self.presence {
             Presence::Here | Presence::Appearing(_) | Presence::Entering(_) => return,
@@ -1165,8 +1334,9 @@ impl Look {
             {
                 let Clip::Glitch { stamp, .. } = run.clip else { return };
                 self.seat = Seat::Standing;
-                let drawing = self.standing(capri).drawing;
-                let clip = Clip::Glitch { drawing, seat: None, stamp, pose: Seat::Standing };
+                let standing = self.standing(capri);
+                let (drawing, aspect) = (standing.drawing, standing.aspect);
+                let clip = Clip::Glitch { drawing, aspect, seat: None, stamp, pose: Seat::Standing };
                 let run = Run { clip, ..run }.turned(frame);
                 self.resume_after(capri, run, frame);
                 Presence::Appearing(run)
@@ -1185,7 +1355,7 @@ impl Look {
                 let run = run.turned(frame);
                 self.resume_after(capri, run, frame);
                 // elle s'effaçait allongée : elle y réapparaît allongée, et le reste
-                if run.lying() && self.lie.is_some() {
+                if run.lying() && self.lie_masks().is_some() {
                     self.repose = Repose::Lying { since: frame + run.left(frame) };
                 }
                 Presence::Appearing(run)
@@ -1198,6 +1368,8 @@ impl Look {
     /// finit de s'effacer là où elle était, et n'ira pas plus loin. Sans ses planches de vie, elle
     /// est partie tout de suite ([`Look::is_gone`]).
     pub fn vanish(&mut self, capri: &mut Capri, frame: u64) {
+        // cachée, elle n'ira pas là-bas : ses planches assises de ce côté-là ne sont plus voulues
+        self.heading = None;
         let picture = self.drawn(capri);
         self.frame = self.frame.max(frame);
         if self.is_here() {
@@ -1260,7 +1432,7 @@ impl Look {
         let picture = self.drawn(capri);
         self.frame = self.frame.max(frame);
         self.stop(capri);
-        let (run, way) = self.departure(capri, picture.drawing, way, frame);
+        let (run, way) = self.departure(capri, &picture, way, frame);
         self.presence = match run {
             Some(run) => Presence::Vanishing(run, Exit::Trip(way)),
             None => Presence::Gone(None, Exit::Trip(way)),
@@ -1271,21 +1443,31 @@ impl Look {
     /// Comment elle s'en va pour changer de place, d'après ce qui est dessiné (`drawing`) et la
     /// façon voulue (`way`) : la suite qui l'efface (aucune : partie d'un coup), et la façon de son
     /// trajet (un départ debout, ou dans un glitch, en fait un trajet dans un glitch).
-    fn departure(&mut self, capri: &mut Capri, drawing: Drawing, way: Way, frame: u64) -> (Option<Run>, Way) {
+    fn departure(
+        &mut self,
+        capri: &mut Capri,
+        picture: &Picture,
+        way: Way,
+        frame: u64,
+    ) -> (Option<Run>, Way) {
         if capri.lurking().is_some() {
             return (Some(slide(capri, false, frame)), way);
         }
+        let drawing = picture.drawing;
         match (drawing, self.seated_at(capri)) {
             // allongée : son départ allongé ; assise, par les dessins de son artiste : son départ assis
             (Drawing::Lie(_), _) => (self.has_life().then(|| self.exit(capri, drawing, frame)), way),
             (Drawing::Perch(_), Some(_)) if way == Way::Drawn => {
                 (self.has_life().then(|| self.exit(capri, drawing, frame)), way)
             }
-            // assise, dans un glitch : sa case du moment, figée sur son bord
-            (Drawing::Perch(_), Some(at)) => (self.glitch_run(drawing, Some(at), frame), Way::Glitch),
+            // assise, dans un glitch : sa case du moment, figée sur son bord, de son côté
+            (Drawing::Perch(_), Some(at)) => {
+                (self.glitch_run(drawing, picture.aspect, Some(at), frame), Way::Glitch)
+            }
             // debout, toujours dans un glitch : son image debout, son tour arrêté (sa boucle figée)
             _ => {
-                let run = self.glitch_run(self.standing(capri).drawing, None, frame);
+                let standing = self.standing(capri);
+                let run = self.glitch_run(standing.drawing, standing.aspect, None, frame);
                 if run.is_some() {
                     capri.still(None);
                 }
@@ -1296,10 +1478,10 @@ impl Look {
 
     /// Un bout de son trajet dans un glitch, sur le dessin `drawing` (assise sur le bord en `seat`,
     /// ou debout), à partir de l'image `frame`, qui se défait (à l'endroit) ; aucun à force nulle.
-    fn glitch_run(&self, drawing: Drawing, seat: Option<Vec2>, frame: u64) -> Option<Run> {
+    fn glitch_run(&self, drawing: Drawing, aspect: Aspect, seat: Option<Vec2>, frame: u64) -> Option<Run> {
         (self.teleport > 0.0).then(|| {
             Run::new(
-                Clip::Glitch { drawing, seat, stamp: frame, pose: self.seat },
+                Clip::Glitch { drawing, aspect, seat, stamp: frame, pose: self.seat },
                 frame,
                 glitch::AWAY.frames(),
             )
@@ -1317,13 +1499,15 @@ impl Look {
         self.wake_up(capri);
         // ce qu'elle faisait là où elle était ne compte plus : ni un départ de son bord à finir,
         // ni une boucle assise à reprendre
-        match capri.seat().filter(|_| self.has_perch()) {
+        match capri.seat().filter(|_| self.can_sit()) {
             Some(at) => {
                 self.last_seat = Some(at);
                 self.seat = Seat::Sitting { since: frame };
             }
             None => self.seat = Seat::Standing,
         }
+        // sa place : son côté, avant que rien d'elle ne s'y montre
+        self.take_place(capri);
         self.presence = self.trip_arrival(capri, frame, way);
     }
 
@@ -1333,25 +1517,26 @@ impl Look {
     /// boucle se refait dans un glitch, à l'image où elle reprendra (jamais ses planches de vie) ; à
     /// force nulle, elle est là d'un coup.
     fn trip_arrival(&mut self, capri: &mut Capri, frame: u64, way: Way) -> Presence {
-        let seat = capri.seat().filter(|_| self.has_perch());
+        let seat = capri.seat().filter(|_| self.can_sit());
         if capri.lurking().is_some() || (seat.is_some() && way == Way::Drawn) {
             return self.entrance(capri, frame);
         }
         self.act = None;
         self.wake_up(capri);
-        let drawing = match seat {
+        let (drawing, aspect) = match seat {
             Some(at) => {
                 self.last_seat = Some(at);
                 self.seat = Seat::Sitting { since: frame };
-                // sa boucle assise, à son premier dessin : là où elle reprendra
-                Drawing::Perch(self.sitting_loop(0).at(0))
+                // sa boucle assise, à son premier dessin : là où elle reprendra, de son côté
+                (Drawing::Perch(self.sitting_loop(0).at(0)), self.perch_side().unwrap_or(Aspect::Ordinary))
             }
             None => {
                 self.seat = Seat::Standing;
-                self.standing(capri).drawing
+                let standing = self.standing(capri);
+                (standing.drawing, standing.aspect)
             }
         };
-        match self.glitch_run(drawing, seat, frame) {
+        match self.glitch_run(drawing, aspect, seat, frame) {
             Some(run) => {
                 // à l'envers : de rien jusqu'à elle
                 let run = Run { from: run.len - 1, backward: true, ..run };
@@ -1519,9 +1704,10 @@ impl Look {
         self.walking = None;
         self.wake_up(capri);
         self.seat = Seat::Standing;
-        // debout là où sont ses pieds : sa place, dans l'écran
+        // debout là où sont ses pieds : sa place, dans l'écran, et son côté là
         capri.set_at(capri.feet());
         let place = capri.feet();
+        self.take_place(capri);
         capri.still(None);
         let stage = match act {
             Act::Fall => {
@@ -1574,6 +1760,7 @@ impl Look {
         self.frame = self.frame.max(frame);
         self.finish(entrance, Some(intro::Cut::Talked), frame);
         self.leave_stage(capri);
+        self.take_place(capri);
         self.presence = self.entrance(capri, frame);
     }
 
@@ -1613,6 +1800,7 @@ impl Look {
         if self.height != entrance.height {
             self.finish(entrance, Some(intro::Cut::Resized), frame);
             self.leave_stage(capri);
+            self.take_place(capri);
             return self.entrance(capri, frame);
         }
         let going = Presence::Entering(entrance);
@@ -1670,6 +1858,7 @@ impl Look {
             Stage::Walking { since } => self.alive(capri, self.sheets.walk.at(frame.saturating_sub(since))),
             Stage::Gathering => Picture {
                 drawing: Drawing::Gather(act::gather_key(frame.saturating_sub(entrance.since))),
+                aspect: Aspect::Ordinary,
                 rect: life::over_stand(capri.pose().rect),
                 mouth: None,
                 boil_seed: 0,
@@ -1726,7 +1915,7 @@ impl Look {
             capri.unstill();
             return Presence::Here;
         }
-        let run = match capri.seat().filter(|_| self.has_perch()) {
+        let run = match capri.seat().filter(|_| self.can_sit()) {
             Some(at) => {
                 self.last_seat = Some(at);
                 Run::new(Clip::PerchArrive { at }, frame, self.sheets.arriving.len())
@@ -1812,9 +2001,18 @@ impl Look {
         self.wardrobe.stand.is_some()
     }
 
-    /// Ses planches assises sont-elles là ?
+    /// Ses planches assises sont-elles là (celles d'un de ses côtés au moins, qui n'a pas échoué à se
+    /// charger) ?
     pub fn has_perch(&self) -> bool {
-        self.wardrobe.perch.is_some()
+        Aspect::ALL.into_iter().any(|aspect| self.perch_offered(aspect))
+    }
+
+    /// Peut-elle se montrer assise maintenant : ses planches assises là, et celles d'un de ses côtés
+    /// chargées ([`Look::perch_side`]) ? Toujours, sans ses planches tournées ; sinon, elle se tient
+    /// debout sur son bord le temps qu'elles se rechargent, comme sans planches assises, puis s'y
+    /// assoit (ce qui n'arrive qu'après un chargement qui échoue, ou entre deux pas).
+    fn can_sit(&self) -> bool {
+        self.has_perch() && self.perch_side().is_some()
     }
 
     /// Cette planche de sa vie est-elle là, avec sa pose debout sur laquelle elle s'aligne ?
@@ -1847,12 +2045,12 @@ impl Look {
             Gesture::Rise => self.has_move(life::Strip::Glitch),
             Gesture::Grin => self.has_move(life::Strip::Grin),
             Gesture::PerchGlitch => self.has_perch() && self.wardrobe.moves.perch_glitch,
-            Gesture::LieGlitch => self.has_perch() && self.lie.is_some(),
+            Gesture::LieGlitch => self.has_perch() && self.lie_masks().is_some(),
             // aucune planche : un glitch calculé sur son dessin du moment, s'il a une force
             Gesture::Jolt => self.jolt > 0.0,
             // son clignement, qui fait partie de sa pose assise, ou allongée
             Gesture::PerchEyesShut => self.has_perch(),
-            Gesture::LieEyesShut => self.has_perch() && self.lie.is_some(),
+            Gesture::LieEyesShut => self.has_perch() && self.lie_masks().is_some(),
         }
     }
 
@@ -1904,7 +2102,7 @@ impl Look {
     fn is_lying(&self, capri: &Capri) -> bool {
         matches!(self.seat, Seat::Sitting { .. })
             && capri.seat().is_some()
-            && self.lie.is_some()
+            && self.lie_masks().is_some()
             && matches!(self.repose, Repose::Lying { .. })
     }
 
@@ -2023,9 +2221,336 @@ impl Look {
     }
 
     /// Ses planches allongées sont là (leurs masques de clic), ou plus : reprises pendant qu'elle
-    /// est allongée, elle se rassoit d'un coup, au pas suivant.
+    /// est allongée, elle se rassoit d'un coup, au pas suivant. De son côté ordinaire
+    /// ([`Look::dress_lying_on`]).
     pub fn dress_lying(&mut self, masks: Option<LieMasks>) {
-        self.lie = masks;
+        self.dress_lying_on(Aspect::Ordinary, masks);
+    }
+
+    /// [`Look::dress_lying`], de son côté `aspect` : elle ne s'allonge que de son côté, ses planches
+    /// de ce côté-là chargées.
+    pub fn dress_lying_on(&mut self, aspect: Aspect, masks: Option<LieMasks>) {
+        self.lie[aspect.index()] = masks;
+    }
+
+    /// Ses masques de clic allongée, de son côté, s'ils sont chargés : ce qui dit qu'elle peut se
+    /// montrer allongée.
+    fn lie_masks(&self) -> Option<&LieMasks> {
+        self.lie[self.aspect.index()].as_ref()
+    }
+
+    /// Peut-elle s'allonger de ce côté (ses planches de ce côté existent) ?
+    fn lie_offered(&self, aspect: Aspect) -> bool {
+        match aspect {
+            Aspect::Ordinary => self.offered.lying,
+            Aspect::Turned => self.turns.lie && self.has_perch(),
+        }
+    }
+
+    /// Son côté, à sa place (le lot 7) : elle le prend en prenant une place (au bout d'un trajet, en
+    /// se posant sur un bord, lâchée ou au bout d'un lancer, en apparaissant), vers l'intérieur de
+    /// l'écran ([`inward`]), ou vers le curseur quand elle vient près de lui pour Claude Code
+    /// ([`Look::look_toward`]), et n'en change plus tant qu'elle reste là ; seule exception, debout et
+    /// tournée, elle revient à son côté ordinaire en se mettant à parler (elle n'a pas de bouche
+    /// tournée). Guettant, toujours l'ordinaire. Elle ne prend un côté que si ses planches de la pose
+    /// où elle prend sa place sont prêtes ; sinon, celui qu'elle a (ou l'autre, s'il ne l'est pas non
+    /// plus). Chaque pose dessine de son côté seulement si ses planches de ce côté sont là
+    /// ([`Picture::aspect`]) ; sinon de l'ordinaire.
+    pub fn aspect(&self) -> Aspect {
+        self.aspect
+    }
+
+    /// Ses planches tournées qui existent, pose par pose (leurs en-têtes lus au lancement ; ou plus,
+    /// quand un chargement a échoué) : seulement avec la pose ordinaire qu'elles retournent. Sans
+    /// effet sur ce qu'elle fait déjà.
+    pub fn offer_turned(&mut self, turns: Turns) {
+        self.turns = Turns {
+            stand: turns.stand && self.has_stand(),
+            perch: turns.perch && self.has_perch(),
+            lie: turns.lie && self.has_perch(),
+        };
+        if !self.turns.stand {
+            self.stand_turned = None;
+        }
+        if !self.turns.perch {
+            self.perch_turned = None;
+            self.perch_ready[1] = false;
+        }
+        if !self.turns.lie {
+            self.lie[1] = None;
+        }
+    }
+
+    /// Ses planches tournées qui existent ([`Look::offer_turned`]).
+    pub fn turns(&self) -> Turns {
+        self.turns
+    }
+
+    /// Debout, ses planches tournées sont là (le masque de clic de leur pose), ou plus.
+    pub fn dress_stand_turned(&mut self, mask: Option<AlphaMask>) {
+        self.stand_turned = mask.filter(|_| self.turns.stand);
+    }
+
+    /// Se tourne-t-elle debout ? [`STANDS_TURNED`] (l'app n'en change jamais). Pour les essais, qui
+    /// passent par les deux valeurs.
+    pub fn set_stands_turned(&mut self, on: bool) {
+        self.stands_turned = on;
+    }
+
+    /// Se tourne-t-elle debout ([`Look::set_stands_turned`]) ?
+    pub fn stands_turned(&self) -> bool {
+        self.stands_turned
+    }
+
+    /// Assise, ses planches de son côté `aspect` ont échoué à se charger (ou à se recharger) : ce jeu
+    /// n'existe plus pour elle jusqu'à son prochain lancement, et elle s'assoit de l'autre côté (sans
+    /// aucun, elle se tient debout sur les fenêtres, comme sans planches assises).
+    pub fn lose_perch(&mut self, aspect: Aspect) {
+        self.perch_lost[aspect.index()] = true;
+        self.dress_perch(aspect, None);
+    }
+
+    /// Assise, ses planches de son côté `aspect` sont là, ou plus (lâchées : elles se rechargent quand
+    /// elle en veut). De son côté ordinaire, ses masques de clic restent ceux du lancement
+    /// ([`Wardrobe::perch`]) : seul compte qu'elles soient là ou non.
+    pub fn dress_perch(&mut self, aspect: Aspect, masks: Option<PerchMasks>) {
+        match aspect {
+            Aspect::Ordinary => self.perch_ready[0] = masks.is_some() && self.perch_offered(aspect),
+            Aspect::Turned => {
+                self.perch_turned = masks.filter(|_| self.turns.perch);
+                self.perch_ready[1] = self.perch_turned.is_some();
+            }
+        }
+    }
+
+    /// Ses planches de chaque côté, sont-elles là (pour les essais et le journal) : debout, assise,
+    /// allongée.
+    pub fn sides_dressed(&self) -> SideWants {
+        let stand = [self.stand_ready(Aspect::Ordinary), self.stand_ready(Aspect::Turned)];
+        let perch = Aspect::ALL.map(|aspect| self.perch_ready_on(aspect));
+        let lie = Aspect::ALL.map(|aspect| self.lie[aspect.index()].is_some());
+        SideWants { stand, perch, lie }
+    }
+
+    /// Ce qu'elle veut de ses planches de chaque côté maintenant ([`SideWants`]) : debout, ses deux
+    /// côtés, toujours (ils ne pèsent pas lourd), si elle se tourne debout ([`STANDS_TURNED`]) ;
+    /// assise, le côté où elle s'assiérait à sa place, celui où elle s'assiérait sans doute à sa
+    /// prochaine (en chemin, ou tenue ; jamais cachée), et, tant que son côté n'est pas chargé, celui
+    /// qui l'est (jamais lâché : elle s'y assoit en attendant) ; allongée, son côté, tant qu'elle en
+    /// veut ([`Look::wants`]).
+    pub fn side_wants(&self) -> SideWants {
+        let stand = [self.has_stand(), self.has_stand() && self.turns.stand && self.stands_turned];
+        let mut perch = [false; 2];
+        if let Some(own) = self.sits(self.aspect) {
+            perch[own.index()] = true;
+            if let Some(heading) = self.heading.filter(|_| !self.is_hidden()).and_then(|h| self.sits(h)) {
+                perch[heading.index()] = true;
+            }
+            if !self.perch_ready_on(own)
+                && let Some(ready) = self.perch_side()
+            {
+                perch[ready.index()] = true;
+            }
+        }
+        let mut lie = [false; 2];
+        if self.wants().lying && self.lie_offered(self.aspect) {
+            lie[self.aspect.index()] = true;
+        }
+        SideWants { stand, perch, lie }
+    }
+
+    /// Elle va changer de place, vers l'abscisse `x` de l'écran `screen` (`crate::roam` le dit en la
+    /// faisant partir) : ses planches assises du côté qu'elle y prendrait sont voulues d'avance
+    /// ([`Look::side_wants`]). Rien n'est décidé ici : son côté se prend à son arrivée.
+    pub fn head_for(&mut self, x: f32, screen: Rect) {
+        self.heading = Some(inward(x, screen, self.aspect));
+    }
+
+    /// Elle vient près du curseur, en x = `cursor` (`crate::roam`, pour Claude Code) : à sa prochaine
+    /// place, elle se tourne vers lui ([`facing`]) plutôt que vers l'intérieur de l'écran.
+    pub fn look_toward(&mut self, cursor: f32) {
+        self.toward = Some(cursor);
+        self.heading = None;
+    }
+
+    /// Le dernier côté qu'elle a pris, une fois (pour le journal).
+    pub fn take_side_change(&mut self) -> Option<SideChange> {
+        self.side_change.take()
+    }
+
+    /// Ses planches debout de ce côté sont-elles là (et, tournée, se tourne-t-elle debout) ?
+    fn stand_ready(&self, aspect: Aspect) -> bool {
+        match aspect {
+            Aspect::Ordinary => self.has_stand(),
+            Aspect::Turned => {
+                self.stands_turned && self.has_stand() && self.turns.stand && self.stand_turned.is_some()
+            }
+        }
+    }
+
+    /// Ses planches assises de ce côté existent-elles (et n'ont pas échoué à se charger) ?
+    fn perch_offered(&self, aspect: Aspect) -> bool {
+        let there = match aspect {
+            Aspect::Ordinary => true,
+            Aspect::Turned => self.turns.perch,
+        };
+        there && self.wardrobe.perch.is_some() && !self.perch_lost[aspect.index()]
+    }
+
+    /// Le côté où elle s'assiérait si elle voulait celui-ci : lui, si son jeu existe ; sinon l'autre ;
+    /// `None` sans aucun.
+    fn sits(&self, aspect: Aspect) -> Option<Aspect> {
+        [aspect, aspect.other()].into_iter().find(|&side| self.perch_offered(side))
+    }
+
+    /// Ses planches assises de ce côté sont-elles là (chargées) ?
+    fn perch_ready_on(&self, aspect: Aspect) -> bool {
+        self.perch_offered(aspect) && self.perch_ready[aspect.index()]
+    }
+
+    /// Le côté de ses dessins debout (sans savoir si elle guette) : le sien, si ses planches debout
+    /// de ce côté sont là ; sinon l'ordinaire.
+    fn stand_aspect(&self) -> Aspect {
+        let turned = self.aspect == Aspect::Turned && self.stand_turned_at_place;
+        if turned && self.stand_ready(Aspect::Turned) { Aspect::Turned } else { Aspect::Ordinary }
+    }
+
+    /// Le côté de ses dessins debout maintenant : [`Look::stand_aspect`] ; guettant, toujours
+    /// l'ordinaire.
+    fn stand_side(&self, capri: &Capri) -> Aspect {
+        if capri.lurking().is_some() { Aspect::Ordinary } else { self.stand_aspect() }
+    }
+
+    /// Le côté de ses dessins assis : le sien, si ses planches assises de ce côté sont là ; sinon
+    /// l'autre, s'il l'est (ce qui n'arrive qu'après un chargement qui échoue) ; `None` : aucun, elle
+    /// ne se dessine pas assise.
+    fn perch_side(&self) -> Option<Aspect> {
+        [self.aspect, self.aspect.other()].into_iter().find(|&aspect| self.perch_ready_on(aspect))
+    }
+
+    /// Elle prend sa place, là où `capri` est maintenant (voir [`Look::aspect`]) : son côté, d'après
+    /// la place et ses planches prêtes ; son corps reçoit tout de suite ses silhouettes de ce côté
+    /// (pour son élan). Rien n'est tiré au hasard.
+    fn take_place(&mut self, capri: &mut Capri) {
+        self.place_side(capri);
+        self.stand_turned_at_place = self.stand_ready(Aspect::Turned);
+        self.here = Some(self.stature_here(capri));
+        let side = self.stand_side(capri).index();
+        self.shown_build = side;
+        capri.set_build_from(self.build_ids[side], &self.builds[side]);
+    }
+
+    /// Ce qu'il lui faut sur un bord là où `capri` est (son point posé, ou ses pieds).
+    fn stature_here(&self, capri: &Capri) -> Stature {
+        let x = capri.seat().map_or(capri.feet().x, |seat| seat.x);
+        self.stature_at(x, capri.bounds())
+    }
+
+    /// Ce qu'il lui faut sur un bord où elle prendrait ce côté : celle de ce côté, ses planches
+    /// chargées ; sinon, elle pourrait y prendre celui qui l'est ([`Look::place_side`]) : de quoi
+    /// tenir de l'un et de l'autre.
+    fn needs_on(&self, side: Aspect) -> Stature {
+        let own = seated_stature_on(self.height, side);
+        match self.perch_side() {
+            Some(ready) if ready != side && !self.perch_ready_on(side) => {
+                wider(own, seated_stature_on(self.height, ready))
+            }
+            _ => own,
+        }
+    }
+
+    /// Le côté qu'elle prendrait sur un bord d'abscisse `x` de l'écran `screen`, ses planches prêtes ou
+    /// non : vers l'intérieur de l'écran ([`inward`]), parmi ceux dont le jeu existe.
+    fn side_at(&self, x: f32, screen: Rect) -> Aspect {
+        self.sits(inward(x, screen, self.aspect)).unwrap_or(Aspect::Ordinary)
+    }
+
+    /// Le côté qu'elle prend à sa place (voir [`Look::take_place`]).
+    fn place_side(&mut self, capri: &Capri) {
+        self.heading = None;
+        let toward = self.toward.take();
+        if capri.lurking().is_some() {
+            self.set_aspect(Aspect::Ordinary, SideWhy::Lurk);
+            return;
+        }
+        let seat = capri.seat().filter(|_| self.has_perch());
+        // debout, elle ne se tourne pas (`STANDS_TURNED`) : son côté ordinaire, où qu'elle soit
+        if seat.is_none() && !self.stands_turned {
+            self.set_aspect(Aspect::Ordinary, SideWhy::Standing);
+            return;
+        }
+        let x = seat.map_or(capri.feet().x, |seat| seat.x);
+        let (wanted, why) = match toward {
+            Some(cursor) => (facing(x, cursor, self.aspect), SideWhy::Cursor),
+            None => (inward(x, capri.bounds(), self.aspect), SideWhy::Place),
+        };
+        let ready = |aspect: Aspect| match seat {
+            Some(_) => self.perch_ready_on(aspect),
+            None => self.stand_ready(aspect),
+        };
+        let (aspect, why) = if ready(wanted) {
+            (wanted, why)
+        } else if ready(wanted.other()) {
+            (wanted.other(), SideWhy::Unready)
+        } else if seat.is_some() {
+            // posée, aucun côté de sa pose assise chargé (au lancement, avant le premier pas) : celui
+            // de sa place, parmi ceux qui existent, qu'elle voudra ; debout sur son bord jusque-là
+            (self.sits(wanted).unwrap_or(wanted), why)
+        } else {
+            (self.aspect, why)
+        };
+        self.set_aspect(aspect, why);
+    }
+
+    /// Elle prend ce côté, pour cette raison ; le journal l'apprendra s'il change.
+    fn set_aspect(&mut self, aspect: Aspect, why: SideWhy) {
+        if aspect != self.aspect {
+            self.aspect = aspect;
+            self.side_change = Some(SideChange { aspect, why });
+        }
+    }
+
+    /// Ce qu'il lui faut sur un bord d'abscisse `x` de l'écran `screen` (son point posé) : celle du
+    /// côté qu'elle y prendra ([`inward`]) ; si ses planches de ce côté ne sont pas encore chargées
+    /// (elles se chargent pendant qu'elle y va), de quoi tenir aussi du côté qui l'est, qu'elle
+    /// prendrait si elles n'arrivaient pas à temps. Sans planches assises, debout, comme avant. Pour
+    /// choisir un bord, s'y poser lâchée, ou vérifier celui où elle arrive (`crate::roam`).
+    pub fn stature_at(&self, x: f32, screen: Rect) -> Stature {
+        if !self.has_perch() {
+            return self.stature_standing();
+        }
+        self.needs_on(self.side_at(x, screen))
+    }
+
+    /// Les parts de l'écran `screen` où elle prendrait chacun de ses côtés sur un bord, et ce qu'il lui
+    /// faut sur un bord dans chacune ([`Look::stature_at`]) : de gauche à droite, `(ce qu'il faut, de
+    /// x, à x)` (bornes comprises). Une seule, tout l'écran, sans son côté tourné assis. Pour choisir un
+    /// bord (`crate::roam`) : chaque morceau de bord y est mesuré du côté qu'elle y aura.
+    pub fn seated_regions(&self, screen: Rect) -> Vec<(Stature, f32, f32)> {
+        if !self.has_perch() {
+            return vec![(self.stature_standing(), f32::NEG_INFINITY, f32::INFINITY)];
+        }
+        let (ordinary, turned) = (self.sits(Aspect::Ordinary), self.sits(Aspect::Turned));
+        if ordinary == turned {
+            let side = ordinary.unwrap_or(Aspect::Ordinary);
+            return vec![(self.needs_on(side), f32::NEG_INFINITY, f32::INFINITY)];
+        }
+        // la limite d'`inward` : la bande morte va au côté qu'elle a
+        let middle = screen.min.x + screen.size.x / 2.0;
+        let half = screen.size.x * SIDE_BAND / 2.0;
+        let (left_end, right_start) = match self.aspect {
+            Aspect::Ordinary => (middle + half, (middle + half).next_up()),
+            Aspect::Turned => ((middle - half).next_down(), middle - half),
+        };
+        vec![
+            (self.needs_on(Aspect::Ordinary), f32::NEG_INFINITY, left_end),
+            (self.needs_on(Aspect::Turned), right_start, f32::INFINITY),
+        ]
+    }
+
+    /// Debout, ce qu'il lui faut sur un bord (sans planches assises).
+    fn stature_standing(&self) -> Stature {
+        Stature::standing(self.standing_size(), self.standing_feet(), self.height)
     }
 
     /// Ses planches pour dormir debout sont là, ou plus : reprises pendant qu'elle dort debout, elle
@@ -2036,7 +2561,7 @@ impl Look {
 
     /// Ses planches allongées, son sommeil debout : sont-elles là ?
     pub fn dressed(&self) -> Wants {
-        Wants { lying: self.lie.is_some(), sleeping: self.nap.is_some() }
+        Wants { lying: self.lie_masks().is_some(), sleeping: self.nap.is_some() }
     }
 
     /// Ce qu'elle veut de ses planches de repos maintenant : celles qu'elle montre (allongée,
@@ -2065,9 +2590,11 @@ impl Look {
         self.room_to_lie = room;
     }
 
-    /// Ce qu'il lui faut sur son bord pour s'y allonger (`perch::fits`), si elle peut s'allonger.
+    /// Ce qu'il lui faut sur son bord pour s'y allonger (`perch::fits`), si elle peut s'allonger :
+    /// de son côté (elle s'allonge du côté qu'elle avait assise), la place de l'autre côté de son
+    /// point posé que celui de son côté ordinaire quand elle est tournée.
     pub fn lying_stature(&self) -> Option<Stature> {
-        self.offered.lying.then(|| lying_stature(self.height))
+        self.lie_offered(self.aspect).then(|| lying_stature_on(self.height, self.aspect))
     }
 
     /// Son repos (voir le module).
@@ -2097,7 +2624,7 @@ impl Look {
     /// là, elle en a envie ([`Look::wants`]) et reste assise : rend `false`, comme quand elle ne
     /// le peut pas. Rend `true` si elle s'allonge.
     pub fn lie_down(&mut self, capri: &mut Capri, frame: u64) -> bool {
-        if !self.offered.lying
+        if !self.lie_offered(self.aspect)
             || !self.room_to_lie
             || !self.is_sitting(capri)
             || !self.free(capri)
@@ -2107,7 +2634,7 @@ impl Look {
             return false;
         }
         self.frame = self.frame.max(frame);
-        if self.lie.is_none() {
+        if self.lie_masks().is_none() {
             self.lie_wish = Some(frame);
             return false;
         }
@@ -2398,10 +2925,15 @@ impl Look {
     /// le bord, la place de ses cheveux au-dessus et de ses jambes en dessous, et ce qui repose sur
     /// le bord (de sa main à son genou) ; sans planches assises, debout, comme avant.
     pub fn stature(&self) -> Stature {
-        if self.has_perch() {
-            seated_stature(self.height)
-        } else {
-            Stature::standing(self.standing_size(), self.standing_feet(), self.height)
+        if !self.has_perch() {
+            return self.stature_standing();
+        }
+        // sur son bord, de son côté ; ailleurs, celui qu'elle prendrait sur un bord là où elle est
+        match (self.seat, self.perch_side()) {
+            (Seat::Arriving { .. } | Seat::Sitting { .. }, Some(aspect)) if !self.is_traveling() => {
+                seated_stature_on(self.height, aspect)
+            }
+            _ => self.here.unwrap_or_else(|| self.needs_on(self.aspect)),
         }
     }
 
@@ -2440,11 +2972,12 @@ impl Look {
         let previous = std::mem::replace(&mut self.frame, frame);
         self.talking = talking;
         self.music = music;
-        let seat = capri.seat().filter(|_| self.has_perch());
+        let seat = capri.seat().filter(|_| self.can_sit());
         let (arrive, leave) = (self.sheets.arriving.len(), self.sheets.leaving.len());
         // allongée (ses planches là), elle s'efface de son bord allongée
-        let lying =
-            matches!(self.repose, Repose::Lying { .. } | Repose::Sleeping { .. }) && self.lie.is_some();
+        let lying = matches!(self.repose, Repose::Lying { .. } | Repose::Sleeping { .. })
+            && self.lie_masks().is_some();
+        let landed = matches!((self.seat, seat), (Seat::Standing | Seat::Leaving { .. }, Some(_)));
         self.seat = match (self.seat, seat) {
             // on l'attrape : debout tout de suite, sans s'effacer
             (_, None) if capri.is_held() => Seat::Standing,
@@ -2461,6 +2994,14 @@ impl Look {
         };
         if seat.is_some() {
             self.last_seat = seat;
+        }
+        // elle se pose sur un bord (lâchée, au bout d'un lancer) : elle y prend son côté, avant que son
+        // arrivée ne se montre ; tenue, le côté qu'elle prendrait là où elle est, pour que ses planches
+        // assises de ce côté soient prêtes
+        if landed {
+            self.take_place(capri);
+        } else if carried(capri) {
+            self.heading = Some(inward(capri.feet().x, capri.bounds(), self.aspect));
         }
         // apparaître ou s'effacer : jusqu'au bout de la suite, sauf si on l'attrape pendant
         // qu'elle apparaît, ou si elle n'est plus là où elle apparaissait (posée, ou plus posée)
@@ -2483,7 +3024,8 @@ impl Look {
                 Some(out) if out > 0.0 => Presence::Vanishing(run, exit),
                 Some(_) => Presence::Gone(Some(run), exit),
                 None if matches!(exit, Exit::Trip(_)) => {
-                    let (run, way) = self.departure(capri, Drawing::Cutout, Way::Glitch, frame);
+                    let cutout = Picture { drawing: Drawing::Cutout, ..self.standing(capri) };
+                    let (run, way) = self.departure(capri, &cutout, Way::Glitch, frame);
                     match run {
                         Some(run) => Presence::Vanishing(run, Exit::Trip(way)),
                         None => Presence::Gone(None, Exit::Trip(way)),
@@ -2502,6 +3044,15 @@ impl Look {
         };
         self.resting(capri, frame, talking);
         self.gestures(capri, frame, talking);
+        // debout et tournée, elle parle : elle revient à son côté ordinaire (sa seule bouche), et y
+        // reste jusqu'à sa prochaine place ; guettant, elle y est déjà
+        if talking
+            && self.stands_turned
+            && self.aspect == Aspect::Turned
+            && matches!(self.seat, Seat::Standing)
+        {
+            self.set_aspect(Aspect::Ordinary, SideWhy::Talk);
+        }
         // la musique se prend et se quitte au début d'un tour de sa boucle ; en parlant, elle ne
         // se balance pas, et n'y revient qu'au tour suivant ; allongée, elle ne se balance pas
         match self.seat {
@@ -2518,7 +3069,15 @@ impl Look {
         // bornent son inclinaison ; et, arrivant ou s'effaçant (toujours droite), plus rien de son élan
         let drawing = self.drawn(capri).drawing;
         capri.set_swaying(self.sways(capri, drawing));
-        capri.set_build_from(self.build_id, &self.build);
+        // ses silhouettes : de son côté debout ; ses planches de vie, qui n'ont qu'un côté, toujours
+        // autour de sa hanche ordinaire. Et le côté qu'elle prendrait sur un bord là où elle est
+        let side = match drawing {
+            Drawing::Life(_) => Aspect::Ordinary.index(),
+            _ => self.stand_side(capri).index(),
+        };
+        self.shown_build = side;
+        capri.set_build_from(self.build_ids[side], &self.builds[side]);
+        self.here = self.has_perch().then(|| self.stature_here(capri));
         if matches!(drawing, Drawing::Life(cell) if matches!(cell.strip, life::Strip::Arrive | life::Strip::Leave))
         {
             capri.straighten();
@@ -2548,13 +3107,19 @@ impl Look {
     /// Sa hanche et les silhouettes de ses dessins qui peuvent pencher ([`build_of`]), pour son corps
     /// (`Capri::set_build`) : au lancement, et à chaque pas ([`Look::update`]).
     pub fn build(&self) -> Build {
-        self.build
+        self.builds[self.shown_build]
     }
 
     /// La silhouette de ce dessin, parmi celles qui bornent son inclinaison ([`Look::build`]) : son
     /// dessin debout ou son dessin d'avant, sa planche en l'air, celle où elle se relève, son sourire ;
     /// `None` pour un dessin qui ne penche jamais ([`Look::leans`]), ou dont la planche manque.
     pub fn shape_for(&self, drawing: Drawing) -> Option<Shape> {
+        self.shape_on(drawing, Aspect::Ordinary)
+    }
+
+    /// [`Look::shape_for`], de son côté `aspect` (sa silhouette debout de ce côté ; ses planches de
+    /// vie n'en ont qu'un).
+    pub fn shape_on(&self, drawing: Drawing, aspect: Aspect) -> Option<Shape> {
         let index = match drawing {
             Drawing::Stand(_) | Drawing::Cutout => 0,
             Drawing::Life(cell) => match cell.strip {
@@ -2565,7 +3130,7 @@ impl Look {
             },
             Drawing::Perch(_) | Drawing::Lie(_) | Drawing::Gather(_) => return None,
         };
-        self.build.shapes[index]
+        self.builds[aspect.index()].shapes[index]
     }
 
     /// Ce dessin penche-t-il avec elle ? Debout (sa boucle, ses clignements, sa bouche, son dessin
@@ -2608,9 +3173,9 @@ impl Look {
             // là (en train de réapparaître allongée, elle finit d'abord : sa boucle assise repart
             // alors de son début)
             Repose::Lying { .. } | Repose::Sleeping { .. }
-                if (self.lie.is_none() || !self.room_to_lie) && self.is_here() =>
+                if (self.lie_masks().is_none() || !self.room_to_lie) && self.is_here() =>
             {
-                let why = if self.lie.is_none() { Unsettled::Undressed } else { Unsettled::NoRoom };
+                let why = if self.lie_masks().is_none() { Unsettled::Undressed } else { Unsettled::NoRoom };
                 self.unsettled = Some((why, asleep));
                 self.seated_again(frame);
             }
@@ -2659,6 +3224,15 @@ impl Look {
             if self.is_here() && !carried {
                 capri.unstill();
             }
+            // au bout de sa marche : sa place
+            if !carried {
+                self.take_place(capri);
+            }
+        }
+        // lâchée, ou au bout d'un lancer, ailleurs que sur un bord (posée, elle l'a pris en s'y posant) :
+        // sa place
+        if released && matches!(self.seat, Seat::Standing) {
+            self.take_place(capri);
         }
         if let Some((gesture, since)) = self.act {
             let end = since.saturating_add(gesture.frames());
@@ -2714,7 +3288,7 @@ impl Look {
     pub fn changes(&self) -> Changes {
         let busy = self.act.is_some() || self.walking.is_some() || !matches!(self.presence, Presence::Here);
         match self.repose {
-            Repose::Sleeping { since } if self.lie.is_some() && !busy => {
+            Repose::Sleeping { since } if self.lie_masks().is_some() && !busy => {
                 Changes { since, every: u64::from(lie::SLEEP_HOLD) }
             }
             Repose::Dozing { since } if self.nap.is_some() && !busy => {
@@ -2807,7 +3381,7 @@ impl Look {
                     };
                     return self.seated(at, sheet.at(f));
                 }
-                (Seat::Leaving { since, at, lying: true }, _) if self.lie.is_some() => {
+                (Seat::Leaving { since, at, lying: true }, _) if self.lie_masks().is_some() => {
                     return self.lain(at, at_most(&self.sheets.lying_leave, frame.saturating_sub(since)));
                 }
                 (Seat::Leaving { since, at, .. }, _) => {
@@ -2835,7 +3409,7 @@ impl Look {
     /// clignements aux tours de [`BLINKS`]), ou son sommeil. `None` si elle n'est pas allongée.
     fn lying_picture(&self, at: Vec2) -> Option<Picture> {
         let frame = self.frame;
-        self.lie.as_ref()?;
+        self.lie_masks()?;
         match self.repose {
             Repose::Lying { since } => {
                 if let Some((Gesture::LieGlitch, start)) = self.act {
@@ -2844,9 +3418,12 @@ impl Look {
                     );
                 }
                 if let Some((Gesture::LieEyesShut, start)) = self.act {
-                    return Some(
-                        self.lain(at, at_most(&self.sheets.lying_shut, frame.saturating_sub(start))),
-                    );
+                    // tenu à son dessin le plus fermé de son côté
+                    let shut = match self.aspect {
+                        Aspect::Ordinary => &self.sheets.lying_shut,
+                        Aspect::Turned => &self.sheets.lying_shut_turned,
+                    };
+                    return Some(self.lain(at, at_most(shut, frame.saturating_sub(start))));
                 }
                 let f = frame.saturating_sub(since);
                 let sheet = if self.talking {
@@ -2879,15 +3456,24 @@ impl Look {
         }
         let picture = self.picture(capri);
         let cutout = &self.wardrobe.cutout;
+        // de son côté : les masques faits de ses planches de ce côté
+        let turned = picture.aspect == Aspect::Turned;
         let mask = match picture.drawing {
             Drawing::Cutout => cutout,
-            Drawing::Stand(_) => self.wardrobe.stand.as_ref().unwrap_or(cutout),
-            Drawing::Perch(cell) => match &self.wardrobe.perch {
-                Some(masks) if cell.strip.cell().0 == sheets::WIDE => &masks.wide,
-                Some(masks) => &masks.narrow,
-                None => cutout,
+            Drawing::Stand(_) if turned => match &self.stand_turned {
+                Some(mask) => mask,
+                None => return false,
             },
-            Drawing::Lie(cell) => match &self.lie {
+            Drawing::Stand(_) => self.wardrobe.stand.as_ref().unwrap_or(cutout),
+            Drawing::Perch(cell) => {
+                match if turned { self.perch_turned.as_ref() } else { self.wardrobe.perch.as_ref() } {
+                    Some(masks) if cell.strip.cell().0 == sheets::WIDE => &masks.wide,
+                    Some(masks) => &masks.narrow,
+                    None if turned => return false,
+                    None => cutout,
+                }
+            }
+            Drawing::Lie(cell) => match &self.lie[picture.aspect.index()] {
                 Some(masks) if cell.strip.cell().0 == lie::WIDE => &masks.wide,
                 Some(masks) => &masks.narrow,
                 None => return false,
@@ -2945,6 +3531,11 @@ impl Look {
             (None, Some(tilt)) => tilt.upright(cursor),
             (None, None) => cursor,
         };
+        // de son côté tourné, ses cheveux sont le miroir de ceux de son côté ordinaire (mesuré) : le
+        // curseur retourné dans sa case, puis ce qui en est dit retourné de même
+        let turned = picture.aspect == Aspect::Turned;
+        let flip = |x: f32| if turned { 2.0 * picture.rect.min.x + picture.rect.size.x - x } else { x };
+        let upright = Vec2::new(flip(upright.x), upright.y);
         // en pixels de sa case, dans chaque sens (tenue ou lancée, son image est étirée)
         let (kx, ky) = (picture.rect.size.x / width as f32, picture.rect.size.y / height as f32);
         if !(kx > 0.0 && ky > 0.0) {
@@ -2967,10 +3558,11 @@ impl Look {
         }
         // ses cheveux à cette hauteur, de gauche à droite, à l'écran (dans son dessin redressé)
         let band = (at.y >= y0 as f32).then(|| {
-            let left = picture.rect.min.x + (x0 + margin_x) * kx;
-            (left, picture.rect.min.x + (x1 - margin_x) * kx)
+            let (a, b) =
+                (picture.rect.min.x + (x0 + margin_x) * kx, picture.rect.min.x + (x1 - margin_x) * kx);
+            (flip(a).min(flip(b)), flip(a).max(flip(b)))
         });
-        Spot::Near { x: upright.x, band }
+        Spot::Near { x: flip(upright.x), band }
     }
 
     /// Le curseur en `cursor` est-il sur ses cheveux ? Sur ce qui se voit d'elle ([`Look::is_over`]), et,
@@ -2992,6 +3584,8 @@ impl Look {
             (None, None) => cursor,
         };
         let Some(uv) = picture.rect.to_unit(upright) else { return false };
+        // de son côté tourné : le miroir de son côté ordinaire, ses yeux à la même hauteur (mesuré)
+        let uv = if picture.aspect == Aspect::Turned { Vec2::new(1.0 - uv.x, uv.y) } else { uv };
         match picture.drawing {
             Drawing::Stand(_) => uv.y * (sheets::CELL_HEIGHT as f32) < stand::EYES.0.1 as f32,
             // ses cases larges ont la même hauteur que les étroites, le même dessin décalé de côté
@@ -3015,9 +3609,14 @@ impl Look {
             return self.lurk_shown(picture.rect, lean);
         }
         let drawing = picture.drawing;
+        // de son côté : son point posé et sa largeur de ce côté
+        let aspect = picture.aspect;
         if let (Drawing::Lie(_), Some(at)) = (drawing, self.seated_at(capri)) {
             let k = lie::scale(self.height);
-            let left = (lie::SEAT_X - lie::SPAN.0 as f32) * k;
+            let seat = lie::Strip::Lie.seat_on(aspect).0;
+            let (a, b) =
+                (aspect.x(lie::SPAN.0 as f32, lie::NARROW), aspect.x(lie::SPAN.1 as f32, lie::NARROW));
+            let left = (seat - a.min(b)) * k;
             return Rect::new(
                 Vec2::new(at.x - left, at.y - (lie::SEAT_Y - lie::TOP) as f32 * k),
                 Vec2::new((lie::SPAN.1 - lie::SPAN.0) as f32 * k, (lie::BOTTOM - lie::TOP) as f32 * k),
@@ -3025,13 +3624,11 @@ impl Look {
         }
         if let (Drawing::Perch(_), Some(at)) = (drawing, self.seated_at(capri)) {
             let k = stand::perch_scale(self.height);
-            let left = (sheets::SEAT_X - sheets::SPAN.0) as f32 * k;
+            let (span, seat) = (sheets::span(aspect), sheets::Strip::Perch.seat_on(aspect).0);
+            let left = (seat - span.0) as f32 * k;
             return Rect::new(
                 Vec2::new(at.x - left, at.y - sheets::HEADROOM as f32 * k),
-                Vec2::new(
-                    (sheets::SPAN.1 - sheets::SPAN.0) as f32 * k,
-                    (sheets::HEADROOM + sheets::HANG) as f32 * k,
-                ),
+                Vec2::new((span.1 - span.0) as f32 * k, (sheets::HEADROOM + sheets::HANG) as f32 * k),
             );
         }
         let (top, tall) = self.standing_content();
@@ -3150,6 +3747,7 @@ impl Look {
         if !self.has_stand() {
             return Picture {
                 drawing: Drawing::Cutout,
+                aspect: Aspect::Ordinary,
                 rect: pose.rect,
                 mouth: None,
                 boil_seed: pose.boil_seed,
@@ -3200,10 +3798,13 @@ impl Look {
         } else {
             &self.sheets.standing
         };
+        // de son côté ; sa bouche, seulement de son côté ordinaire (il n'y en a pas d'autre)
+        let aspect = self.stand_side(capri);
         Picture {
             drawing: Drawing::Stand(sheet.at(tour)),
+            aspect,
             rect: pose.rect,
-            mouth: self.talking.then(|| self.sheets.mouth.at(self.frame)),
+            mouth: (self.talking && aspect == Aspect::Ordinary).then(|| self.sheets.mouth.at(self.frame)),
             boil_seed: 0,
             ghost: Vec2::ZERO,
             lean: lean(capri, pose.rect),
@@ -3225,17 +3826,17 @@ impl Look {
             Clip::PerchLeave { at: was } => self.seated(seat(was), self.sheets.leaving.at(at)),
             // ses planches allongées reprises entre-temps (ce que l'app ne fait pas tant qu'elle les
             // veut) : son départ assis, au même endroit, plutôt que rien
-            Clip::LieLeave { at: was } if self.lie.is_some() => {
+            Clip::LieLeave { at: was } if self.lie_masks().is_some() => {
                 self.lain(seat(was), self.sheets.lying_leave.at(at))
             }
             Clip::LieLeave { at: was } => self.seated(seat(was), self.sheets.leaving.at(at)),
             // sa boucle debout, penchée et coupée, là où sa glissade la met
             Clip::Slide => self.standing(capri),
             // son dessin figé, dans le dessin de son glitch où elle en est ; jamais sa bouche
-            Clip::Glitch { drawing, seat: was, stamp, .. } => {
+            Clip::Glitch { drawing, aspect, seat: was, stamp, .. } => {
                 let picture = match (drawing, was) {
-                    (Drawing::Perch(cell), Some(was)) => self.seated(seat(was), cell),
-                    _ => self.standing_as(capri, drawing),
+                    (Drawing::Perch(cell), Some(was)) => self.seated_on(seat(was), cell, aspect),
+                    _ => self.standing_as(capri, drawing, aspect),
                 };
                 let teleport = Teleport {
                     drawing: (at / u64::from(glitch::TELEPORT_HOLD)) as u32,
@@ -3247,13 +3848,15 @@ impl Look {
         }
     }
 
-    /// Debout, son dessin `drawing` (une case de sa boucle, ou son dessin d'avant) là où `body.rs`
-    /// met son image debout, sans bouche ni penchée ; tout autre dessin : sa boucle telle qu'elle est.
-    fn standing_as(&self, capri: &Capri, drawing: Drawing) -> Picture {
+    /// Debout, son dessin `drawing` (une case de sa boucle de son côté `aspect`, ou son dessin d'avant)
+    /// là où `body.rs` met son image debout, sans bouche ni penchée ; tout autre dessin : sa boucle
+    /// telle qu'elle est.
+    fn standing_as(&self, capri: &Capri, drawing: Drawing, aspect: Aspect) -> Picture {
         let pose = capri.pose();
         match drawing {
             Drawing::Stand(_) => Picture {
                 drawing,
+                aspect,
                 rect: pose.rect,
                 mouth: None,
                 boil_seed: 0,
@@ -3265,6 +3868,7 @@ impl Look {
             },
             Drawing::Cutout => Picture {
                 drawing,
+                aspect: Aspect::Ordinary,
                 rect: pose.rect,
                 mouth: None,
                 boil_seed: pose.boil_seed,
@@ -3279,12 +3883,15 @@ impl Look {
     }
 
     /// Allongée, la case `cell` posée sur le bord en `at` : sa hanche là où elle était assise,
-    /// la ligne du bord de ses planches sur le bord ([`lie::Strip::seat`]).
+    /// la ligne du bord de ses planches sur le bord ([`lie::Strip::seat_on`]) ; de son côté (elle ne se
+    /// montre allongée que ses planches de son côté chargées).
     fn lain(&self, at: Vec2, cell: lie::Cell) -> Picture {
         let k = lie::scale(self.height);
-        let ((w, h), (x, y)) = (cell.strip.cell(), cell.strip.seat());
+        let aspect = self.aspect;
+        let ((w, h), (x, y)) = (cell.strip.cell(), cell.strip.seat_on(aspect));
         Picture {
             drawing: Drawing::Lie(cell),
+            aspect,
             rect: Rect::new(
                 Vec2::new((at.x - x * k).round(), (at.y - y as f32 * k).round()),
                 Vec2::new((w as f32 * k).round(), (h as f32 * k).round()),
@@ -3304,6 +3911,7 @@ impl Look {
     fn alive(&self, capri: &Capri, cell: life::Cell) -> Picture {
         Picture {
             drawing: Drawing::Life(cell),
+            aspect: Aspect::Ordinary,
             rect: life::over_stand(capri.pose().rect),
             mouth: None,
             boil_seed: 0,
@@ -3315,12 +3923,20 @@ impl Look {
         }
     }
 
-    /// Assise, la case `cell` posée sur le bord en `at` : sa ligne d'assise sur le bord.
+    /// Assise, la case `cell` posée sur le bord en `at` : sa ligne d'assise sur le bord ; de son côté
+    /// ([`Look::perch_side`]).
     fn seated(&self, at: Vec2, cell: sheets::Cell) -> Picture {
+        self.seated_on(at, cell, self.perch_side().unwrap_or(Aspect::Ordinary))
+    }
+
+    /// [`Look::seated`], de son côté `aspect` : son point posé de ce côté ([`sheets::Strip::seat_on`])
+    /// sur le bord, sa ligne d'assise sur le bord.
+    fn seated_on(&self, at: Vec2, cell: sheets::Cell, aspect: Aspect) -> Picture {
         let k = stand::perch_scale(self.height);
-        let ((w, h), (x, y)) = (cell.strip.cell(), cell.strip.seat());
+        let ((w, h), (x, y)) = (cell.strip.cell(), cell.strip.seat_on(aspect));
         Picture {
             drawing: Drawing::Perch(cell),
+            aspect,
             rect: Rect::new(
                 Vec2::new((at.x - x as f32 * k).round(), (at.y - y as f32 * k).round()),
                 Vec2::new((w as f32 * k).round(), (h as f32 * k).round()),
@@ -3425,6 +4041,57 @@ pub fn seated_stature(height: f32) -> Stature {
             down: px(sheets::HANG),
         },
         rest: (px(sheets::SEAT_X - sheets::REST.0).max(foot), px(sheets::REST.1 - sheets::SEAT_X).max(foot)),
+    }
+}
+
+/// [`seated_stature`], de son côté `aspect` : tournée, le miroir de son côté ordinaire autour de son
+/// point posé (ce qui repose sur le bord, sa tête et ses jambes), sauf sa largeur, mesurée sur ses
+/// planches tournées ([`sheets::TURNED_SPAN`]) : 117 pixels de planche à gauche du point posé (le
+/// miroir des 117 à droite de son côté ordinaire), 71 à droite (le miroir en ferait 69).
+pub fn seated_stature_on(height: f32, aspect: Aspect) -> Stature {
+    let ordinary = seated_stature(height);
+    if aspect == Aspect::Ordinary {
+        return ordinary;
+    }
+    let k = stand::perch_scale(height);
+    let (span, seat) = (sheets::span(aspect), sheets::Strip::Perch.seat_on(aspect).0);
+    Stature {
+        height,
+        reach: Reach {
+            left: seat.saturating_sub(span.0) as f32 * k,
+            up: ordinary.reach.up,
+            right: span.1.saturating_sub(seat) as f32 * k,
+            down: ordinary.reach.down,
+        },
+        rest: (ordinary.rest.1, ordinary.rest.0),
+    }
+}
+
+/// De quoi tenir de `a` et de `b` : de chaque côté de son point posé, le plus des deux.
+pub fn wider(a: Stature, b: Stature) -> Stature {
+    Stature {
+        height: a.height,
+        reach: Reach {
+            left: a.reach.left.max(b.reach.left),
+            up: a.reach.up.max(b.reach.up),
+            right: a.reach.right.max(b.reach.right),
+            down: a.reach.down.max(b.reach.down),
+        },
+        rest: (a.rest.0.max(b.rest.0), a.rest.1.max(b.rest.1)),
+    }
+}
+
+/// [`lying_stature`], de son côté `aspect` : tournée, son miroir autour de son point posé (sa tête et
+/// ses cheveux à droite : la place qu'il lui faut, et ce qui repose sur le bord, de l'autre côté).
+pub fn lying_stature_on(height: f32, aspect: Aspect) -> Stature {
+    let ordinary = lying_stature(height);
+    match aspect {
+        Aspect::Ordinary => ordinary,
+        Aspect::Turned => Stature {
+            height,
+            reach: Reach { left: ordinary.reach.right, right: ordinary.reach.left, ..ordinary.reach },
+            rest: (ordinary.rest.1, ordinary.rest.0),
+        },
     }
 }
 
@@ -8682,5 +9349,587 @@ mod tests {
         let hair = on_drawing(&coming, 0.5, 0.15);
         assert!(look.is_over(&c, hair) && !look.is_here());
         assert!(!look.on_hair(&c, hair));
+    }
+
+    // ---- le lot 7 : ses deux côtés
+
+    /// Ses masques de son côté tourné : le miroir de ceux de [`wardrobe`] (des blocs, pour voir lequel
+    /// attrape).
+    fn turned_perch_masks() -> PerchMasks {
+        PerchMasks {
+            narrow: block(sheets::NARROW, sheets::CELL_HEIGHT, (46, 40, 186, 370)),
+            wide: full(sheets::WIDE, sheets::CELL_HEIGHT),
+        }
+    }
+
+    /// Avec toutes ses planches, ses planches tournées là et chargées : debout, assise et allongée ; elle
+    /// se tourne aussi debout (`STANDS_TURNED` à `true`).
+    fn two_sided() -> Look {
+        let mut look = dressed(true, true);
+        look.set_stands_turned(true);
+        look.offer(Wants { lying: true, sleeping: false });
+        look.offer_turned(Turns { stand: true, perch: true, lie: true });
+        // debout tournée : la moitié droite de sa case seulement
+        look.dress_stand_turned(Some(block(stand::CELL_WIDTH, sheets::CELL_HEIGHT, (58, 0, 116, 384))));
+        look.dress_perch(Aspect::Turned, Some(turned_perch_masks()));
+        look.dress_lying_on(Aspect::Ordinary, Some(lie_masks()));
+        look.dress_lying_on(Aspect::Turned, Some(lie_masks()));
+        look
+    }
+
+    /// Le bord d'une fenêtre dans la moitié droite de l'écran (3 024 px), son point posé en x = 2 400.
+    const RIGHT_SPOT: Spot = Spot { window: 9, along: 400.0, left: 2000.0, width: 900.0 };
+    const RIGHT_EDGE: Vec2 = Vec2::new(2400.0, 1200.0);
+
+    /// Lâchée près de ce bord : elle s'y pose.
+    fn land_at(look: &mut Look, c: &mut Capri, frame: u64, spot: Spot, edge: Vec2) {
+        c.step(0.0, frame);
+        c.land(Perch { spot, feet: edge });
+        look.update(c, frame, false, false);
+    }
+
+    /// Le point de sa case posé sur le bord, à l'écran, dans `picture` (assise).
+    fn seat_of(picture: &Picture) -> Vec2 {
+        let Drawing::Perch(cell) = picture.drawing else { panic!("{picture:?}") };
+        let (w, h) = cell.strip.cell();
+        let (x, y) = cell.strip.seat_on(picture.aspect);
+        picture.rect.min
+            + Vec2::new(x as f32 * picture.rect.size.x / w as f32, y as f32 * picture.rect.size.y / h as f32)
+    }
+
+    #[test]
+    fn she_takes_the_side_facing_the_inside_of_her_screen_with_a_dead_band_in_the_middle() {
+        let screen = Rect::new(Vec2::new(100.0, 0.0), Vec2::new(2000.0, 1000.0));
+        for had in Aspect::ALL {
+            assert_eq!(inward(150.0, screen, had), Aspect::Ordinary);
+            assert_eq!(inward(999.0, screen, had), Aspect::Ordinary, "à gauche de la bande");
+            assert_eq!(inward(1201.0, screen, had), Aspect::Turned, "à droite de la bande");
+            assert_eq!(inward(2050.0, screen, had), Aspect::Turned);
+            // la bande : 10 % de la largeur autour du milieu (1 100), elle garde le sien
+            for x in [1000.0, 1100.0, 1200.0] {
+                assert_eq!(inward(x, screen, had), had, "{x}");
+            }
+            // vers le curseur : à sa droite, tournée ; à sa gauche, ordinaire
+            assert_eq!(facing(900.0, 700.0, had), Aspect::Turned);
+            assert_eq!(facing(500.0, 700.0, had), Aspect::Ordinary);
+            assert_eq!(facing(700.0, 700.0, had), had);
+        }
+        assert_eq!(SIDE_BAND, 0.1);
+    }
+
+    /// Posée sur un bord à droite de l'écran, elle s'y assoit tournée, son dessin sur son bord ; sa
+    /// fenêtre traînée de l'autre côté de l'écran, elle garde son côté ; à gauche, l'ordinaire.
+    #[test]
+    fn she_sits_turned_on_the_right_and_keeps_her_side_while_her_window_moves() {
+        let mut look = two_sided();
+        let mut c = capri(&look);
+        at(&mut look, &mut c, 0, false, false);
+        land_at(&mut look, &mut c, 5, RIGHT_SPOT, RIGHT_EDGE);
+        assert_eq!(look.aspect(), Aspect::Turned);
+        assert_eq!(look.take_side_change(), Some(SideChange { aspect: Aspect::Turned, why: SideWhy::Place }));
+        // son arrivée, puis sa boucle, de son côté tourné, sur son bord des deux côtés
+        for frame in 5..5 + sheets::arriving().len() + 80 {
+            let picture = at(&mut look, &mut c, frame, false, false);
+            assert_eq!(picture.aspect, Aspect::Turned, "image {frame}");
+            let seat = seat_of(&picture);
+            assert!((seat - RIGHT_EDGE).x.abs() <= 1.0 && (seat - RIGHT_EDGE).y.abs() <= 1.0, "{picture:?}");
+        }
+        // son point posé tourné : le miroir de l'ordinaire dans sa case
+        assert_eq!(Strip::Perch.seat_on(Aspect::Turned), (196 - 76, 266));
+        assert_eq!(Strip::PerchArrive.seat_on(Aspect::Turned), (288 - 76 - 46, 266));
+        // sa fenêtre traînée jusqu'à gauche : elle n'y change pas de côté
+        c.ride(Perch { spot: SPOT, feet: Vec2::new(300.0, 1200.0) });
+        for frame in 200..260 {
+            let picture = at(&mut look, &mut c, frame, true, frame > 230);
+            assert_eq!(picture.aspect, Aspect::Turned, "image {frame}");
+            assert!(picture.mouth.is_none());
+        }
+        assert_eq!(look.take_side_change(), None);
+        // tenue puis lâchée à gauche : l'ordinaire
+        c.grab(Vec2::new(320.0, 1100.0), 0.0);
+        at(&mut look, &mut c, 300, false, false);
+        c.drag_to(Vec2::new(500.0, 900.0), 0.1);
+        at(&mut look, &mut c, 301, false, false);
+        c.release(0.5);
+        let dropped = at(&mut look, &mut c, 302, false, false);
+        assert_eq!((look.aspect(), dropped.aspect), (Aspect::Ordinary, Aspect::Ordinary));
+    }
+
+    /// Le côté qu'elle voudrait pas encore prêt : elle prend sa place de celui qu'elle a, sans
+    /// attendre, et n'en change pas quand il arrive ; à sa place suivante, si.
+    #[test]
+    fn without_the_sheets_of_a_side_ready_she_takes_her_place_on_the_side_she_has() {
+        let mut look = dressed(true, true);
+        look.offer_turned(Turns { stand: true, perch: true, lie: false });
+        let mut c = capri(&look);
+        at(&mut look, &mut c, 0, false, false);
+        // ses planches assises tournées voulues dès qu'elle est tenue au-dessus de la moitié droite
+        c.grab(Vec2::new(1050.0, 900.0), 0.0);
+        c.drag_to(Vec2::new(2450.0, 900.0), 0.1);
+        at(&mut look, &mut c, 1, false, false);
+        assert_eq!(look.side_wants().perch, [true, true], "son côté, et celui vers lequel elle va");
+        c.release(0.5);
+        at(&mut look, &mut c, 2, false, false);
+        land_at(&mut look, &mut c, 3, RIGHT_SPOT, RIGHT_EDGE);
+        assert_eq!(look.aspect(), Aspect::Ordinary, "pas prêtes : son côté");
+        let picture = at(&mut look, &mut c, 4, false, false);
+        assert_eq!(picture.aspect, Aspect::Ordinary);
+        let seat = seat_of(&picture);
+        assert!((seat - RIGHT_EDGE).x.abs() <= 1.0);
+        // elles arrivent : elle reste de son côté à sa place
+        look.dress_perch(Aspect::Turned, Some(turned_perch_masks()));
+        for frame in 5..100 {
+            assert_eq!(at(&mut look, &mut c, frame, false, false).aspect, Aspect::Ordinary);
+        }
+        // au repos, un seul côté de sa pose assise voulu
+        assert_eq!(look.side_wants().perch, [true, false]);
+        // sa place suivante : tournée
+        c.take_off();
+        at(&mut look, &mut c, 100, false, false);
+        land_at(&mut look, &mut c, 140, RIGHT_SPOT, RIGHT_EDGE);
+        assert_eq!(look.aspect(), Aspect::Turned);
+        assert_eq!(look.side_wants().perch, [false, true], "au repos, son seul côté");
+        // ses planches tournées qui manquent : elle ne se tourne jamais assise
+        let mut look = dressed(true, true);
+        let mut c = capri(&look);
+        at(&mut look, &mut c, 0, false, false);
+        land_at(&mut look, &mut c, 1, RIGHT_SPOT, RIGHT_EDGE);
+        assert_eq!(look.aspect(), Aspect::Ordinary);
+        assert_eq!(
+            look.side_wants(),
+            SideWants { stand: [true, false], perch: [true, false], lie: [false; 2] }
+        );
+    }
+
+    /// Debout et tournée, elle se met à parler : son côté ordinaire, avec sa bouche, jusqu'à sa
+    /// prochaine place ; jamais de bouche sur son dessin tourné. Assise tournée, elle parle tournée.
+    #[test]
+    fn standing_turned_she_turns_back_to_talk_and_never_shows_a_mouth_turned() {
+        let mut look = two_sided();
+        let mut c = capri(&look);
+        c.set_at(Vec2::new(2500.0, 1500.0));
+        look.enter(&mut c, 0);
+        assert_eq!(look.aspect(), Aspect::Turned);
+        for frame in 0..60 {
+            let picture = at(&mut look, &mut c, frame, false, false);
+            if matches!(picture.drawing, Drawing::Stand(_)) {
+                assert_eq!(picture.aspect, Aspect::Turned);
+            }
+        }
+        let talking = at(&mut look, &mut c, 60, true, false);
+        assert_eq!((talking.aspect, look.aspect()), (Aspect::Ordinary, Aspect::Ordinary));
+        assert!(talking.mouth.is_some());
+        assert_eq!(
+            look.take_side_change(),
+            Some(SideChange { aspect: Aspect::Ordinary, why: SideWhy::Talk })
+        );
+        // fini de parler, elle reste de son côté ordinaire, là
+        for frame in 61..200 {
+            assert_eq!(at(&mut look, &mut c, frame, false, false).aspect, Aspect::Ordinary);
+        }
+        // assise tournée, elle parle de son côté tourné (sa planche de parole tournée)
+        land_at(&mut look, &mut c, 200, RIGHT_SPOT, RIGHT_EDGE);
+        assert_eq!(look.aspect(), Aspect::Turned);
+        let seated = at(&mut look, &mut c, 300, true, false);
+        assert_eq!(seated.aspect, Aspect::Turned);
+        assert!(matches!(seated.drawing, Drawing::Perch(cell) if cell.strip == Strip::PerchTalk));
+    }
+
+    /// Guettant, toujours son côté ordinaire, à droite de l'écran comme à gauche.
+    #[test]
+    fn lurking_she_is_always_on_her_ordinary_side() {
+        for side in Side::ALL {
+            let mut look = two_sided();
+            let mut c = capri(&look);
+            c.set_at(Vec2::new(2600.0, 1500.0));
+            look.enter(&mut c, 0);
+            assert_eq!(look.aspect(), Aspect::Turned);
+            let frame = to_a_side(&mut look, &mut c, side);
+            assert_eq!(look.aspect(), Aspect::Ordinary);
+            for frame in frame..frame + 60 {
+                let picture = glide(&mut look, &mut c, frame);
+                assert_eq!(picture.aspect, Aspect::Ordinary, "{side:?}, image {frame}");
+            }
+        }
+    }
+
+    /// Venue près du curseur pour Claude Code, elle se tourne vers lui : à sa droite tournée, à sa
+    /// gauche ordinaire, de quelque côté de l'écran qu'elle soit.
+    #[test]
+    fn coming_near_the_cursor_she_faces_it() {
+        for (feet, cursor, expected) in [
+            (Vec2::new(900.0, 1500.0), 700.0, Aspect::Turned),
+            (Vec2::new(2300.0, 1500.0), 2500.0, Aspect::Ordinary),
+            (Vec2::new(2300.0, 1500.0), 2100.0, Aspect::Turned),
+        ] {
+            let mut look = two_sided();
+            let mut c = capri(&look);
+            entered(&mut look, &mut c, 100);
+            assert!(look.travel(&mut c, 100, Way::Glitch));
+            let mut frame = 100;
+            while !look.is_between() {
+                frame += 1;
+                at(&mut look, &mut c, frame, false, false);
+            }
+            c.set_at(feet);
+            look.look_toward(cursor);
+            look.arrive(&mut c, frame);
+            assert_eq!(look.aspect(), expected, "{feet:?}, {cursor}");
+            let picture = at(&mut look, &mut c, frame + 1, false, false);
+            assert_eq!(picture.aspect, expected);
+            // le glitch de son arrivée, calculé sur son dessin de ce côté
+            assert!(picture.glitch.is_some());
+        }
+    }
+
+    /// Ce qui l'attrape, ses cheveux, ce qu'elle occupe et ce qu'il lui faut sur un bord suivent son
+    /// côté : le miroir de son côté ordinaire.
+    #[test]
+    fn her_masks_her_hair_what_she_covers_and_her_needs_follow_her_side() {
+        let mut look = two_sided();
+        let mut c = capri(&look);
+        at(&mut look, &mut c, 0, false, false);
+        land_at(&mut look, &mut c, 1, RIGHT_SPOT, RIGHT_EDGE);
+        let picture = at(&mut look, &mut c, 100, false, false);
+        assert_eq!(picture.aspect, Aspect::Turned);
+        let point =
+            |u: f32, v: f32| picture.rect.min + Vec2::new(u * picture.rect.size.x, v * picture.rect.size.y);
+        // le masque tourné : plein de 46 à 186 (sur 196), vide de 0 à 46
+        assert!(look.is_over(&c, point(150.0 / 196.0, 0.5)));
+        assert!(!look.is_over(&c, point(20.0 / 196.0, 0.5)));
+        // ses cheveux : le miroir de leur boîte ordinaire
+        let ((x0, y0), (x1, y1)) = sheets::HAIR;
+        let mid = (x0 + x1) as f32 / 2.0;
+        let on = point((196.0 - mid) / 196.0, (y0 + y1) as f32 / 2.0 / 384.0);
+        assert!(look.on_hair(&c, on));
+        assert!(
+            matches!(look.hair_spot(&c, on), crate::caress::Spot::Near { band: Some((a, b)), .. } if a < on.x && on.x < b)
+        );
+        // ce qu'elle occupe : de son côté (sa largeur tournée mesurée, son point posé tourné)
+        let shown = look.shown(&c);
+        let k = stand::perch_scale(HEIGHT);
+        let (span, seat) = (sheets::TURNED_SPAN, 196 - sheets::SEAT_X);
+        assert!((shown.min.x - (RIGHT_EDGE.x - (seat - span.0) as f32 * k)).abs() < 1e-3, "{shown:?}");
+        assert!((shown.size.x - (span.1 - span.0) as f32 * k).abs() < 1e-3);
+        // ce qu'il lui faut sur son bord : tournée, ses besoins de gauche et de droite échangés
+        let (ordinary, turned) = (seated_stature(HEIGHT), seated_stature_on(HEIGHT, Aspect::Turned));
+        assert_eq!(look.stature(), turned);
+        assert!((turned.reach.left - ordinary.reach.right).abs() < 1e-3);
+        assert!((turned.reach.right - 71.0 * k).abs() < 1e-3 && ordinary.reach.left < turned.reach.right);
+        assert_eq!((turned.rest.0, turned.rest.1), (ordinary.rest.1, ordinary.rest.0));
+        assert_eq!((turned.reach.up, turned.reach.down), (ordinary.reach.up, ordinary.reach.down));
+        // ailleurs que sur son bord : celle du côté qu'elle y prendrait
+        let screen = c.bounds();
+        assert_eq!(look.stature_at(200.0, screen), ordinary);
+        assert_eq!(look.stature_at(2800.0, screen), turned);
+        // sans ses planches tournées, comme avant
+        assert_eq!(dressed(true, true).stature_at(2800.0, screen), ordinary);
+        assert_eq!(dressed(true, true).stature(), ordinary);
+    }
+
+    /// Allongée, elle garde le côté qu'elle avait assise, sa hanche sur son point posé, et il lui faut
+    /// la place de l'autre côté de lui ; ses yeux se ferment sur son dessin le plus fermé de ce côté.
+    #[test]
+    fn lying_she_keeps_her_seated_side_and_needs_room_on_the_other_side() {
+        let mut look = two_sided();
+        look.set_room_to_lie(true);
+        let mut c = capri(&look);
+        at(&mut look, &mut c, 0, false, false);
+        land_at(&mut look, &mut c, 1, RIGHT_SPOT, RIGHT_EDGE);
+        at(&mut look, &mut c, 100, false, false);
+        let (ordinary, turned) = (lying_stature(HEIGHT), lying_stature_on(HEIGHT, Aspect::Turned));
+        assert_eq!(look.lying_stature(), Some(turned));
+        assert!(turned.reach.right > turned.reach.left && ordinary.reach.left > ordinary.reach.right);
+        assert!((turned.reach.right - ordinary.reach.left).abs() < 1e-3);
+        assert!(look.lie_down(&mut c, 100));
+        let lain = at(&mut look, &mut c, 100 + Gesture::LieGlitch.frames() + 5, false, false);
+        assert!(matches!(lain.drawing, Drawing::Lie(_)) && lain.aspect == Aspect::Turned, "{lain:?}");
+        // sa hanche (son point posé tourné) sur le point posé
+        let Drawing::Lie(cell) = lain.drawing else { unreachable!() };
+        let (x, _) = cell.strip.seat_on(Aspect::Turned);
+        let k = lie::scale(HEIGHT);
+        assert!((lain.rect.min.x + x * k - RIGHT_EDGE.x).abs() <= 1.0, "{lain:?}");
+        assert_eq!(look.side_wants().lie, [false, true]);
+        // ses cheveux : à droite de sa hanche tournée (le miroir de ceux de son côté ordinaire) ; à
+        // gauche, au-dessus de ses yeux, ses jambes
+        let w = lain.rect.size.x / lie::NARROW as f32;
+        let y = lain.rect.min.y + (lie::EYES.0.1 as f32 - 6.0) * lain.rect.size.y / lie::CELL_HEIGHT as f32;
+        let hair = Vec2::new(lain.rect.min.x + (lie::NARROW as f32 - 100.0) * w, y);
+        let legs = Vec2::new(lain.rect.min.x + 30.0 * w, y);
+        assert!(look.on_hair(&c, hair), "ses cheveux, tournée");
+        assert!(!look.on_hair(&c, legs), "à gauche de sa hanche tournée : pas ses cheveux");
+        // caressée : son clignement tenu à son dessin le plus fermé tourné
+        let since = 100 + Gesture::LieGlitch.frames() + 10;
+        at(&mut look, &mut c, since, false, false);
+        assert_eq!(look.caress(&mut c, since), Some(Gesture::LieEyesShut));
+        let mut held = Vec::new();
+        for frame in since..since + 3 * TOUR {
+            let picture = at(&mut look, &mut c, frame, false, false);
+            if let Drawing::Lie(cell) = picture.drawing
+                && cell.strip == lie::Strip::LieBlink
+                && look.gesture() == Some(Gesture::LieEyesShut)
+            {
+                held.push(cell.index);
+            }
+        }
+        let most = held.iter().map(|&i| held.iter().filter(|&&j| j == i).count()).max().unwrap_or(0);
+        assert!(most >= EYES_SHUT as usize, "{held:?}");
+        assert!(held.iter().filter(|&&i| i == lie::TURNED_CLOSEST).count() >= EYES_SHUT as usize, "{held:?}");
+        // de son côté ordinaire, sans ses planches allongées tournées : elle ne s'allonge pas tournée
+        let mut look = two_sided();
+        look.offer_turned(Turns { stand: true, perch: true, lie: false });
+        look.set_room_to_lie(true);
+        let mut c = capri(&look);
+        at(&mut look, &mut c, 0, false, false);
+        land_at(&mut look, &mut c, 1, RIGHT_SPOT, RIGHT_EDGE);
+        at(&mut look, &mut c, 100, false, false);
+        assert_eq!(look.aspect(), Aspect::Turned);
+        assert!(!look.lie_down(&mut c, 100) && look.lying_stature().is_none());
+        assert_eq!(look.side_wants().lie, [false, false]);
+    }
+
+    /// Le glitch d'un trajet garde le côté du dessin qu'il fige ; ses silhouettes, pour son élan,
+    /// suivent son côté debout.
+    #[test]
+    fn the_glitch_of_a_trip_and_her_silhouette_follow_her_side() {
+        let mut look = two_sided();
+        let mut c = capri(&look);
+        c.set_at(Vec2::new(2500.0, 1500.0));
+        look.enter(&mut c, 0);
+        for frame in 0..40 {
+            at(&mut look, &mut c, frame, false, false);
+        }
+        assert_eq!(look.aspect(), Aspect::Turned);
+        assert_eq!(look.build(), look.builds[1]);
+        assert_eq!(c.build(), look.builds[1], "son corps a ses silhouettes tournées");
+        let (ordinary, turned) = (look.builds[0], look.builds[1]);
+        assert!((turned.hip.x - (1.0 - ordinary.hip.x)).abs() < 1e-6 && turned.hip.y == ordinary.hip.y);
+        assert_ne!(turned.shapes[0], ordinary.shapes[0]);
+        assert_eq!(turned.shapes[1..], ordinary.shapes[1..], "ses planches de vie n'ont qu'un côté");
+        assert!(look.travel(&mut c, 40, Way::Glitch));
+        let mut frame = 40;
+        while !look.is_between() {
+            frame += 1;
+            let picture = at(&mut look, &mut c, frame, false, false);
+            if picture.glitch.is_some() {
+                assert_eq!(picture.aspect, Aspect::Turned, "image {frame}");
+            }
+        }
+        // là-bas, à gauche : son côté ordinaire, et ses silhouettes ordinaires
+        c.set_at(Vec2::new(400.0, 1500.0));
+        look.arrive(&mut c, frame);
+        let picture = at(&mut look, &mut c, frame + 1, false, false);
+        assert_eq!(picture.aspect, Aspect::Ordinary);
+        assert_eq!(c.build(), ordinary);
+    }
+
+    /// Tournée sans ses planches tournées debout (absentes, ou pas encore chargées) : debout, son dessin
+    /// ordinaire ; jamais un dessin d'un côté dont les planches ne sont pas là.
+    #[test]
+    fn a_pose_without_its_turned_sheets_is_drawn_on_her_ordinary_side() {
+        let mut look = dressed(true, true);
+        look.offer_turned(Turns { stand: true, perch: true, lie: false });
+        look.dress_perch(Aspect::Turned, Some(turned_perch_masks()));
+        let mut c = capri(&look);
+        at(&mut look, &mut c, 0, false, false);
+        land_at(&mut look, &mut c, 1, RIGHT_SPOT, RIGHT_EDGE);
+        assert_eq!(look.aspect(), Aspect::Turned);
+        // prise : debout, ses planches debout tournées pas là
+        c.grab(Vec2::new(2400.0, 1100.0), 0.0);
+        let held = at(&mut look, &mut c, 100, false, false);
+        assert_eq!(held.aspect, Aspect::Ordinary);
+        // arrivées pendant qu'on la tient : elle ne bascule pas (sa place les prendra)
+        look.offer_turned(Turns { stand: true, perch: true, lie: false });
+        look.dress_stand_turned(Some(full(stand::CELL_WIDTH, sheets::CELL_HEIGHT)));
+        assert_eq!(at(&mut look, &mut c, 101, false, false).aspect, Aspect::Ordinary, "pas de bascule");
+        assert!(!look.is_over(&c, Vec2::new(-10.0, -10.0)));
+        // son côté ordinaire de sa pose assise lâché (elle n'en voulait plus) : elle ne s'y montre pas
+        look.dress_perch(Aspect::Ordinary, None);
+        assert_eq!(look.sides_dressed().perch, [false, true]);
+        assert_eq!(look.perch_side(), Some(Aspect::Turned));
+    }
+
+    // ---- le lot 7, après relecture
+
+    /// Défaut 1 : le jeu assis de son côté échoue à se (re)charger ; elle s'assoit de l'autre, jamais
+    /// debout sur ses bords, et tant que son côté n'est pas chargé, celui qui l'est reste voulu.
+    #[test]
+    fn a_seated_set_that_fails_or_hangs_never_leaves_her_standing_on_her_ledges() {
+        let mut look = two_sided();
+        let mut c = capri(&look);
+        at(&mut look, &mut c, 0, false, false);
+        land_at(&mut look, &mut c, 1, RIGHT_SPOT, RIGHT_EDGE);
+        assert_eq!(look.aspect(), Aspect::Turned);
+        // tournée au repos : sa pose assise ordinaire, plus voulue, lâchée par l'app
+        assert_eq!(look.side_wants().perch, [false, true]);
+        look.dress_perch(Aspect::Ordinary, None);
+        // lâchée debout à gauche : son côté ordinaire n'est pas chargé (son chargement traîne, ou ne
+        // finira jamais) : le côté chargé reste voulu, jamais lâché
+        c.take_off();
+        at(&mut look, &mut c, 100, false, false);
+        let held = c.position() + Vec2::new(50.0, 100.0);
+        c.grab(held, 0.0);
+        at(&mut look, &mut c, 101, false, false);
+        c.drag_to(held - Vec2::new(1900.0, 0.0), 0.1);
+        at(&mut look, &mut c, 102, false, false);
+        c.release(0.6);
+        at(&mut look, &mut c, 103, false, false);
+        assert_eq!(look.aspect(), Aspect::Ordinary);
+        assert_eq!(look.side_wants().perch, [true, true], "le sien, et celui qui est chargé");
+        // posée à gauche : de son côté tourné, chargé, en attendant
+        land_at(&mut look, &mut c, 104, SPOT, EDGE);
+        let sat = at(&mut look, &mut c, 140, false, false);
+        assert!(matches!(sat.drawing, Drawing::Perch(_)) && sat.aspect == Aspect::Turned, "{sat:?}");
+        // son côté ordinaire échoue : il n'existe plus pour elle ; elle s'assoit tournée, partout
+        look.lose_perch(Aspect::Ordinary);
+        assert!(look.has_perch());
+        assert_eq!(look.side_wants().perch, [false, true]);
+        c.take_off();
+        at(&mut look, &mut c, 200, false, false);
+        land_at(&mut look, &mut c, 201, SPOT, EDGE);
+        let sat = at(&mut look, &mut c, 240, false, false);
+        assert!(matches!(sat.drawing, Drawing::Perch(_)) && sat.aspect == Aspect::Turned, "{sat:?}");
+        assert_eq!(look.stature_at(EDGE.x, c.bounds()), seated_stature_on(HEIGHT, Aspect::Turned));
+        // les deux échouent : plus de pose assise, comme sans ses planches
+        look.lose_perch(Aspect::Turned);
+        assert!(!look.has_perch());
+        assert_eq!(look.side_wants().perch, [false, false]);
+    }
+
+    /// Défaut 2 : cachée en chemin, elle ne veut plus d'avance le côté de sa destination.
+    #[test]
+    fn hidden_on_her_way_she_no_longer_wants_the_side_of_where_she_was_going() {
+        let mut look = two_sided();
+        let mut c = capri(&look);
+        entered(&mut look, &mut c, 100);
+        assert_eq!(look.aspect(), Aspect::Ordinary);
+        assert!(look.travel(&mut c, 100, Way::Glitch));
+        look.head_for(2600.0, c.bounds());
+        assert_eq!(look.side_wants().perch, [true, true], "en chemin : là-bas d'avance");
+        look.vanish(&mut c, 101);
+        assert_eq!(look.side_wants().perch, [true, false], "cachée : le sien seulement");
+        for frame in 102..200 {
+            at(&mut look, &mut c, frame, false, false);
+            assert_eq!(look.side_wants().perch, [true, false], "image {frame}");
+        }
+    }
+
+    /// Défaut 3 : tournée debout, lancée, sa planche en l'air (de vie, un seul côté) penche autour de
+    /// sa hanche ordinaire : son corps a ses silhouettes ordinaires.
+    #[test]
+    fn turned_her_life_drawings_lean_around_her_ordinary_hip() {
+        let mut wardrobe = wardrobe(true, true, true);
+        wardrobe.moves.dangle = Some(full(life::CELL_WIDTH, sheets::CELL_HEIGHT));
+        let mut look = Look::new(wardrobe, HEIGHT);
+        look.set_stands_turned(true);
+        look.offer_turned(Turns { stand: true, perch: false, lie: false });
+        look.dress_stand_turned(Some(full(stand::CELL_WIDTH, sheets::CELL_HEIGHT)));
+        let mut c = capri(&look);
+        c.set_at(Vec2::new(2500.0, 1500.0));
+        look.enter(&mut c, 0);
+        let stood = at(&mut look, &mut c, 60, false, false);
+        assert_eq!((look.aspect(), stood.aspect), (Aspect::Turned, Aspect::Turned));
+        assert_eq!(c.build(), look.builds[1]);
+        // prise, lancée : sa planche en l'air, autour de sa hanche ordinaire
+        c.grab(Vec2::new(2500.0, 1300.0), 1.0);
+        at(&mut look, &mut c, 61, false, false);
+        c.drag_to(Vec2::new(2000.0, 1250.0), 1.05);
+        c.release(1.06);
+        c.step(1.0 / 24.0, 62);
+        look.update(&mut c, 62, false, false);
+        let flying = look.picture(&c);
+        assert!(
+            matches!(flying.drawing, Drawing::Life(cell) if cell.strip == life::Strip::Dangle),
+            "{flying:?}"
+        );
+        assert_eq!(c.build(), look.builds[0], "ses silhouettes ordinaires");
+        assert_eq!(look.build(), look.builds[0]);
+        assert_ne!(look.builds[0].hip, look.builds[1].hip);
+    }
+
+    /// Décision A : debout, elle ne se tourne pas (`STANDS_TURNED`, `false`) : debout toujours de son
+    /// côté ordinaire, ses planches debout tournées jamais voulues, aucune bascule pour parler, venue
+    /// près du curseur de son côté ordinaire ; assise, elle se tourne vers l'intérieur de l'écran.
+    #[test]
+    fn standing_she_does_not_turn_unless_told_to() {
+        const { assert!(!STANDS_TURNED) };
+        let mut look = two_sided();
+        look.set_stands_turned(STANDS_TURNED);
+        assert!(!look.stands_turned());
+        assert_eq!(look.side_wants().stand, [true, false], "jamais chargées");
+        let mut c = capri(&look);
+        c.set_at(Vec2::new(2500.0, 1500.0));
+        look.enter(&mut c, 0);
+        for frame in 0..80 {
+            let picture = at(&mut look, &mut c, frame, frame > 60, false);
+            assert_eq!(picture.aspect, Aspect::Ordinary, "image {frame}");
+        }
+        assert_eq!(look.aspect(), Aspect::Ordinary);
+        assert_eq!(look.take_side_change(), None, "aucune bascule pour parler");
+        // assise à droite : tournée ; prise : debout de son côté ordinaire, sans bascule en parlant
+        land_at(&mut look, &mut c, 100, RIGHT_SPOT, RIGHT_EDGE);
+        assert_eq!(look.aspect(), Aspect::Turned);
+        let sat = at(&mut look, &mut c, 200, true, false);
+        assert_eq!(sat.aspect, Aspect::Turned);
+        c.grab(Vec2::new(2400.0, 1100.0), 0.0);
+        let held = at(&mut look, &mut c, 201, true, false);
+        assert_eq!(held.aspect, Aspect::Ordinary);
+        let _ = look.take_side_change();
+        // lâchée debout : son côté ordinaire
+        c.release(0.5);
+        at(&mut look, &mut c, 202, false, false);
+        assert_eq!(look.aspect(), Aspect::Ordinary);
+        // venue près du curseur, à sa droite : de son côté ordinaire
+        assert!(look.travel(&mut c, 300, Way::Glitch));
+        let mut frame = 300;
+        while !look.is_between() {
+            frame += 1;
+            at(&mut look, &mut c, frame, false, false);
+        }
+        c.set_at(Vec2::new(900.0, 1500.0));
+        look.look_toward(700.0);
+        look.arrive(&mut c, frame);
+        assert_eq!(look.aspect(), Aspect::Ordinary);
+    }
+
+    /// Décision C : sur un bord, ce qu'il lui faut est celui du côté qu'elle y prendra : à gauche de
+    /// l'écran, son côté ordinaire (69 pixels de planche à gauche de son point posé), à droite son côté
+    /// tourné ; la bande morte va au côté qu'elle a.
+    #[test]
+    fn on_a_ledge_she_needs_the_room_of_the_side_she_will_take_there() {
+        let mut look = two_sided();
+        let screen = Rect::new(Vec2::ZERO, Vec2::new(3024.0, 1964.0));
+        let (ordinary, turned) = (seated_stature(HEIGHT), seated_stature_on(HEIGHT, Aspect::Turned));
+        assert_eq!(look.stature_at(10.0, screen), ordinary);
+        assert_eq!(look.stature_at(3014.0, screen), turned);
+        let k = stand::perch_scale(HEIGHT);
+        assert!(
+            (ordinary.reach.left - 69.0 * k).abs() < 1e-3 && (turned.reach.right - 71.0 * k).abs() < 1e-3
+        );
+        // ses parts de l'écran : la bande morte à son côté
+        let regions = look.seated_regions(screen);
+        assert_eq!(regions.len(), 2);
+        assert_eq!((regions[0].0, regions[1].0), (ordinary, turned));
+        assert!(regions[0].2 >= 1512.0 + 151.2 - 1e-3 && regions[1].1 > regions[0].2, "{regions:?}");
+        look.aspect = Aspect::Turned;
+        let regions = look.seated_regions(screen);
+        assert!(regions[1].1 <= 1512.0 - 151.2 + 1e-3 && regions[0].2 < regions[1].1, "{regions:?}");
+        // sans son côté tourné assis : une seule part, tout l'écran
+        assert_eq!(dressed(true, true).seated_regions(screen).len(), 1);
+        // un bord tout contre le bord gauche de l'écran : elle s'y assoit à 69 pixels de planche de lui,
+        // pas à 117 (ce qu'il faudrait à son côté tourné)
+        let seen =
+            [crate::perch::Seen { id: 3, rect: Rect::new(Vec2::new(0.0, 900.0), Vec2::new(1200.0, 800.0)) }];
+        let benches = crate::roam::benches_by_side(&seen, screen, &look.seated_regions(screen));
+        let first = benches.iter().map(|bench| bench.lo).fold(f32::MAX, f32::min);
+        assert!((first - ordinary.reach.left).abs() < 2.0, "{benches:?}");
+        // de même tout contre le bord droit, de son côté tourné
+        let seen = [crate::perch::Seen {
+            id: 4,
+            rect: Rect::new(Vec2::new(1824.0, 900.0), Vec2::new(1200.0, 800.0)),
+        }];
+        let benches = crate::roam::benches_by_side(&seen, screen, &look.seated_regions(screen));
+        let last = benches.iter().map(|bench| bench.hi).fold(f32::MIN, f32::max);
+        assert!((3024.0 - last - turned.reach.right).abs() < 2.0, "{benches:?}");
     }
 }

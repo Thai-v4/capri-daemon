@@ -132,16 +132,22 @@ relu à part puis corrigé ; pas regardé en mouvement. Le quinzième (la caress
 va-et-vient de la souris sur ses cheveux, sans cliquer, la fait sourire debout, et fermer les
 yeux un moment assise ou allongée, avec les dessins de son clignement tenus plus longtemps) est
 écrit et testé sans écran le 1er décembre 2026, relu à part puis corrigé ; jamais essayé avec
-une vraie souris. Reste le septième (se tourner des deux côtés), **en attente d'une
-décision** : mesuré le 30 novembre 2026, les planches retournées de
-son artiste ne la montrent pas tournée (affichées telles quelles, elle regarde du même côté, les
-couleurs de ses membres échangées ; ce ne sont pas des miroirs de ses planches ordinaires), elles
-sont faites pour être affichées en miroir, ce que la règle « jamais retournée » interdit
-aujourd'hui. Les idées des lots 13, 14 et 15 viennent de
-mochiiwuff/capri-desktop : des idées seulement, réécrites. Écartés le même jour : une danse
+une vraie souris. Le septième (elle a deux côtés : assise et allongée, elle se tourne vers
+l'intérieur de l'écran en prenant une place, avec les planches que son artiste a dessinées
+pour son côté gauche) est écrit et testé sans écran le 2 décembre 2026, relu à part puis
+corrigé ; pas regardé en mouvement. Mesuré le 30 novembre : ces planches (`*_flipped`) ne la
+montrent pas tournée telles quelles (elle y regarde du même côté, les couleurs de ses membres
+échangées ; ce ne sont pas des miroirs de ses planches ordinaires), elles sont rangées déjà
+retournées, pour être affichées en miroir. **Décidé par l'utilisateur le 2 décembre 2026 : ce
+miroir-là est permis, et lui seul** ; et elle se tourne vers l'intérieur de l'écran (pas vers
+le curseur, pas au hasard). Debout, elle ne se tourne pas pour l'instant (une constante,
+`look::STANDS_TURNED`) : faute de bouche retournée, elle devrait basculer pour parler, un saut
+de presque tout son dessin. Les sept lots sont écrits ; reste à les regarder en mouvement,
+puis à publier la 0.3.0. Les idées des lots 13, 14 et 15 viennent de
+mochiiwuff/capri-desktop : des idées seulement, réécrites. Écartés le 29 novembre : une danse
 (planche `dance` de son ancien dessin), des gestes d'elle-même debout, et un nouvel essai
 d'images générées (« d'abord ce qui existe »).
-Reste : se tourner des deux côtés (lot 7). Des dessins
+Des dessins
 générés par un outil d'images ont été essayés le même jour pour un coucou de la main, trois
 fois, et écartés : aucun ne se mêlait à ses dessins ; deux essais de plus le 24 novembre, pour
 une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec ses vrais dessins).
@@ -426,6 +432,43 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   d'autant. Ses yeux fermés à venir sont annulés par un autre geste, une prise, lui parler, la
   musique, la cacher, s'allonger ou se rasseoir ; la ligne du journal ne s'écrit que quand
   ils se ferment vraiment (`Look::take_reacted`).
+  Et **ses deux côtés** (le lot 7). `sheets::Aspect` : `Ordinary` (assise, elle regarde vers la
+  droite ; allongée, sa tête est à gauche) et `Turned`, son côté gauche, dessiné à part par son
+  artiste (`*_flipped.png`). Ces planches sont rangées déjà retournées sur les cases des
+  planches ordinaires : `sheets::mirror_cells` les retourne case par case **au chargement**,
+  et rien d'autre n'y passe ; le rendu ne change pas, et masques et glitchs se calculent sur
+  son vrai dessin tourné. Mesuré sur ces planches : une fois retournées, elles sont à la place
+  exacte du miroir des ordinaires ; la plupart de ses mesures valent donc par miroir (`seat_on`,
+  `hip`, ses yeux, ses cheveux), quelques-unes ont la leur (`sheets::TURNED_SPAN`,
+  `stand::TURNED_OUTLINE`, `lie::TURNED_CLOSEST`). Dans `look` : `Picture::aspect` porte le
+  côté de chaque dessin ; son côté **se décide quand elle prend une place** (fin d'un trajet,
+  pose sur un bord, lâchée, fin d'un lancer, apparition) : `inward` (moitié gauche de l'écran,
+  ordinaire ; moitié droite, tournée ; `SIDE_BAND`, une bande morte de 10 % au milieu où elle
+  garde le côté qu'elle avait), et elle n'en change plus tant qu'elle reste là, même si sa
+  fenêtre traverse l'écran. Jamais une bascule au milieu de sa boucle. Allongée, elle garde le
+  côté qu'elle avait assise, et la place qu'il lui faut est de ce côté-là. Quand elle guette,
+  toujours ses planches ordinaires ; ses planches de vie et son dessin d'avant n'ont qu'un
+  côté, jamais retourné (lancée tournée, elle penche autour de sa hanche ordinaire).
+  **Debout, elle ne se tourne pas** : `STANDS_TURNED` vaut `false` (il n'existe pas de bouche
+  debout retournée ; à `true`, elle se tourne debout aussi, vers le curseur quand elle vient
+  pour Claude Code, `facing`, `look_toward`, et revient à son côté ordinaire pour parler, par
+  une coupe mesurée à 27 982 pixels d'un coup ; les deux valeurs sont essayées,
+  `Look::set_stands_turned`). **Mémoire** : jamais ses deux côtés d'une pose lourde à
+  demeure. `Look::side_wants` dit ce qu'elle veut chargé, `head_for` annonce le côté où elle
+  va ; ses planches assises, confiées au lancement, sont devenues lâchables : l'autre côté se
+  charge hors du thread principal, elle ne se montre d'un côté que s'il est prêt (sinon elle
+  prend sa place du côté chargé), le côté qu'elle dessine reste voulu tant que le sien n'est
+  pas prêt, et celui dont elle n'a plus besoin est rendu `on_demand::KEEP` après ; cachée, un
+  seul côté par pose. Un jeu qui échoue est perdu jusqu'au relancement (`Look::lose_perch`) et
+  elle s'assoit de l'autre côté. Mesuré, en textures : 122,2 Mo au repos comme avant le lot,
+  197,1 Mo le temps de `KEEP` quand elle vient de se tourner assise. **La place qu'il lui faut
+  sur un bord est celle du côté qu'elle y prendra** (`Look::stature_at`, `seated_regions`,
+  `roam::benches_by_side`) : ses places possibles ne sont donc plus exactement celles d'avant
+  (avec ses planches tournées offertes, `rythme` garde le nombre de ses haltes et leurs durées,
+  pas toutes ses places). Chaque jeu tourné est facultatif à part (debout, assise, allongée) :
+  sans lui, elle ne se tourne pas dans cette pose, et rien d'autre ne change. Le journal ne
+  dit que son côté, en mots (« côté : elle prend son côté tourné (vers l'intérieur de
+  l'écran) »).
   Et `music` : de la musique joue-t-elle, d'après l'état que les lecteurs connus ont annoncé
   (`PlayerState`, lu de la seule valeur de `STATE_KEY` : trois valeurs exactes, tout le reste vaut
   « ne joue pas ») ; sans délai (une lecture compte tout de suite, une pause l'arrête tout de
@@ -722,7 +765,11 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   `OnDemand`) : un thread « capri-repos » lit, décode, serre en grille et prémultiplie, par un
   canal d'une place que la boucle ne fait que consulter (le thread attend que chaque grille ait
   été confiée et lâchée avant de lire la planche suivante : jamais deux blocs de cette taille à
-  la fois) ; les planches sont confiées à la carte
+  la fois, **tous jeux confondus** depuis le lot 7 : un verrou commun, `LOADING`, que seul un
+  thread de chargement prend, jamais la boucle ; limite connue : un décodage bloqué bloquerait
+  aussi les autres chargements). Un jeu a un côté (`OnDemand::sided` ; `ready`, pour sa pose
+  assise ordinaire, confiée au lancement puis lâchable), et seul un fichier `_flipped` est
+  retourné à ce moment-là ; les planches sont confiées à la carte
   graphique quand elles sont prêtes, et rendues `KEEP` (60 s) après qu'elle n'en veut plus, puis
   `settle`. Une panne (fichier disparu, illisible, mauvaise taille, refus de la carte graphique)
   lâche tout, le dit au journal, et elle s'en passe jusqu'au prochain lancement. `assets::rest`
@@ -797,9 +844,13 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   `the_app_bundle_carries_exactly_the_images_the_code_reads` de `assets.rs` vérifie qu'elle suit
   `assets::SPRITE`, `capri_core::sheets`, `sheets::stand`, `sheets::life`, `sheets::lie` et
   `capri_core::intro` ;
-  une liste qui change change aussi le numéro de `tools/macos/bundle-format`, 2 depuis ses
-  planches de vie, sauf tant qu'aucune version n'a été publiée à ce numéro : les images de l'intro
-  s'y sont ajoutées sans le changer ; une version d'un autre numéro ne s'installe pas depuis
+  une liste qui change change aussi le numéro de `tools/macos/bundle-format`, sauf tant
+  qu'aucune version n'a été publiée à ce numéro **et qu'aucune app installée ne l'attend** :
+  2 depuis ses planches de vie (les images de l'intro s'y sont ajoutées sans le changer), **3
+  depuis ses 17 planches retournées**, parce qu'une app de format 2 avec 49 images est
+  installée chez l'utilisateur depuis le 25 novembre 2026 : une mise à jour par le menu y
+  aurait gardé les anciennes images, et elle ne se serait jamais tournée, sans rien dire
+  (`update_setup` garde la liste de chaque format : 49 images pour le 2, 66 pour le 3) ; une version d'un autre numéro ne s'installe pas depuis
   l'app : il faut `tools/install-macos.sh`)
   dans `Contents/Resources/assets/`, et
   `CREDITS.md` dans `Contents/Resources/`, et son icône `Contents/Resources/Capri.icns` (nommée par
@@ -1010,7 +1061,14 @@ une fausse commande `security` placée en tête du `PATH`.
   parmi les parties faites par d'autres) : `arrive`, `leave`, `walk`, `dangle`, `glitch`, `grin`,
   `sleep` et `wake`. Trois variantes à glitch de son nouveau dessin viennent des jeux de son
   artiste (`perch_glitch`, `perch_blink_glitch`, `idle_blink_glitch`), et sa pose allongée aussi
-  (`assets/capri/laydown/`, six planches). **Ses planches de repos** (allongée, sommeil debout)
+  (`assets/capri/laydown/`, six planches). **Son côté gauche** vient du même dépôt, à la même
+  révision : 17 planches `*_flipped.png` (assise 8, debout 3, allongée 6), que son artiste a
+  dessinées à part et rangées déjà retournées ; attribution vérifiée le 2 décembre 2026
+  (licence, README, messages des commits : « in her artist's flipped frames, not a mirror of
+  the right-facing ones »). **Le seul miroir permis est celui d'une planche `_flipped`** (au
+  chargement, `sheets::mirror_cells`) : jamais celui d'une planche ordinaire, de ses planches
+  de vie, de sa bouche ni de son dessin d'avant ; l'essai `only_a_flipped_sheet_is_ever_mirrored`
+  le garde. **Ses planches de repos** (allongée, sommeil debout)
   **ne sont jamais gardées en permanence sur la carte graphique** : chargées à la demande, hors
   du thread principal, et rendues après usage ; sans elles, elle ne s'allonge pas, ou ne
   s'endort pas debout, et rien d'autre ne change. `CREDITS.md` dit ce qu'on en sait,
@@ -1326,11 +1384,22 @@ une fausse commande `security` placée en tête du `PATH`.
   caresse, glissés commencés ailleurs compris : jamais deux gestes à la fois, sa réaction
   finit toujours, jamais endormie, tenue, cachée ni quand elle guette, jamais plus d'une par
   période, une prise pendant un va-et-vient réussit toujours, et un seuil pour chaque
-  réaction). Et
+  réaction ; et, dans 400 vies de plus avec ses deux côtés, `STANDS_TURNED` à `false` une vie
+  sur deux, des chargeurs qui réussissent, bloquent ou échouent : son côté ne change qu'en
+  prenant une place, jamais un dessin d'un côté dont les planches ne sont pas prêtes, posée
+  elle est toujours dessinée assise dès qu'un jeu assis existe, son dessin assis sur son bord
+  des deux côtés, allongée la place du bon côté, quand elle guette toujours son côté
+  ordinaire, jamais ses deux côtés d'une pose voulus et chargés au repos, cachée comprise).
+  Et
   `cargo test -p capri-core --test rythme` après tout changement de la durée d'un trajet, de
   `look` ou de `roam` : pour des graines fixes, ses places et la durée de chacune de ses haltes
   sont celles d'avant le lot 11 (les instants, eux, ont bougé avec la durée des trajets : une
-  demi-seconde à chaque bout). Après un
+  demi-seconde à chaque bout ; l'essai tourne sans ses planches tournées : avec elles, le
+  nombre de ses haltes et leurs durées restent les mêmes, pas toutes ses places). Après un
+  changement de ses planches tournées ou de leurs mesures : l'essai ordinaire
+  `the_real_turned_sheets_match_their_description_when_present` d'`assets.rs` les vérifie sur
+  ses vraies planches (il se saute sans les images), et l'essai ignoré `sides_weighed_for_real`
+  pèse ses textures dans chaque état (il fait partie des portraits). Après un
   changement de l'inclinaison ou de la coupe d'un calque :
   `cargo test --release -p capri-render gpu_tests -- --ignored` (la vraie carte graphique) et
   les portraits. Ses gestes en font partie : debout et libre, elle marche au

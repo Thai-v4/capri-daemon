@@ -65,10 +65,21 @@ IMAGES=(
   capri/perch/perch_leave.png
   capri/perch/perch_glitch.png
   capri/perch/perch_blink_glitch.png
+  capri/perch/perch_flipped.png
+  capri/perch/perch_blink_flipped.png
+  capri/perch/perch_talk_flipped.png
+  capri/perch/perch_music_flipped.png
+  capri/perch/perch_arrive_flipped.png
+  capri/perch/perch_leave_flipped.png
+  capri/perch/perch_glitch_flipped.png
+  capri/perch/perch_blink_glitch_flipped.png
   capri/stand/idle.png
   capri/stand/idle_blink.png
   capri/stand/idle_mouth.png
   capri/stand/idle_blink_glitch.png
+  capri/stand/idle_flipped.png
+  capri/stand/idle_blink_flipped.png
+  capri/stand/idle_blink_glitch_flipped.png
   capri/life/arrive.png
   capri/life/leave.png
   capri/life/walk.png
@@ -83,6 +94,12 @@ IMAGES=(
   capri/laydown/laydown_sleep.png
   capri/laydown/laydown_glitch.png
   capri/laydown/laydown_leave.png
+  capri/laydown/laydown_flipped.png
+  capri/laydown/laydown_blink_flipped.png
+  capri/laydown/laydown_talk_flipped.png
+  capri/laydown/laydown_sleep_flipped.png
+  capri/laydown/laydown_glitch_flipped.png
+  capri/laydown/laydown_leave_flipped.png
   capri/intro/01.png
   capri/intro/02.png
   capri/intro/03.png

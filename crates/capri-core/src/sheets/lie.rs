@@ -8,8 +8,13 @@
 //! [lachydotmcg/capri-desktop](https://github.com/lachydotmcg/capri-desktop) (voir `CREDITS.md`),
 //! à la même révision que ses poses assise et debout, téléchargées par `tools/fetch-assets.sh`
 //! dans `assets/capri/laydown/`. Ce module ne contient aucune image ni aucune ligne de leur code :
-//! seulement la description de leurs planches. Pas leurs variantes retournées (`_flipped`), ni son
-//! clignement glitché.
+//! seulement la description de leurs planches. Pas son clignement glitché. Son côté tourné (le lot 7,
+//! `super::Aspect`) : ses planches `_flipped`, retournées au chargement ; ce qui en est mesuré ici vaut,
+//! retourné, pour lui (ses yeux, ses cheveux, sa hanche, son épaule, à un ou deux pixels près, et ce
+//! qu'elle occupe, exactement), sauf le dessin le plus fermé de son clignement ([`TURNED_CLOSEST`]). Sa
+//! tête et ses cheveux y sont à droite, ses jambes à gauche : il lui faut de la place à droite du point
+//! posé, et son autre bras pend devant la fenêtre, sous son torse (mesuré : de la colonne 168 à la 228
+//! de ses dessins tournés, jusqu'à la ligne 237, sous [`BOTTOM`]).
 //!
 //! **Chargées à la demande** : elles pèsent lourd (trois boucles de 60 dessins de 372 × 250 px), et
 //! elle n'est allongée qu'une petite partie du temps. Au lancement, seuls leurs en-têtes sont lus ;
@@ -120,6 +125,11 @@ pub const HAIR: ((u32, u32), (u32, u32)) = ((9, 5), (191, 80));
 /// paupière couvre 103 des 112 pixels de son œil au dessin 6, 102 aux dessins 1 à 5, 6 et 4 aux
 /// dessins 0 et 7. Caressée, elle ferme les yeux jusqu'à lui, et le tient ([`shutting`]).
 pub const CLOSEST: u32 = 6;
+/// Le dessin de son clignement tourné où ses yeux sont le plus fermés : le 5, mesuré comme [`CLOSEST`]
+/// sur ses planches tournées (sa paupière couvre 103 des 112 pixels de son œil aux dessins 5 et 6, 102
+/// aux dessins 1 à 4 ; à égalité, le plus immobile : 8 pixels changent de lui à ses deux voisins au
+/// dessin 5, 121 au 6).
+pub const TURNED_CLOSEST: u32 = 5;
 /// Son sommeil : un dessin sur tant, chacun tenu autant d'images (voir le module).
 pub const SLEEP_STEP: u32 = 3;
 pub const SLEEP_HOLD: u32 = 3;
@@ -219,6 +229,22 @@ impl Strip {
         let ((x, y), (w, h)) = (self.seat(), self.cell());
         Vec2::new(x / w as f32, y as f32 / h as f32)
     }
+
+    /// [`Strip::seat`] de son côté `aspect` : le même point d'elle dans son dessin de ce côté, son
+    /// miroir (ses cases larges y sont décalées d'autant, 440 − 372 − 34 = 34, mesuré).
+    pub fn seat_on(self, aspect: super::Aspect) -> (f32, u32) {
+        let ((x, y), w) = (self.seat(), self.cell().0);
+        (aspect.x(x, w), y)
+    }
+}
+
+/// Le dessin le plus fermé de son clignement, de son côté `aspect` : [`CLOSEST`], ou
+/// [`TURNED_CLOSEST`].
+pub fn closest(aspect: super::Aspect) -> u32 {
+    match aspect {
+        super::Aspect::Ordinary => CLOSEST,
+        super::Aspect::Turned => TURNED_CLOSEST,
+    }
 }
 
 /// Les seuls dessins montrés d'une planche, serrés dans une grille : ce qui est confié à la carte
@@ -280,9 +306,15 @@ pub fn talking() -> Sheet<Cell> {
 /// ([`LOOP_HOLD`]), celui-là tenu `hold` images, puis le reste, qui les rouvre ; sa boucle reprend
 /// ensuite au dessin 36 (`super::AFTER_BLINK`). Comme assise (`super::shutting`).
 pub fn shutting(hold: u32) -> Sheet<Cell> {
+    shutting_on(hold, super::Aspect::Ordinary)
+}
+
+/// [`shutting`], de son côté `aspect` : tenu à son dessin le plus fermé de ce côté ([`closest`]).
+pub fn shutting_on(hold: u32, aspect: super::Aspect) -> Sheet<Cell> {
     let strip = Strip::LieBlink;
+    let closest = closest(aspect);
     let keys: Vec<(Cell, u32)> = (0..strip.count())
-        .map(|index| (Cell { strip, index }, if index == CLOSEST { hold } else { LOOP_HOLD }))
+        .map(|index| (Cell { strip, index }, if index == closest { hold } else { LOOP_HOLD }))
         .collect();
     Sheet::new(&keys)
 }
@@ -453,5 +485,27 @@ mod tests {
         let ((x0, y0), (x1, y1)) = EYES;
         const { assert!(TOP < EYES.0.1 && EYES.1.1 < SEAT_Y && EYES.1.0 < NARROW) };
         assert!(x0 < x1 && y0 < y1);
+    }
+
+    /// Le lot 7 : son point posé tourné est le miroir de l'ordinaire, dans ses cases étroites et
+    /// larges ; tournée, ses yeux se ferment jusqu'à son dessin le plus fermé de ce côté.
+    #[test]
+    fn her_turned_seat_and_closest_blink() {
+        use super::super::Aspect;
+        for strip in Strip::ALL {
+            let ((x, y), (w, _)) = (strip.seat(), strip.cell());
+            assert_eq!(strip.seat_on(Aspect::Turned), (w as f32 - x, y), "{strip:?}");
+            assert_eq!(strip.seat_on(Aspect::Ordinary), (x, y));
+        }
+        // le même point d'elle dans une case large, décalée de part et d'autre de 34
+        let (narrow, wide) =
+            (Strip::Lie.seat_on(Aspect::Turned).0, Strip::LieLeave.seat_on(Aspect::Turned).0);
+        assert!((wide - narrow - WIDE_SHIFT as f32).abs() < 1e-4);
+        assert_eq!((closest(Aspect::Ordinary), closest(Aspect::Turned)), (CLOSEST, TURNED_CLOSEST));
+        let sheet = shutting_on(24, Aspect::Turned);
+        assert_eq!(sheet.len(), u64::from(Strip::LieBlink.count() - 1) + 24);
+        let held = (0..sheet.len()).filter(|&f| sheet.at(f).index == TURNED_CLOSEST).count();
+        assert_eq!(held, 24);
+        assert_eq!(shutting(24).len(), shutting_on(24, Aspect::Ordinary).len());
     }
 }

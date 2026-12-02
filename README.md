@@ -485,7 +485,9 @@ Le quatrième lot : sept planches de plus pour des gestes et de la variété.
   une fois par minute au plus ; rien quand elle est assise. La même règle sert au miroir ;
 - **elle marche** : quand elle change de place debout, en bas de l'écran, vers la gauche et pour
   un trajet de 10 s au plus, elle y va en marchant au lieu de s'effacer. Seulement vers la
-  gauche : c'est le côté où le dessin regarde, et il n'est pas retourné en miroir. Arrivée ou
+  gauche : c'est le côté où le dessin regarde, et il n'est pas retourné en miroir (seules les
+  planches que son artiste a faites pour cela le sont : voir « Elle se tourne des deux
+  côtés »). Arrivée ou
   arrêtée par un bord, elle se repose comme après toute arrivée ; changer sa taille l'arrête ;
 - **elle varie** : assise et libre, un éclat de glitch toutes les 1 à 4 minutes (tiré avec la
   graine de sa vie, jamais pendant qu'on se parle ni pendant la musique) ; et un clignement sur
@@ -832,6 +834,50 @@ débordait un peu de ses cheveux n'était presque jamais reconnue ; un glissé c
 autre app comptait ; ses yeux se fermaient par un saut de tout son dessin), images fixes
 rendues et regardées ; **jamais essayé avec une vraie souris ni un trackpad** : la liste est
 dans « État de validation ».
+
+### Elle se tourne des deux côtés
+
+Le septième lot, demandé le 29 novembre 2026, décidé le 2 décembre.
+
+Son dessin n'est pas symétrique (une jambe noire, une rouge), donc un simple miroir « n'est
+pas elle ». Son artiste a dessiné son côté gauche à part : 17 planches, rangées déjà
+retournées pour être affichées en miroir. C'est **le seul miroir que Capri s'autorise** ;
+jamais celui d'une planche ordinaire.
+
+- **Assise et allongée, elle se tourne vers l'intérieur de l'écran** : dans la moitié gauche,
+  elle regarde à droite, comme avant ; dans la moitié droite, elle regarde à gauche. Au
+  milieu (10 % de l'écran), elle garde le côté qu'elle avait ;
+- **elle choisit son côté en prenant une place** (fin d'un trajet, pose sur un bord, quand tu
+  la lâches) et n'en change plus tant qu'elle y reste, même si tu traînes sa fenêtre à
+  l'autre bout de l'écran. Il n'existe pas de dessin où elle pivote : elle ne bascule jamais
+  au milieu de sa boucle ;
+- **allongée, elle garde le côté qu'elle avait assise** : tournée, sa tête est à l'autre
+  bout, et il lui faut la place de ce côté-là ;
+- **tout suit son côté** : sa bouche, la musique, ses clignements, ses éclats, son arrivée et
+  son départ, ce qui l'attrape, la zone de ses cheveux quand tu la caresses ;
+- **debout, elle ne se tourne pas** pour l'instant : il n'existe pas de bouche debout de ce
+  côté, et revenir à l'autre pour parler ferait sauter presque tout son dessin d'un coup.
+  C'est une constante (`look::STANDS_TURNED`) ;
+- **quand elle guette, rien ne change.**
+
+Mémoire : ses deux côtés ne restent jamais chargés ensemble. Le côté dont elle a besoin se
+charge à part (un dixième de seconde mesuré hors de l'app, un quart de seconde estimé dans
+l'app, le temps d'un trajet), et l'autre est rendu une minute après. Au
+repos, elle pèse autant qu'avant sur la carte graphique (122,2 Mo de textures, mesuré) ; le
+temps de cette minute, 197,1 Mo.
+
+Sans ces 17 planches, ou si un jeu manque, elle ne se tourne simplement pas dans cette pose.
+
+**Pour la voir se tourner, il faut réinstaller** par `tools/install-macos.sh` après
+`tools/fetch-assets.sh` : l'app emporte 17 images de plus (66 au lieu de 49), et une mise à
+jour par son menu ne les apporterait pas. C'est pourquoi le numéro de ce que contient l'app
+(`tools/macos/bundle-format`) passe à 3.
+
+Écrit et testé sans écran le 2 décembre 2026, relu à part puis corrigé (un rechargement raté
+de ses planches assises la laissait debout sur ses bords ; cachée pendant un trajet, ses deux
+côtés restaient chargés ; elle ne s'asseyait plus près du bord gauche de l'écran), images
+fixes rendues et regardées ; **pas encore regardé en mouvement** : la liste est dans « État
+de validation ».
 
 ### Son rythme : ce qu'elle fait d'elle-même, et quand
 
@@ -1911,9 +1957,9 @@ Règle : tout ce qui peut être testé sans écran va dans `capri-core`, `capri-
 
 Vérifié automatiquement :
 
-- formatage, `clippy -D warnings` et 1 029 tests sur **macOS Apple Silicon** (le 1er décembre 2026 ;
-  1 028 en version optimisée, un essai de la répétition de la musique n'existant qu'en version de
-  débogage ; plus 40 qui ne
+- formatage, `clippy -D warnings` et 1 057 tests sur **macOS Apple Silicon** (le 2 décembre 2026 ;
+  1 056 en version optimisée, un essai de la répétition de la musique n'existant qu'en version de
+  débogage ; plus 42 qui ne
   tournent qu'à la main : ils écrivent des images ou dessinent sur la vraie carte graphique,
   lisent un vrai `settings.json`, touchent au vrai trousseau, créent de vraies voix et un vrai
   moteur audio, sans bruit, lisent la vraie liste des fenêtres, guettent une annonce d'essai
@@ -2745,6 +2791,28 @@ d'après son journal, et aucun de ces points n'a été confirmé un par un). Il 
 11. **« La faire taire » pendant l'intro** : l'intro continue, et elle ne dit pas bonjour ensuite ;
 12. **les dix phrases de bonjour** : dire si le ton lui va, et lesquelles retirer.
 
+**Ses deux côtés : à regarder à la main** (écrit et testé sans écran le 2 décembre 2026 ; rien
+n'a encore été vu en mouvement). Après avoir réinstallé l'app avec ses 17 nouvelles planches :
+
+1. **« Changer de place » ou la lâcher sur une fenêtre de la moitié droite de l'écran** : elle
+   s'assoit tournée vers la gauche, bien posée sur son bord ; est-ce bien elle, et pas un
+   miroir (ses jambes) ?
+2. **la même chose dans la moitié gauche** : comme avant ; **au milieu** : elle garde le côté
+   qu'elle avait ;
+3. **traîner sa fenêtre d'une moitié à l'autre** : elle garde son côté ;
+4. **tournée** : elle parle, se balance sur la musique, cligne, a ses éclats, s'allonge (sa
+   tête à droite), s'endort, se rassoit, et on peut la caresser ;
+5. **un trajet d'un côté à l'autre** : dans un glitch ou par ses dessins d'arrivée et de
+   départ, sans rien d'invisible ni dessin du mauvais côté ;
+6. **tout près des bords gauche et droit de l'écran** : elle s'y assoit encore ;
+7. **debout et quand elle guette** : rien n'a changé ;
+8. **la cacher pendant un trajet, puis la montrer** ;
+9. **son journal** : « côté : elle prend son côté tourné (vers l'intérieur de l'écran) », puis,
+   une minute plus tard, ses planches de l'autre côté rendues à la carte graphique ;
+10. **la mémoire dans le Moniteur d'activité** : au repos, comme avant ;
+11. **à juger** : est-ce le bon moment pour se tourner, et faut-il qu'elle se tourne aussi
+    debout, quitte à sauter d'un côté à l'autre quand elle parle ?
+
 **La caresser : à essayer avec une vraie souris et un trackpad** (écrit et testé sans écran le
 1er décembre 2026 ; jamais essayé à la main) :
 
@@ -3215,9 +3283,9 @@ Points à surveiller :
    te chercher quand Claude Code attend, et encaisser ses erreurs~~ (de même, le même jour ; pas
    encore essayé dans une vraie session de Claude Code) ; ~~bouger avec son élan~~ (écrit et
    testé sans écran le 1er décembre 2026 ; reste à regarder en mouvement) ; ~~la caresser~~
-   (de même, le même jour ; reste à essayer avec une vraie souris) ;
-   se tourner des deux côtés (en attente d'une décision : les planches retournées de son artiste
-   sont faites pour être affichées en miroir, ce que ce projet s'interdit aujourd'hui).
+   (de même, le même jour ; reste à essayer avec une vraie souris) ; ~~se tourner des deux
+   côtés~~ (écrit et testé sans écran le 2 décembre 2026, assise et allongée ; reste à regarder
+   en mouvement). Reste à tout regarder à l'écran, puis à publier la 0.3.0.
 
 ## Licence
 
