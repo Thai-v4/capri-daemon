@@ -127,8 +127,8 @@ part puis corrigé, et passé une fois dans la vraie app par l'essai ignoré `cl
 (dossiers d'essai, faux événements) ; ni regardé en mouvement, ni essayé dans une vraie session
 de Claude Code. Le douzième (elle bouge avec son élan, sans aucun nouveau dessin : lancée, elle
 penche dans le sens de son vol, jusqu'à 10°, et se redresse en ralentissant ; en flottant, elle
-se balance de 2° au plus, en poses tenues ; 0,8° d'abord, qui ne se voyait pas à l'écran) est
-écrit et testé sans écran le 1er décembre 2026, relu à part puis corrigé. Le quinzième (la caresser : un
+se balance de 0,8° au plus, en poses tenues) est écrit et testé sans écran le 1er décembre
+2026, relu à part puis corrigé. Le quinzième (la caresser : un
 va-et-vient de la souris sur ses cheveux, sans cliquer, la fait sourire debout, et fermer les
 yeux un moment assise ou allongée, avec les dessins de son clignement tenus plus longtemps) est
 écrit et testé sans écran le 1er décembre 2026, relu à part puis corrigé ; jamais essayé avec
@@ -146,23 +146,30 @@ de presque tout son dessin. Les sept lots sont écrits. **Regardés par l'utilis
 dépôt lancée avec ses vrais réglages, point par point sur une liste de treize : validés, sa
 fluidité (lot 10), la lancer (12), « Changer de place » dans un glitch (11), assise tournée
 vers l'intérieur de l'écran et qui garde son côté quand sa fenêtre bouge (7), guetter depuis
-un bord de l'écran (13), la caresser et ne rien faire d'un simple passage (15). Pas vu : son
-balancement en flottant, là mais trop faible à 0,8° (passé à 2° le jour même, pas encore
-revu). Sa timidité « ne marche pas tout le temps » : son journal montre deux dérobades, puis
+un bord de l'écran (13), la caresser et ne rien faire d'un simple passage (15). Son
+balancement en flottant, d'abord pas vu à 0,8°, a été essayé à 2° le jour même, puis remis à
+0,8° à sa demande (« celui au début était bien »). Sa timidité « ne marche pas tout le temps » : son journal montre deux dérobades, puis
 elle se laisse approcher trois minutes, ce qui est la règle (`DODGES`, `TAME`) ; pas tranché
-s'il la faut plus farouche. Le lot 14 n'a pas pu être vu : le branchement de Claude Code a
+s'il la faut plus farouche. Le branchement de Claude Code a d'abord
 été refusé huit fois, son `settings.json` ayant été réécrit par un autre outil avec une
-espace avant chaque deux-points (190 lignes) ; Claude Code l'a remis en forme depuis, et le
-code l'accepte de nouveau (vérifié en mémoire, sans rien écrire). Mémoire relevée ce
+espace avant chaque deux-points (190 lignes) ; remis en forme depuis, il a pu être branché.
+**Le lot 14 a alors été vu dans une vraie session**, l'app installée relancée avec un journal
+détaillé : une commande ratée par Claude Code, et son journal dit « une commande a échoué :
+elle encaisse » ; une question posée par `AskUserQuestion`, et « Claude Code attend : elle
+vient près du curseur » deux secondes après ; ce qui se voit n'a pas été décrit par
+l'utilisateur. **Pas expliqué** : au lancement précédent (dix minutes, même app), elle n'a
+réagi à aucun des deux ni changé de place d'elle-même, alors que le hook remettait les
+événements et que son bandeau les montrait ; relancée, tout marchait, entrée « tombe du
+ciel » comprise. Depuis, son journal dit ce qu'elle répond à chaque appel, qu'elle vienne ou
+non. Mémoire relevée ce
 jour-là : 353 Mo d'empreinte au repos, 663 Mo en pointe ; la version installée d'avant
 (lots jusqu'au 9) : 315 Mo et 520 Mo ; les 38 Mo de plus au repos sont ceux du lot 10.
-Le même jour, son balancement passé à 2° et la caresse corrigée (elle ne compte plus que le
-mouvement de la main), la Capri du dépôt, avec les sept lots, est installée dans
+Le même jour, la caresse corrigée (elle ne compte plus que le mouvement de la main : le
+défaut n'apparaissait qu'avec un balancement plus fort), la Capri du dépôt, avec les sept lots, est installée dans
 `/Applications` par `tools/install-macos.sh`, signée par l'identité de l'utilisateur : 66
 images dans l'app, dont ses 17 planches retournées, signature vérifiée, rien resté à côté ; pas
 lancée par le script, qui a trouvé Claude Code déjà branché sur son hook. Elle porte encore le
-numéro 0.2.0. Reste à voir le lot 14 dans une vraie session et à revoir son balancement, puis
-à publier la 0.3.0. Les idées des lots 13, 14 et 15 viennent de
+numéro 0.2.0. Reste à publier la 0.3.0. Les idées des lots 13, 14 et 15 viennent de
 mochiiwuff/capri-desktop : des idées seulement, réécrites. Écartés le 29 novembre : une danse
 (planche `dance` de son ancien dessin), des gestes d'elle-même debout, et un nouvel essai
 d'images générées (« d'abord ce qui existe »).
@@ -401,7 +408,8 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   par un rappel amorti (`TILT_EASE`, 0,12 s) : jamais un saut d'angle, ni au lâcher, ni à un
   rebond, ni à l'arrêt ; la boucle reste pressée tant qu'il n'est pas retombé
   (`Capri::follows_screen`). **En flottant, c'est du dessin** : son balancement (`SWAY`, dix
-  angles tenus six images sur le tour de `FLOAT`, `SWAY_DEGREES` au plus, 2°) commence et
+  angles tenus six images sur le tour de `FLOAT`, `SWAY_DEGREES` au plus, 0,8° : discret
+  exprès, l'utilisateur l'a préféré à 2° le 7 décembre 2026) commence et
   cesse **d'un coup**, aux instants où son dessin change déjà ; il ne passe jamais dans son
   élan et ne presse jamais la boucle. `Tilting::NONE` (les trois constantes à zéro) la rend
   exactement comme avant, portraits et trajectoire compris ; **son élan ne change jamais sa
@@ -759,9 +767,10 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   demande de changer de place et qu'elle ne le peut pas. Il lui passe aussi ce que Claude Code
   dit d'elle (`RoamView::step(…, calls, …)`, derrière un `&mut dyn World` que les essais
   remplacent), et son journal dit ce qu'elle fait d'un appel (« Claude Code attend : elle vient
-  près du curseur », « … elle est déjà près du curseur, elle y reste », « … attend depuis cinq
-  minutes : elle reprend sa vie » au niveau `info`, les autres réponses au niveau `debug`), rien
-  de l'événement. Quand elle guette, `figure` traduit sa
+  près du curseur », « … elle est déjà près du curseur, elle y reste », et, depuis le 7
+  décembre 2026, ses autres réponses aussi, pour qu'on sache ce qui la retient : « … on se
+  parle », « … pas de place à côté du curseur » ; « … attend depuis cinq minutes : elle
+  reprend sa vie » ; tout au niveau `info`), rien de l'événement. Quand elle guette, `figure` traduit sa
   pose penchée en calques inclinés et coupés, `perch_view` suit son côté (`Watch::flank`), et le
   journal ne dit que le côté, gauche ou droit, et des nombres. `roam_setup` lit et écrit `roam.json`
   (la case « Vivre sa vie » de son menu, cochée par défaut ; la ligne « Changer de place » la

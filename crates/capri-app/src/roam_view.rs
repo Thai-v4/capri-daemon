@@ -39,7 +39,7 @@ use capri_core::look::Look;
 use capri_core::look::Way;
 use capri_core::perch::{Lurk, LurkStature, Seen, Stature, Support};
 use capri_core::roam::{Busy, Choice, Event, Hold, Roamer, World};
-use capri_core::summon::{Answer, Calls};
+use capri_core::summon::Calls;
 use capri_core::{Capri, Rect, Vec2};
 use capri_platform::Overlay;
 
@@ -281,12 +281,10 @@ fn tell(event: Event) -> Option<(&'static str, Tone)> {
         }
         // rien de l'événement de Claude Code : ce qu'elle fait, seulement
         Event::Summoned(answer) => {
-            match answer {
-                Answer::Comes | Answer::Near => log::info!("Claude Code attend : {}", answer.describe()),
-                Answer::Again | Answer::Held(_) | Answer::NoRoom | Answer::Dismissed | Answer::Off => {
-                    log::debug!("Claude Code attend : {}", answer.describe())
-                }
-            }
+            // tout ce qu'elle répond à un appel se dit, qu'elle vienne ou non : le 7 décembre 2026,
+            // elle n'est pas venue pendant dix minutes et son journal ne disait pas ce qui la retenait
+            // (une réponse par appel, donc peu de lignes ; rien de l'événement, seulement sa décision)
+            log::info!("Claude Code attend : {}", answer.describe());
             None
         }
         Event::Resumes { long } => {
@@ -303,6 +301,7 @@ fn tell(event: Event) -> Option<(&'static str, Tone)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use capri_core::summon::Answer;
 
     /// Un bureau sans fenêtres, le curseur en `cursor`.
     struct Bare {
