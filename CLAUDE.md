@@ -156,7 +156,13 @@ espace avant chaque deux-points (190 lignes) ; Claude Code l'a remis en forme de
 code l'accepte de nouveau (vérifié en mémoire, sans rien écrire). Mémoire relevée ce
 jour-là : 353 Mo d'empreinte au repos, 663 Mo en pointe ; la version installée d'avant
 (lots jusqu'au 9) : 315 Mo et 520 Mo ; les 38 Mo de plus au repos sont ceux du lot 10.
-Reste à voir le lot 14 dans une vraie session, puis à publier la 0.3.0. Les idées des lots 13, 14 et 15 viennent de
+Le même jour, son balancement passé à 2° et la caresse corrigée (elle ne compte plus que le
+mouvement de la main), la Capri du dépôt, avec les sept lots, est installée dans
+`/Applications` par `tools/install-macos.sh`, signée par l'identité de l'utilisateur : 66
+images dans l'app, dont ses 17 planches retournées, signature vérifiée, rien resté à côté ; pas
+lancée par le script, qui a trouvé Claude Code déjà branché sur son hook. Elle porte encore le
+numéro 0.2.0. Reste à voir le lot 14 dans une vraie session et à revoir son balancement, puis
+à publier la 0.3.0. Les idées des lots 13, 14 et 15 viennent de
 mochiiwuff/capri-desktop : des idées seulement, réécrites. Écartés le 29 novembre : une danse
 (planche `dance` de son ancien dessin), des gestes d'elle-même debout, et un nouvel essai
 d'images générées (« d'abord ce qui existe »).
