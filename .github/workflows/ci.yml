@@ -15,7 +15,7 @@ jobs:
     # minutes sur macOS, cache vide compris).
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -34,7 +34,7 @@ jobs:
         run: cargo build --release -p capri-app -p capri-hook
       # Les deux binaires seulement, qui ne contiennent aucune image. Jamais Capri.app ni assets/ :
       # les images ne se distribuent pas (voir CREDITS.md et tools/bundle-macos.sh).
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: matrix.os != 'ubuntu-latest'
         with:
           name: capri-${{ matrix.os }}

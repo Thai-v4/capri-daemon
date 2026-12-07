@@ -23,7 +23,7 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # le jeton ne reste pas dans la configuration de git : seul `gh` s'en sert, là où il faut
           persist-credentials: false
@@ -42,7 +42,7 @@ jobs:
           mkdir dist
           cp target/release/capri dist/capri-macos-arm64
           cp target/release/capri-hook dist/capri-hook-macos-arm64
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: build-macos
           path: dist/
@@ -52,7 +52,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # le jeton ne reste pas dans la configuration de git : seul `gh` s'en sert, là où il faut
           persist-credentials: false
@@ -65,7 +65,7 @@ jobs:
           mkdir dist
           cp target/release/capri.exe dist/capri-windows-x86_64.exe
           cp target/release/capri-hook.exe dist/capri-hook-windows-x86_64.exe
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: build-windows
           path: dist/
@@ -82,11 +82,11 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # le jeton ne reste pas dans la configuration de git : seul `gh` s'en sert, là où il faut
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: parts
       - name: Rassembler les fichiers
@@ -140,7 +140,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Répétition, fichiers déposés sans rien publier
         if: github.event_name != 'push'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-files
           path: release/
