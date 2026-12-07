@@ -136,8 +136,10 @@ pub const TILT_PER_SPEED: f32 = 2.0;
 /// pour qu'on voie son élan, jamais assez pour la déformer. À zéro, elle ne penche jamais en vol.
 pub const TILT_MOST: f32 = 10.0;
 /// En flottant, son balancement : tant de degrés au plus, de part et d'autre ([`SWAY`]) ; sa tête
-/// bouge alors de moins de 1 % de sa hauteur. À zéro, elle ne se balance pas.
-pub const SWAY_DEGREES: f32 = 0.8;
+/// bouge alors d'environ 2 % de sa hauteur de chaque côté. À 0,8°, sa première valeur, il était
+/// là mais ne se voyait pas à l'écran (l'utilisateur, le 7 décembre 2026). À zéro, elle ne se
+/// balance pas.
+pub const SWAY_DEGREES: f32 = 2.0;
 /// Son inclinaison suit ce qu'elle vise (son élan en vol, rien sinon) avec ce temps de réponse, en
 /// secondes : un rappel amorti du premier ordre, à la cadence de l'écran. Il borne ce qu'elle change
 /// d'un pas à l'autre (jamais plus que l'écart fois `dt / TILT_EASE`) : au lâcher, à un rebond (sa

@@ -3556,13 +3556,19 @@ impl Look {
         if at.y < y0 as f32 - margin_y {
             return Spot::Away;
         }
-        // ses cheveux à cette hauteur, de gauche à droite, à l'écran (dans son dessin redressé)
+        // Sa place pour une caresse est celle du curseur lui-même, à l'écran : c'est la main qui
+        // caresse. Dans son dessin redressé, un curseur immobile irait et viendrait à mesure qu'elle
+        // se balance, et son balancement compterait comme des passages (à 2°, un tremblement de trois
+        // pixels suffisait à la caresser à sa plus petite taille : trouvé sur ses vraies planches le
+        // 7 décembre 2026). Ses cheveux à cette hauteur, de gauche à droite, sont ramenés au même
+        // repère : décalés de ce dont son inclinaison déplace ce point-là.
+        let slid = cursor.x - flip(upright.x);
         let band = (at.y >= y0 as f32).then(|| {
             let (a, b) =
                 (picture.rect.min.x + (x0 + margin_x) * kx, picture.rect.min.x + (x1 - margin_x) * kx);
-            (flip(a).min(flip(b)), flip(a).max(flip(b)))
+            (flip(a).min(flip(b)) + slid, flip(a).max(flip(b)) + slid)
         });
-        Spot::Near { x: flip(upright.x), band }
+        Spot::Near { x: cursor.x, band }
     }
 
     /// Le curseur en `cursor` est-il sur ses cheveux ? Sur ce qui se voit d'elle ([`Look::is_over`]), et,
@@ -9219,6 +9225,33 @@ mod tests {
             (None, Some(tilt)) => tilt.turned(p),
             (None, None) => p,
         }
+    }
+
+    /// Son balancement n'est pas un mouvement du curseur : un curseur immobile sur ses cheveux garde
+    /// la même place pour une caresse à chaque dessin de son tour, si fort qu'elle se balance.
+    #[test]
+    fn her_sway_under_a_still_cursor_is_not_a_stroke() {
+        let mut look = moving();
+        let mut c = capri(&look);
+        let standing = entered(&mut look, &mut c, 100);
+        let line = stand::EYES.0.1 as f32 / sheets::CELL_HEIGHT as f32;
+        let cursor = on_drawing(&standing, 0.5, line * 0.5);
+        let mut angles = std::collections::BTreeSet::new();
+        for frame in 100..100 + 2 * TOUR {
+            tick(&mut look, &mut c, frame);
+            let picture = look.picture(&c);
+            angles.insert(picture.tilt.map_or(0, |tilt| (tilt.angle.to_degrees() * 100.0).round() as i32));
+            match look.hair_spot(&c, cursor) {
+                crate::caress::Spot::Near { x, band } => {
+                    assert_eq!(x, cursor.x, "image {frame}");
+                    // ses cheveux, eux, passent sous lui : leur étendue suit son inclinaison
+                    let (a, b) = band.expect("à la hauteur de ses cheveux");
+                    assert!(a < cursor.x && cursor.x < b, "image {frame} : {a} {b}");
+                }
+                other => panic!("image {frame} : {other:?}"),
+            }
+        }
+        assert!(angles.len() > 2, "elle ne se balance pas : {angles:?}");
     }
 
     #[test]

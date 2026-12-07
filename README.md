@@ -774,7 +774,7 @@ l'affichage, sur ses dessins du moment.
 - **Lancée, elle penche dans le sens de son vol** : sa tête du côté où elle va, de plus en plus
   avec sa vitesse, 10° au plus. Elle se redresse à mesure qu'elle ralentit, et elle est droite
   quand elle s'arrête. À un rebond, elle bascule de l'autre côté en douceur, jamais d'un coup ;
-- **en flottant, elle se balance** : 0,8° au plus de chaque côté, en dix poses tenues, au rythme
+- **en flottant, elle se balance** : 2° au plus de chaque côté, en dix poses tenues, au rythme
   de son flottement (penchée d'un côté en descendant, de l'autre en remontant). Ce sont des
   poses, pas un glissement : son balancement commence et cesse d'un coup, quand son dessin
   change ;
@@ -926,7 +926,7 @@ la fenêtre en 0,6 s (`body::GLIDE`).
 | Ce qu'elle fait | Quand | Constante |
 |---|---|---|
 | un tour de sa boucle | toutes les 2,5 s | `look::TOUR` |
-| debout, elle se balance en flottant | à chaque tour, dix poses, 0,8° au plus | `body::SWAY_DEGREES` |
+| debout, elle se balance en flottant | à chaque tour, dix poses, 2° au plus | `body::SWAY_DEGREES` |
 | elle cligne des yeux | quatre fois en 20 s, espacées de 5 s, 2,5 s, 5 s puis 7,5 s, toujours dans cet ordre | `look::BLINKS` |
 | son clignement à glitch | le dernier des quatre, une fois toutes les 20 s | `look::GLITCHY_BLINK` |
 | assise, un éclat de glitch | 1 à 4 minutes après le précédent | `FIDGET` |
@@ -1957,8 +1957,8 @@ Règle : tout ce qui peut être testé sans écran va dans `capri-core`, `capri-
 
 Vérifié automatiquement :
 
-- formatage, `clippy -D warnings` et 1 057 tests sur **macOS Apple Silicon** (le 2 décembre 2026 ;
-  1 056 en version optimisée, un essai de la répétition de la musique n'existant qu'en version de
+- formatage, `clippy -D warnings` et 1 058 tests sur **macOS Apple Silicon** (le 7 décembre 2026 ;
+  1 057 en version optimisée, un essai de la répétition de la musique n'existant qu'en version de
   débogage ; plus 42 qui ne
   tournent qu'à la main : ils écrivent des images ou dessinent sur la vraie carte graphique,
   lisent un vrai `settings.json`, touchent au vrai trousseau, créent de vraies voix et un vrai
@@ -2790,6 +2790,16 @@ d'après son journal, et aucun de ces points n'a été confirmé un par un). Il 
 10. **dans le Moniteur d'activité** : sa mémoire revient au même niveau après l'intro ;
 11. **« La faire taire » pendant l'intro** : l'intro continue, et elle ne dit pas bonjour ensuite ;
 12. **les dix phrases de bonjour** : dire si le ton lui va, et lesquelles retirer.
+
+**Regardé le 7 décembre 2026**, la Capri du dépôt lancée avec de vrais réglages, sur une liste de
+treize points. Validés : sa fluidité, la lancer, « Changer de place » dans un glitch, assise
+tournée vers l'intérieur de l'écran et qui garde son côté, guetter depuis un bord de l'écran, la
+caresser, et rien pour un simple passage sur ses cheveux. Pas vu : son balancement en flottant,
+trop faible à 0,8° (passé à 2°, à revoir). Sa timidité ne joue pas à chaque approche : après
+deux dérobades, elle se laisse approcher trois minutes, c'est la règle. Pas pu être vus : les
+deux réactions à Claude Code, son branchement ayant été refusé ce jour-là (le fichier de
+réglages de Claude Code venait d'être réécrit par un autre outil, dans une autre forme). Les
+listes qui suivent restent à dérouler point par point.
 
 **Ses deux côtés : à regarder à la main** (écrit et testé sans écran le 2 décembre 2026 ; rien
 n'a encore été vu en mouvement). Après avoir réinstallé l'app avec ses 17 nouvelles planches :

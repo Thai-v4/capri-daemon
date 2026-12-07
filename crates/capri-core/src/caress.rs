@@ -74,10 +74,11 @@ pub enum Spot {
     Away,
     /// Sous la ligne de ses yeux, à côté d'elle ou sur elle : [`OFF_HAIR`] au plus.
     Below,
-    /// Sur ses cheveux ou autour d'eux, dans la marge : `x`, sa place horizontale dans son dessin
-    /// redressé, à l'écran ; `band`, de gauche à droite, ses cheveux à cette hauteur-là (la boîte de ses
-    /// cheveux), ou `None` au-dessus d'eux. La part de chaque trajet d'un pas au suivant faite à la
-    /// hauteur de ses cheveux et au-dessus d'eux compte comme parcourue sur eux.
+    /// Sur ses cheveux ou autour d'eux, dans la marge : `x`, la place horizontale du curseur lui-même,
+    /// à l'écran (jamais sa place dans son dessin redressé : son balancement n'est pas un mouvement de
+    /// la main) ; `band`, de gauche à droite, ses cheveux à cette hauteur-là (la boîte de ses cheveux),
+    /// dans le même repère, ou `None` au-dessus d'eux. La part de chaque trajet d'un pas au suivant
+    /// faite à la hauteur de ses cheveux et au-dessus d'eux compte comme parcourue sur eux.
     Near { x: f32, band: Option<(f32, f32)> },
 }
 

@@ -127,8 +127,8 @@ part puis corrigé, et passé une fois dans la vraie app par l'essai ignoré `cl
 (dossiers d'essai, faux événements) ; ni regardé en mouvement, ni essayé dans une vraie session
 de Claude Code. Le douzième (elle bouge avec son élan, sans aucun nouveau dessin : lancée, elle
 penche dans le sens de son vol, jusqu'à 10°, et se redresse en ralentissant ; en flottant, elle
-se balance de 0,8° au plus, en poses tenues) est écrit et testé sans écran le 1er décembre 2026,
-relu à part puis corrigé ; pas regardé en mouvement. Le quinzième (la caresser : un
+se balance de 2° au plus, en poses tenues ; 0,8° d'abord, qui ne se voyait pas à l'écran) est
+écrit et testé sans écran le 1er décembre 2026, relu à part puis corrigé. Le quinzième (la caresser : un
 va-et-vient de la souris sur ses cheveux, sans cliquer, la fait sourire debout, et fermer les
 yeux un moment assise ou allongée, avec les dessins de son clignement tenus plus longtemps) est
 écrit et testé sans écran le 1er décembre 2026, relu à part puis corrigé ; jamais essayé avec
@@ -142,8 +142,21 @@ retournées, pour être affichées en miroir. **Décidé par l'utilisateur le 2 
 miroir-là est permis, et lui seul** ; et elle se tourne vers l'intérieur de l'écran (pas vers
 le curseur, pas au hasard). Debout, elle ne se tourne pas pour l'instant (une constante,
 `look::STANDS_TURNED`) : faute de bouche retournée, elle devrait basculer pour parler, un saut
-de presque tout son dessin. Les sept lots sont écrits ; reste à les regarder en mouvement,
-puis à publier la 0.3.0. Les idées des lots 13, 14 et 15 viennent de
+de presque tout son dessin. Les sept lots sont écrits. **Regardés par l'utilisateur le 7 décembre 2026**, la Capri du
+dépôt lancée avec ses vrais réglages, point par point sur une liste de treize : validés, sa
+fluidité (lot 10), la lancer (12), « Changer de place » dans un glitch (11), assise tournée
+vers l'intérieur de l'écran et qui garde son côté quand sa fenêtre bouge (7), guetter depuis
+un bord de l'écran (13), la caresser et ne rien faire d'un simple passage (15). Pas vu : son
+balancement en flottant, là mais trop faible à 0,8° (passé à 2° le jour même, pas encore
+revu). Sa timidité « ne marche pas tout le temps » : son journal montre deux dérobades, puis
+elle se laisse approcher trois minutes, ce qui est la règle (`DODGES`, `TAME`) ; pas tranché
+s'il la faut plus farouche. Le lot 14 n'a pas pu être vu : le branchement de Claude Code a
+été refusé huit fois, son `settings.json` ayant été réécrit par un autre outil avec une
+espace avant chaque deux-points (190 lignes) ; Claude Code l'a remis en forme depuis, et le
+code l'accepte de nouveau (vérifié en mémoire, sans rien écrire). Mémoire relevée ce
+jour-là : 353 Mo d'empreinte au repos, 663 Mo en pointe ; la version installée d'avant
+(lots jusqu'au 9) : 315 Mo et 520 Mo ; les 38 Mo de plus au repos sont ceux du lot 10.
+Reste à voir le lot 14 dans une vraie session, puis à publier la 0.3.0. Les idées des lots 13, 14 et 15 viennent de
 mochiiwuff/capri-desktop : des idées seulement, réécrites. Écartés le 29 novembre : une danse
 (planche `dance` de son ancien dessin), des gestes d'elle-même debout, et un nouvel essai
 d'images générées (« d'abord ce qui existe »).
@@ -382,7 +395,7 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   par un rappel amorti (`TILT_EASE`, 0,12 s) : jamais un saut d'angle, ni au lâcher, ni à un
   rebond, ni à l'arrêt ; la boucle reste pressée tant qu'il n'est pas retombé
   (`Capri::follows_screen`). **En flottant, c'est du dessin** : son balancement (`SWAY`, dix
-  angles tenus six images sur le tour de `FLOAT`, `SWAY_DEGREES` au plus, 0,8°) commence et
+  angles tenus six images sur le tour de `FLOAT`, `SWAY_DEGREES` au plus, 2°) commence et
   cesse **d'un coup**, aux instants où son dessin change déjà ; il ne passe jamais dans son
   élan et ne presse jamais la boucle. `Tilting::NONE` (les trois constantes à zéro) la rend
   exactement comme avant, portraits et trajectoire compris ; **son élan ne change jamais sa
@@ -416,7 +429,10 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   côté et au-dessus, dans une marge (`MARGIN` autour des boîtes `stand::HAIR`, `sheets::HAIR`,
   `lie::HAIR`, mesurées), où le geste continue et où le demi-tour peut se faire ; sous la ligne
   de ses yeux, toléré `OFF_HAIR` ; au-delà de la marge, tout recommence tout de suite (lire
-  une ligne de texte derrière elle, secouer la souris ne la caressent pas). `Touch` porte le
+  une ligne de texte derrière elle, secouer la souris ne la caressent pas). Les passages se
+  mesurent sur le curseur lui-même, à l'écran, jamais sur sa place dans son dessin redressé :
+  son balancement n'est pas un mouvement de la main (à 2°, il suffisait d'un tremblement de la
+  souris pour la caresser à sa plus petite taille ; corrigé le 7 décembre 2026). `Touch` porte le
   tout pour la boucle (`press` : un appui sur elle annule ; `step`, qui rend `Touched` : ce
   qu'elle a senti et la ligne du journal) et reçoit une fonction pour l'état des boutons du
   système, appelée seulement pendant un va-et-vient (un glissé commencé dans une autre app ne
