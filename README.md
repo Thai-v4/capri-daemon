@@ -331,8 +331,9 @@ l'écran, une autre voie reste à écrire : un effet calculé à partir de son n
 passe comme avant : elle apparaît et disparaît d'un coup.
 
 **L'app installée les emporte**, donc ce qu'elle contient change : son numéro de format passe de
-1 à 2, et la prochaine version publiée ne s'installera pas depuis le menu d'une Capri 0.2.0. Il
-faudra `tools/install-macos.sh`, et la ligne de son menu le dira.
+1 à 2 (puis à 3 avec ses planches retournées), et la version suivante, la 0.3.0, publiée le 7
+décembre 2026, ne s'installe pas depuis le menu d'une Capri 0.2.0 publiée. Il faut
+`tools/install-macos.sh`, et la ligne de son menu le dit.
 
 Écrit et testé sans écran le 23 novembre 2026, images fixes rendues et regardées ; regardé par l'utilisateur le soir même, la Capri du dépôt lancée avec ses vrais réglages : vu et jugé bon dans l'ensemble, pas point par point
 (la liste est dans « État de validation »).
@@ -1843,6 +1844,20 @@ l'onglet Actions, ou `gh workflow run release.yml`). C'est une répétition : to
 le manifeste fabriqué, mais aucune version n'est créée ; les six fichiers sont déposés comme
 artefact du workflow et le manifeste est recopié dans le résumé du job.
 
+**Avant le tag, la CI doit être verte sur le commit du numéro**, et elle compile avec la dernière
+version stable de Rust, pas avec celle de la machine où le code a été écrit. Le 7 décembre 2026,
+son étape Clippy échouait sur les trois systèmes pour une boucle d'un essai que Rust 1.100.1
+relève et que la 1.99.1 laissait passer ; corrigée, puis le numéro, puis le tag.
+
+**Versions publiées** : la 0.2.0 le 23 novembre 2026 (format 1 de l'app) ; la 0.3.0 le 7
+décembre 2026 (format 3 : elle vit sa vie, voir la feuille de route). Pour la 0.3.0, contrôlé à
+part le jour même : six fichiers joints et rien d'autre, chacun à la taille et à l'empreinte de
+son manifeste, l'`Info.plist` à son numéro ; et ce manifeste lu par le code de l'app, sans
+réseau : depuis une Capri 0.2.0 de format 3 (fabriquée du dépôt après le 2 décembre), la 0.3.0
+s'installe par le menu ; depuis la 0.2.0 publiée, ou une app de format 2, non, et la ligne du
+menu renvoie à `tools/install-macos.sh`. Pas encore essayé : cette mise à jour faite pour de
+bon par le menu, et la veille de l'app installée qui la trouve.
+
 ## Organisation
 
 ```
@@ -2804,8 +2819,10 @@ et n'a pas bougé d'elle-même ; relancée, tout marchait. La cause n'est pas tr
 dit maintenant ce qui la retient quand Claude Code l'appelle. Les
 listes qui suivent restent à dérouler point par point.
 
-**Ses deux côtés : à regarder à la main** (écrit et testé sans écran le 2 décembre 2026 ; rien
-n'a encore été vu en mouvement). Après avoir réinstallé l'app avec ses 17 nouvelles planches :
+**Ses deux côtés : à regarder à la main** (écrit et testé sans écran le 2 décembre 2026 ; vu le
+7 décembre : assise, tournée vers l'intérieur de l'écran, et elle garde son côté quand sa
+fenêtre bouge ; le reste de cette liste n'a pas été déroulé). Après avoir réinstallé l'app avec
+ses 17 nouvelles planches :
 
 1. **« Changer de place » ou la lâcher sur une fenêtre de la moitié droite de l'écran** : elle
    s'assoit tournée vers la gauche, bien posée sur son bord ; est-ce bien elle, et pas un
@@ -2827,7 +2844,8 @@ n'a encore été vu en mouvement). Après avoir réinstallé l'app avec ses 17 n
     debout, quitte à sauter d'un côté à l'autre quand elle parle ?
 
 **La caresser : à essayer avec une vraie souris et un trackpad** (écrit et testé sans écran le
-1er décembre 2026 ; jamais essayé à la main) :
+1er décembre 2026 ; essayée à la main le 7 décembre, dans l'ensemble : elle réagit, et un simple
+passage ne fait rien ; souris ou trackpad, pas précisé, et cette liste n'a pas été déroulée) :
 
 1. **deux allers et retours sur ses cheveux**, sans cliquer : debout elle sourit ; assise ou
    allongée elle ferme les yeux une seconde, au plus deux secondes et demie après, puis sa
@@ -3268,7 +3286,8 @@ Points à surveiller :
    « Developer ID Application » du trousseau : écrite, et essayée le 23 novembre 2026 vers un
    dossier temporaire (voir « État de validation »). Des mises à jour à la manière de Droppy, en
    trois lots : publier les versions (le workflow de publication, écrit le 23 novembre 2026 ; la
-   0.2.0 publiée par lui le même jour) ; savoir qu'une version existe (écrit et répété le même
+   0.2.0 publiée par lui le même jour, la 0.3.0 le 7 décembre 2026) ; savoir qu'une version
+   existe (écrit et répété le même
    jour contre un faux serveur de cette machine, puis contre GitHub par `capri update check` et
    par l'app elle-même) ; la télécharger, la vérifier et l'installer sur un geste (écrit le même
    jour, macOS seulement, répété de bout en bout dans un dossier temporaire, puis essayé pour de
@@ -3289,16 +3308,19 @@ Points à surveiller :
    24, vu le même jour, le glitch convient) ; ~~elle guette de derrière le côté d'une fenêtre
    quand aucun bord ne convient~~ (écrit et testé sans écran le 24 novembre 2026, vu le même
    jour dans l'ensemble) ; ~~tous les dessins de ses boucles, 24 par seconde~~ (écrit et testé
-   sans écran le 30 novembre 2026 ; reste à regarder en mouvement). Avant de publier la 0.3.0,
+   sans écran le 30 novembre 2026 ; regardé le 7 décembre : validé). Avant de publier la 0.3.0,
    décidé le 29 et le 30 novembre 2026, dans cet ordre : ~~guetter depuis les bords de l'écran et
-   se retirer quand la souris approche~~ (écrit et testé sans écran le 30 novembre 2026 ; reste
-   à regarder en mouvement) ; ~~se téléporter dans un glitch~~ (de même, le même jour) ; ~~venir
-   te chercher quand Claude Code attend, et encaisser ses erreurs~~ (de même, le même jour ; pas
-   encore essayé dans une vraie session de Claude Code) ; ~~bouger avec son élan~~ (écrit et
-   testé sans écran le 1er décembre 2026 ; reste à regarder en mouvement) ; ~~la caresser~~
-   (de même, le même jour ; reste à essayer avec une vraie souris) ; ~~se tourner des deux
-   côtés~~ (écrit et testé sans écran le 2 décembre 2026, assise et allongée ; reste à regarder
-   en mouvement). Reste à tout regarder à l'écran, puis à publier la 0.3.0.
+   se retirer quand la souris approche~~ (écrit et testé sans écran le 30 novembre 2026 ;
+   regardé le 7 décembre : guetter validé ; sa timidité ne joue pas à chaque approche, c'est sa
+   règle, pas tranché s'il la faut plus farouche) ; ~~se téléporter dans un glitch~~ (écrit le
+   30 novembre ; regardé le 7 décembre : validé) ; ~~venir te chercher quand Claude Code
+   attend, et encaisser ses erreurs~~ (écrit le 30 novembre ; vu le 7 décembre dans une vraie
+   session de Claude Code, par son journal) ; ~~bouger avec son élan~~ (écrit et testé sans
+   écran le 1er décembre 2026 ; regardé le 7 : la lancer validé, son balancement gardé discret) ;
+   ~~la caresser~~ (écrit le 1er décembre ; essayée à la main le 7 : validé) ; ~~se tourner
+   des deux côtés~~ (écrit et testé sans écran le 2 décembre 2026, assise et allongée ; regardé
+   le 7 : assise, validé ; allongée, rien de rapporté). ~~Publier la 0.3.0~~ : publiée le 7
+   décembre 2026 (voir « Publier une version »).
 
 ## Licence
 

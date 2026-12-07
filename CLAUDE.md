@@ -169,7 +169,14 @@ défaut n'apparaissait qu'avec un balancement plus fort), la Capri du dépôt, a
 `/Applications` par `tools/install-macos.sh`, signée par l'identité de l'utilisateur : 66
 images dans l'app, dont ses 17 planches retournées, signature vérifiée, rien resté à côté ; pas
 lancée par le script, qui a trouvé Claude Code déjà branché sur son hook. Elle porte encore le
-numéro 0.2.0. Reste à publier la 0.3.0. Les idées des lots 13, 14 et 15 viennent de
+numéro 0.2.0. **La 0.3.0 est publiée le 7 décembre 2026**, à la demande de l'utilisateur (tag
+`v0.3.0`, sur le commit du numéro ; la CI verte sur les trois systèmes avant le tag ; six
+fichiers, tailles et empreintes du manifeste contrôlées à part, `bundle` 3). Son vrai manifeste
+a été lu par le code de l'app, sans réseau : depuis une 0.2.0 de format 3, elle s'installe par
+le menu (le plan donne ses trois fichiers, son `Info.plist` est accepté) ; depuis un format 1
+(la 0.2.0 publiée) ou 2, non : il faut `tools/install-macos.sh`. Pas essayé : la mise à jour par
+le menu depuis l'app installée chez l'utilisateur (le numéro 0.2.0, le format 3), ni
+`capri update check` contre GitHub depuis la publication. Les idées des lots 13, 14 et 15 viennent de
 mochiiwuff/capri-desktop : des idées seulement, réécrites. Écartés le 29 novembre : une danse
 (planche `dance` de son ancien dessin), des gestes d'elle-même debout, et un nouvel essai
 d'images générées (« d'abord ce qui existe »).
@@ -997,6 +1004,17 @@ Les deux en version optimisée parce que du code n'existe qu'en version de débo
 (`debug_assertions`) : le 12 novembre 2026, deux défauts n'apparaissaient qu'ainsi (`1272f8a` :
 un essai qui appelait une fonction de débogage seulement, et un `return` que clippy refuse
 quand le bloc de débogage qui le suit disparaît).
+
+**La CI compile avec la dernière version stable de Rust** (`dtolnay/rust-toolchain@stable`),
+pas avec celle de cette machine : un Clippy local plus ancien ne voit pas tout. Le 7 décembre
+2026, l'étape Clippy échouait sur les trois systèmes pour une boucle d'essai du lot 12
+(`needless_range_loop`, relevée par la 1.100.1 et pas par la 1.99.1 d'ici), alors que les quatre
+Clippy locaux passaient. Avant de pousser ce qui sera publié : `rustup check` ; si la version
+stable est plus récente que celle d'ici, refaire Clippy et les essais avec elle (sans toucher au
+rustup de l'utilisateur sans son accord : une copie à part suffit,
+`RUSTUP_HOME=<dossier> rustup toolchain install <version> --profile minimal --component clippy`
+avec les deux cibles croisées, puis son dossier `bin` en tête du `PATH` et un `CARGO_TARGET_DIR`
+à part). Et ne poser un tag de version que sur un commit dont la CI est verte.
 
 Les essais tournent aussi sous Windows, dans la CI : un essai ne suppose pas des chemins à la
 façon d'Unix. Les deux cas rencontrés (`6f8b876`) :
