@@ -3585,8 +3585,8 @@ fn further_out(build: &capri_core::body::Build, rect: Rect, tilt: Tilt) -> f32 {
         let count = shape.bands.len() as f32;
         let (top, bottom) = (rect.min.y + rect.size.y * shape.top, rect.min.y + rect.size.y * shape.bottom);
         let (mut up, mut down) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
-        for index in 0..shape.bands.len() {
-            let Some((x0, x1)) = shape.bands[index] else { continue };
+        for (index, band) in shape.bands.iter().enumerate() {
+            let Some((x0, x1)) = *band else { continue };
             let y0 = (rect.min.y + rect.size.y * index as f32 / count).max(top);
             let y1 = (rect.min.y + rect.size.y * (index + 1) as f32 / count).min(bottom);
             if y1 <= y0 {
