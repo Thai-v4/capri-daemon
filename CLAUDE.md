@@ -174,9 +174,17 @@ numéro 0.2.0. **La 0.3.0 est publiée le 7 décembre 2026**, à la demande de l
 fichiers, tailles et empreintes du manifeste contrôlées à part, `bundle` 3). Son vrai manifeste
 a été lu par le code de l'app, sans réseau : depuis une 0.2.0 de format 3, elle s'installe par
 le menu (le plan donne ses trois fichiers, son `Info.plist` est accepté) ; depuis un format 1
-(la 0.2.0 publiée) ou 2, non : il faut `tools/install-macos.sh`. Pas essayé : la mise à jour par
-le menu depuis l'app installée chez l'utilisateur (le numéro 0.2.0, le format 3), ni
-`capri update check` contre GitHub depuis la publication. Les idées des lots 13, 14 et 15 viennent de
+(la 0.2.0 publiée) ou 2, non : il faut `tools/install-macos.sh`. **Essayée pour de bon le 8
+décembre 2026**, par l'utilisateur, depuis l'app installée chez lui (le numéro 0.2.0, le format
+3, signée par son identité). D'après son journal : sa veille a trouvé la 0.3.0 une minute après
+son lancement ; sur son geste, les trois fichiers reçus en une seconde, tailles et empreintes
+vérifiées, l'app refaite à côté et signée par la même identité ; au redémarrage, le programme de
+fin l'a mise en place et relancée dans la même seconde, et la 0.3.0 se dit « à jour » une minute
+après. Ensuite `/Applications/Capri.app` est en 0.3.0, sa signature se vérifie, ses 66 images y
+sont, rien n'est resté à côté. D'après l'utilisateur, cela a bien fonctionné : rapporté dans
+l'ensemble, pas étape par étape (ni le trousseau ni le micro ne sont dits). Pas essayé : la
+commande `capri update check` contre GitHub depuis la publication (la veille de l'app, elle,
+l'a regardé deux fois). Les idées des lots 13, 14 et 15 viennent de
 mochiiwuff/capri-desktop : des idées seulement, réécrites. Écartés le 29 novembre : une danse
 (planche `dance` de son ancien dessin), des gestes d'elle-même debout, et un nouvel essai
 d'images générées (« d'abord ce qui existe »).
@@ -1008,9 +1016,10 @@ quand le bloc de débogage qui le suit disparaît).
 **La CI compile avec la dernière version stable de Rust** (`dtolnay/rust-toolchain@stable`),
 pas avec celle de cette machine : un Clippy local plus ancien ne voit pas tout. Le 7 décembre
 2026, l'étape Clippy échouait sur les trois systèmes pour une boucle d'essai du lot 12
-(`needless_range_loop`, relevée par la 1.100.1 et pas par la 1.99.1 d'ici), alors que les quatre
-Clippy locaux passaient. Avant de pousser ce qui sera publié : `rustup check` ; si la version
-stable est plus récente que celle d'ici, refaire Clippy et les essais avec elle (sans toucher au
+(`needless_range_loop`, relevée par la 1.100.1 et pas par la 1.99.1 qu'avait alors cette
+machine, passée en 1.100.1 le 8 décembre), alors que les quatre Clippy locaux passaient. Avant
+de pousser ce qui sera publié : `rustup check` ; si la version stable est plus récente que
+celle d'ici, refaire Clippy et les essais avec elle (sans toucher au
 rustup de l'utilisateur sans son accord : une copie à part suffit,
 `RUSTUP_HOME=<dossier> rustup toolchain install <version> --profile minimal --component clippy`
 avec les deux cibles croisées, puis son dossier `bin` en tête du `PATH` et un `CARGO_TARGET_DIR`

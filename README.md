@@ -1842,7 +1842,10 @@ aucune clé n'y entre) : les images ne se distribuent pas.
 Pour tout essayer sans rien publier : lancer le workflow à la main (« Run workflow » sur
 l'onglet Actions, ou `gh workflow run release.yml`). C'est une répétition : tout est construit et
 le manifeste fabriqué, mais aucune version n'est créée ; les six fichiers sont déposés comme
-artefact du workflow et le manifeste est recopié dans le résumé du job.
+artefact du workflow et le manifeste est recopié dans le résumé du job. Répété ainsi le 8
+décembre 2026, après le passage des actions à leurs versions pour Node 24 (`checkout@v7`,
+`upload-artifact@v7`, `download-artifact@v8`) : vert, les fichiers déposés, les étapes qui
+publient sautées, aucune version créée.
 
 **Avant le tag, la CI doit être verte sur le commit du numéro**, et elle compile avec la dernière
 version stable de Rust, pas avec celle de la machine où le code a été écrit. Le 7 décembre 2026,
@@ -1855,8 +1858,13 @@ part le jour même : six fichiers joints et rien d'autre, chacun à la taille et
 son manifeste, l'`Info.plist` à son numéro ; et ce manifeste lu par le code de l'app, sans
 réseau : depuis une Capri 0.2.0 de format 3 (fabriquée du dépôt après le 2 décembre), la 0.3.0
 s'installe par le menu ; depuis la 0.2.0 publiée, ou une app de format 2, non, et la ligne du
-menu renvoie à `tools/install-macos.sh`. Pas encore essayé : cette mise à jour faite pour de
-bon par le menu, et la veille de l'app installée qui la trouve.
+menu renvoie à `tools/install-macos.sh`. Cette mise à jour a été faite pour de bon par le menu
+le 8 décembre 2026, depuis une Capri installée de ce format, signée par une identité : sa veille
+a trouvé la 0.3.0 une minute après son lancement, les trois fichiers ont été reçus et vérifiés
+en une seconde, l'app refaite et signée par la même identité, puis mise en place et relancée au
+redémarrage (d'après son journal) ; ensuite l'app installée est en 0.3.0, sa signature se
+vérifie, ses images y sont, rien n'est resté à côté. Ce qui se voit est rapporté dans
+l'ensemble (« ça a bien fonctionné »), pas étape par étape.
 
 ## Organisation
 
