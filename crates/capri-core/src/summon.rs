@@ -15,13 +15,25 @@
 //! Le curseur sur un autre écran que le sien ([`on_screen`]) : elle ne vient pas ; sur la barre des
 //! menus ou le Dock de son écran, si.
 //!
+//! **Elle le suit** (le lot 16, demandé par l'utilisateur le 9 décembre 2026 : le curseur éloigné
+//! pendant que Claude Code attend encore, elle revient près de lui) : tant qu'elle attend
+//! avec lui ([`Venue::Staying`]), le curseur resté loin d'elle (au-delà de [`NEAR`] de ce qui se voit
+//! d'elle) pendant [`FOLLOW_AFTER`] sans interruption, elle le rejoint, par le même trajet.
+//!
 //! **Pas de va-et-vient** : déjà près du curseur (à moins de [`NEAR`] de ce qui se voit d'elle, ou
-//! dessous), elle ne bouge pas ; et jamais plus d'une venue par [`COME_EVERY`] (les demandes de
-//! permission viennent parfois en rafale, et plusieurs sessions peuvent attendre à la fois).
+//! dessous), elle ne bouge pas ; elle ne le suit pas pendant que la main va encore vers quelque chose
+//! ([`FOLLOW_AFTER`]) ; et **jamais deux arrivées près du curseur à moins de [`FOLLOW_EVERY`]**
+//! l'une de l'autre, qu'elle vienne pour un appel ou le suive (les demandes de permission viennent
+//! parfois en rafale, et plusieurs sessions peuvent attendre à la fois). C'est la seule règle
+//! d'espacement : la minute d'avant (`COME_EVERY`, jusqu'au 9 décembre 2026) la laissait loin du
+//! curseur pendant toute une attente commencée moins d'une minute après une venue. Appelée trop tôt
+//! après une arrivée, le curseur loin, elle attend avec lui quand même ([`Answer::Again`]) : elle le
+//! rejoindra comme quand elle le suit.
 //!
 //! **Combien de temps** : tant qu'une session attend (le suivi des sessions de `capri-claude`), et
-//! jamais plus de [`WAIT_LONGEST`] après qu'on l'a appelée (une interruption par Échap laisse une
-//! permission sans réponse que Claude Code ne signale pas). Ensuite elle reprend sa vie, après une
+//! jamais plus de [`WAIT_LONGEST`] après qu'elle a répondu au premier appel de cette attente (une
+//! interruption par Échap laisse une permission sans réponse que Claude Code ne signale pas) : le
+//! suivre, ou un autre appel de la même attente, ne la prolonge pas. Ensuite elle reprend sa vie, après une
 //! attente ordinaire (`roam::STANDING` debout). L'attente finie pendant son trajet : elle arrive
 //! quand même (un glitch ne se défait pas à moitié), et son attente ordinaire est tirée à son
 //! arrivée. Pendant qu'elle attend avec lui (et dès qu'un appel attend d'être servi), elle n'est
@@ -36,12 +48,14 @@
 //! **Elle ne vient pas** : cachée (elle reste cachée), tenue ou en vol, pendant qu'on se parle (le
 //! micro, sa parole, le champ de saisie), pendant une intro, sa case « Vivre sa vie » décochée ou
 //! pendant une répétition ; posée ailleurs (ou cachée, ou envoyée ailleurs par « Changer de place »)
-//! pendant l'attente, elle ne revient pas tant qu'elle dure, et au plus [`WAIT_LONGEST`] après.
-//! Elle fait alors ce qu'elle faisait avant ce lot : endormie, elle se réveille (`Look::stir`, que
-//! l'app appelle à chaque appel, sans délai).
+//! pendant l'attente, elle ne revient pas et ne le suit pas tant qu'elle dure, et au plus
+//! [`WAIT_LONGEST`] après. Elle fait alors ce qu'elle faisait avant ce lot : endormie, elle se
+//! réveille (`Look::stir`, que l'app appelle à chaque appel, sans délai). Elle ne le suit pas non
+//! plus le curseur sur un autre écran, ni allongée ou endormie (rien ne la réveille pour cela).
 //!
 //! Rien de l'événement n'est lu ici : ni la question posée, ni l'outil, ni un message ; seulement
-//! qu'un appel est arrivé, et si une session attend encore.
+//! qu'un appel est arrivé, et si une session attend encore. Le suivre ne demande rien de plus que la
+//! place du curseur que chaque pas lit déjà.
 
 use crate::geom::{Rect, Vec2};
 use crate::perch::Stature;
@@ -61,10 +75,17 @@ pub const NEAR: f32 = 0.5;
 /// second délai. Un appel arrivé pendant qu'un autre attend d'être servi s'y joint (une rafale est
 /// un seul appel). Endormie, elle se réveille tout de suite (`Look::stir`), comme avant.
 pub const WAITS_AT_LEAST: f64 = 2.0;
-/// Pas plus d'une venue en tant de secondes : une minute.
-pub const COME_EVERY: f64 = 60.0;
-/// Venue, elle reste au plus tant de secondes après l'appel, même si Claude Code attend encore :
-/// cinq minutes.
+/// Pendant qu'elle attend avec lui, le curseur resté loin d'elle tant de secondes sans interruption,
+/// elle le rejoint : pas pendant que la main va encore vers quelque chose. Une valeur de départ,
+/// choisie par nous le 9 décembre 2026 (l'utilisateur a demandé qu'elle le suive, pas ce délai) :
+/// à juger en mouvement.
+pub const FOLLOW_AFTER: f64 = 3.0;
+/// Jamais deux arrivées près du curseur à moins de tant de secondes l'une de l'autre, qu'elle vienne
+/// pour un appel ou le suive : pas en rafale. Une valeur de départ, choisie par nous le 9 décembre
+/// 2026, à juger en mouvement comme [`FOLLOW_AFTER`].
+pub const FOLLOW_EVERY: f64 = 10.0;
+/// Elle reste avec lui au plus tant de secondes après sa réponse au premier appel d'une attente,
+/// même si Claude Code attend encore (le suivre ne prolonge rien) : cinq minutes.
 pub const WAIT_LONGEST: f64 = 300.0;
 /// La place qu'il lui faut au-dessus de son image debout pour flotter, en part de la hauteur de son
 /// **image** (sa case, plus haute que sa silhouette : 664 px pour 600 de hauteur debout) : son
@@ -99,7 +120,8 @@ pub enum Answer {
     Comes,
     /// Elle y est déjà : elle ne bouge pas, et y reste tant qu'il attend.
     Near,
-    /// Elle est venue il y a moins de [`COME_EVERY`] : elle ne revient pas.
+    /// Elle est arrivée près du curseur il y a moins de [`FOLLOW_EVERY`] : elle attend avec lui là
+    /// où elle est, et le rejoindra s'il reste loin (comme quand elle le suit).
     Again,
     /// Quelque chose la retient (on la tient, on se parle, cachée, une intro) : rien de plus.
     Held(Hold),
@@ -118,7 +140,7 @@ impl Answer {
         match self {
             Answer::Comes => "elle vient près du curseur",
             Answer::Near => "elle est déjà près du curseur, elle y reste",
-            Answer::Again => "elle est venue il y a moins d'une minute, elle reste où elle est",
+            Answer::Again => "elle vient d'arriver près du curseur, elle le rejoindra s'il reste loin",
             Answer::Held(hold) => hold.describe(),
             Answer::NoRoom => "pas de place à côté du curseur",
             Answer::Dismissed => "posée ailleurs pendant cette attente, elle y reste",
@@ -174,15 +196,31 @@ pub fn near(seen: Rect, cursor: Vec2, height: f32) -> bool {
     (dx * dx + dy * dy).sqrt() <= NEAR * height
 }
 
+/// Peut-elle arriver près du curseur à l'instant `now`, sa dernière arrivée près de lui à
+/// `arrived` : à [`FOLLOW_EVERY`] au moins (jamais en rafale) ? Un instant qui n'est pas un nombre :
+/// non.
+pub fn may_arrive(arrived: Option<f64>, now: f64) -> bool {
+    !now.is_nan() && arrived.is_none_or(|at| now >= at + FOLLOW_EVERY)
+}
+
+/// Pendant qu'elle attend avec lui, est-ce le moment de le rejoindre, à l'instant `now` : le curseur
+/// loin d'elle sans interruption depuis `strayed` ([`FOLLOW_AFTER`] au moins), et [`may_arrive`] ?
+pub fn may_follow(strayed: Option<f64>, arrived: Option<f64>, now: f64) -> bool {
+    strayed.is_some_and(|since| now >= since + FOLLOW_AFTER) && may_arrive(arrived, now)
+}
+
 /// Où en est sa venue (voir le module).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Venue {
     /// Rien : Claude Code ne l'a pas appelée, ou c'est fini.
     #[default]
     Idle,
-    /// En chemin vers le curseur.
-    Coming,
-    /// Venue, ou déjà là : elle reste tant que Claude Code attend, jusqu'à `until` au plus.
+    /// En chemin vers le curseur (pour un appel, ou pour le suivre) ; arrivée, elle restera jusqu'à
+    /// `until` au plus.
+    Coming { until: f64 },
+    /// Elle attend avec lui : venue, déjà là, ou arrivée près de lui il y a moins de
+    /// [`FOLLOW_EVERY`] ; elle reste tant que Claude Code attend, jusqu'à `until` au plus, et le
+    /// rejoint s'il s'éloigne ([`FOLLOW_AFTER`]).
     Staying { until: f64 },
     /// Posée ailleurs, cachée, ou envoyée ailleurs pendant cette attente : elle ne revient pas tant
     /// qu'elle dure, et jamais plus tard que `until` ([`WAIT_LONGEST`] après : une autre session qui
@@ -194,7 +232,7 @@ impl Venue {
     /// La retient-elle de changer de place d'elle-même ? En chemin vers le curseur, ou à côté de lui
     /// tant qu'il attend.
     pub fn holds(self) -> bool {
-        matches!(self, Venue::Coming | Venue::Staying { .. })
+        matches!(self, Venue::Coming { .. } | Venue::Staying { .. })
     }
 }
 
@@ -330,16 +368,34 @@ mod tests {
         assert!(!near(her, Vec2::new(1180.0 + 301.0, 800.0), 600.0));
         assert!(!near(her, Vec2::new(1000.0 - 250.0, 500.0 - 250.0), 600.0), "en diagonale, plus loin");
         assert!(!near(her, Vec2::new(f32::NAN, 800.0), 600.0));
-        // les durées : de l'ordre de la minute, cinq minutes
-        assert_eq!((COME_EVERY, WAIT_LONGEST), (60.0, 300.0));
+        // les durées : trois secondes loin d'elle, dix entre deux arrivées, cinq minutes ; le suivre
+        // attend plus que l'appel (la main va encore), et deux arrivées sont plus espacées que ça
+        assert_eq!((FOLLOW_AFTER, FOLLOW_EVERY, WAIT_LONGEST), (3.0, 10.0, 300.0));
+        const { assert!(FOLLOW_AFTER > WAITS_AT_LEAST && FOLLOW_EVERY > FOLLOW_AFTER) };
         // venue, elle est toujours « déjà près » : son image est moins de deux fois plus haute qu'elle
         const { assert!(NEAR > BESIDE + 2.0 * FLOAT_ROOM) };
     }
 
     #[test]
+    fn she_follows_after_three_seconds_far_and_never_arrives_twice_within_ten() {
+        // le curseur loin depuis moins de `FOLLOW_AFTER` : pas encore ; à l'heure dite, si
+        assert!(!may_follow(None, None, 100.0), "le curseur près d'elle");
+        assert!(!may_follow(Some(98.0), None, 100.0));
+        assert!(!may_follow(Some(97.01), None, 100.0));
+        assert!(may_follow(Some(97.0), None, 100.0));
+        // sa dernière arrivée il y a moins de `FOLLOW_EVERY` : pas encore, même loin depuis longtemps
+        assert!(!may_follow(Some(50.0), Some(91.0), 100.0));
+        assert!(may_follow(Some(50.0), Some(90.0), 100.0));
+        // venir pour un appel : la même règle d'espacement, sans attendre le curseur
+        assert!(may_arrive(None, 0.0) && may_arrive(Some(10.0), 20.0) && !may_arrive(Some(10.0), 19.9));
+        // un instant qui n'est pas un nombre ne fait rien
+        assert!(!may_arrive(None, f64::NAN) && !may_follow(Some(0.0), None, f64::NAN));
+    }
+
+    #[test]
     fn only_coming_or_staying_holds_her_and_each_answer_says_what_she_does() {
         assert!(!Venue::Idle.holds() && !Venue::Dismissed { until: 3.0 }.holds());
-        assert!(Venue::Coming.holds() && Venue::Staying { until: 3.0 }.holds());
+        assert!(Venue::Coming { until: 3.0 }.holds() && Venue::Staying { until: 3.0 }.holds());
         assert_eq!(Venue::default(), Venue::Idle);
         assert_eq!(Calls::default(), Calls { called: false, waiting: false });
         for answer in [

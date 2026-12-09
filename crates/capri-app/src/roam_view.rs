@@ -31,7 +31,15 @@
 //!
 //! Le journal n'en dit que ce qu'elle décide et des nombres (« elle change de place : 4 bords
 //! possibles », et la façon de son trajet : « dans un glitch », « par les dessins de son
-//! artiste »), jamais rien d'une fenêtre.
+//! artiste »), jamais rien d'une fenêtre. De Claude Code, ce qu'elle fait d'un appel, **une fois
+//! par attente pour chaque réponse** (une même attente envoie plusieurs appels : chaque message
+//! qui dit que Claude Code attend l'utilisateur en est un, l'outil qui pose la question, une
+//! demande de permission, ses notifications d'attente, dont « permission_prompt » environ six
+//! secondes après que la demande s'affiche d'après sa documentation ; et plusieurs sessions peuvent
+//! attendre à la fois) ;
+//! seule « elle vient près du curseur » s'écrit à chaque fois, puisqu'elle bouge ; et chaque fois
+//! qu'elle le suit (« Claude Code attend encore : elle rejoint le curseur »), au plus une fois par
+//! `capri_core::summon::FOLLOW_EVERY`. Jamais une position, rien de l'événement.
 
 use capri_claude::Tone;
 use capri_core::look::Look;
@@ -39,7 +47,7 @@ use capri_core::look::Look;
 use capri_core::look::Way;
 use capri_core::perch::{Lurk, LurkStature, Seen, Stature, Support};
 use capri_core::roam::{Busy, Choice, Event, Hold, Holdup, Note, Roamer, World};
-use capri_core::summon::Calls;
+use capri_core::summon::{Answer, Calls};
 use capri_core::{Capri, Rect, Vec2};
 use capri_platform::Overlay;
 
@@ -53,9 +61,15 @@ pub struct RoamView {
     /// Une répétition de la vraie app : elle ne part pas d'elle-même, case cochée ou non.
     #[cfg(any(target_os = "macos", windows))]
     rehearsing: bool,
+    /// Ce qu'elle a répondu aux appels de l'attente en cours, déjà écrit au journal : chaque
+    /// réponse une fois par attente ([`Answer::Comes`] exceptée).
+    answered: Vec<Answer>,
     /// Les lignes de ses notes écrites au journal, pour les essais.
     #[cfg(test)]
     written: Vec<String>,
+    /// Les réponses aux appels écrites au journal, et ses suivis (`None`), pour les essais.
+    #[cfg(test)]
+    summoned: Vec<Option<Answer>>,
 }
 
 impl RoamView {
@@ -68,8 +82,11 @@ impl RoamView {
             enabled,
             #[cfg(any(target_os = "macos", windows))]
             rehearsing,
+            answered: Vec::new(),
             #[cfg(test)]
             written: Vec::new(),
+            #[cfg(test)]
+            summoned: Vec::new(),
         }
     }
 
@@ -114,10 +131,25 @@ impl RoamView {
         frame: u64,
     ) -> Option<(&'static str, Tone)> {
         self.roamer.hear(calls);
+        // plus personne n'attend : la prochaine attente redit tout
+        if !calls.waiting {
+            self.answered.clear();
+        }
         let events = self.roamer.step(look, capri, desk, busy, now, frame);
         // chaque événement écrit sa ligne du journal ; elle dit le dernier qui a quelque chose à dire
         let mut said = None;
         for event in events {
+            if let Event::Summoned(answer) = event
+                && !self.first_answer(answer)
+            {
+                continue;
+            }
+            #[cfg(test)]
+            match event {
+                Event::Summoned(answer) => self.summoned.push(Some(answer)),
+                Event::Follows => self.summoned.push(None),
+                _ => {}
+            }
             said = tell(event).or(said);
         }
         // ce qui la retient, quand le journal doit le dire (une fois chacun, jamais d'ordinaire)
@@ -128,6 +160,19 @@ impl RoamView {
             self.written.push(line);
         }
         said
+    }
+
+    /// Cette réponse à un appel est-elle la première de l'attente en cours (à écrire au journal) ?
+    /// « Elle vient près du curseur » l'est toujours : elle bouge à chaque fois.
+    fn first_answer(&mut self, answer: Answer) -> bool {
+        if answer == Answer::Comes {
+            return true;
+        }
+        if self.answered.contains(&answer) {
+            return false;
+        }
+        self.answered.push(answer);
+        true
     }
 
     /// L'utilisateur vient d'agir sur elle (sa taille, la case « S'asseoir sur les fenêtres ») :
@@ -320,6 +365,11 @@ fn tell(event: Event) -> Option<(&'static str, Tone)> {
             log::info!("Claude Code attend : {}", answer.describe());
             None
         }
+        // rien de l'événement, ni du curseur : qu'elle le rejoint
+        Event::Follows => {
+            log::info!("Claude Code attend encore : elle rejoint le curseur");
+            None
+        }
         Event::Resumes { long } => {
             if long {
                 log::info!("Claude Code attend depuis cinq minutes : elle reprend sa vie");
@@ -334,7 +384,6 @@ fn tell(event: Event) -> Option<(&'static str, Tone)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use capri_core::summon::Answer;
 
     /// Un bureau sans fenêtres, le curseur en `cursor`.
     struct Bare {
@@ -473,6 +522,37 @@ mod tests {
         );
     }
 
+    /// Une attente, plusieurs appels : « déjà près du curseur » une fois ; elle le suit, et c'est
+    /// écrit ; une nouvelle attente redit tout.
+    #[test]
+    fn each_answer_is_written_once_per_wait_and_following_is_written() {
+        let (mut look, mut capri) = her();
+        let mut view = RoamView::new(true, false, 7);
+        let seen = look.visible(&capri);
+        let mut desk = Bare { cursor: Some(Vec2::new(seen.min.x - 100.0, seen.min.y + 200.0)) };
+        let calls_at = [24, 24 * 5, 24 * 9, 24 * 30, 24 * 37];
+        let mut far = None;
+        for frame in 1..24 * 45 {
+            if frame == 24 * 12 {
+                desk.cursor = Some(Vec2::new(600.0, 500.0));
+            }
+            // une fois près de lui, le curseur bouge à peine (le même endroit, à côté d'elle)
+            let calls =
+                Calls { called: calls_at.contains(&frame), waiting: !(24 * 35..24 * 37).contains(&frame) };
+            capri.step(1.0 / 24.0, frame);
+            look.update(&mut capri, frame, false, false);
+            view.step(&mut look, &mut capri, &mut desk, Busy::default(), calls, frame as f64 / 24.0, frame);
+            if far.is_none() && view.summoned.contains(&None) {
+                far = Some(frame);
+            }
+        }
+        // près d'elle : une ligne pour trois appels ; le curseur loin trois secondes, elle le rejoint ;
+        // près de lui de nouveau dans la même attente : rien ; une nouvelle attente : de nouveau
+        assert_eq!(view.summoned, [Some(Answer::Near), None, Some(Answer::Near)]);
+        assert_eq!(far, Some(24 * 12 + (capri_core::summon::FOLLOW_AFTER * 24.0) as u64));
+        assert!(capri.feet().x < 1500.0, "près du curseur : {:?}", capri.feet());
+    }
+
     #[test]
     fn she_only_speaks_when_asked_and_unable() {
         assert_eq!(
@@ -540,6 +620,7 @@ mod tests {
             assert_eq!(tell(Event::Summoned(answer)), None, "{answer:?}");
         }
         assert_eq!(Answer::Comes.describe(), "elle vient près du curseur");
+        assert_eq!(tell(Event::Follows), None);
         assert_eq!(tell(Event::Resumes { long: true }), None);
         assert_eq!(tell(Event::Resumes { long: false }), None);
         // son repos : rien au-dessus de sa tête

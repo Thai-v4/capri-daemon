@@ -194,7 +194,24 @@ après. Ensuite `/Applications/Capri.app` est en 0.3.0, sa signature se vérifie
 sont, rien n'est resté à côté. D'après l'utilisateur, cela a bien fonctionné : rapporté dans
 l'ensemble, pas étape par étape (ni le trousseau ni le micro ne sont dits). Pas essayé : la
 commande `capri update check` contre GitHub depuis la publication (la veille de l'app, elle,
-l'a regardé deux fois). Les idées des lots 13, 14 et 15 viennent de
+l'a regardé deux fois). **Le lot 14 regardé par l'utilisateur le 9 décembre 2026**, dans une
+vraie session de Claude Code, l'app installée : des questions posées par `AskUserQuestion` (pas
+une demande de permission) et des commandes ratées exprès. Le glitch d'une commande ratée a
+été vu, « bien dosé » ; sa venue près du curseur vue deux fois, qui lui convient « telle
+quelle ». Pas essayé : une demande de permission ; ce qu'elle fait après sa réponse n'a pas
+été décrit. Le même jour, il demande **le lot 16, elle suit le curseur** : pendant l'attente,
+le curseur parti loin d'elle, elle le rejoint, sans va-et-vient (`FOLLOW_AFTER`, 3 s de
+curseur loin sans interruption ; `FOLLOW_EVERY`, 10 s au moins entre deux arrivées :
+**deux valeurs de départ choisies par nous, pas par lui**, à juger en mouvement ;
+`WAITS_AT_LEAST` et `WAIT_LONGEST` inchangés, et la suivre ne prolonge pas l'attente). Écrit
+et testé sans écran le même jour ; pas regardé en mouvement. Notre
+interprétation, pas décidée par lui : `COME_EVERY` retirée (`FOLLOW_EVERY` est la seule règle
+d'espacement, pour un appel comme pour la suivre) ; `WAIT_LONGEST` compté depuis sa réponse au
+premier appel de l'attente (avant, une seconde venue dans la même attente le prolongeait) ;
+allongée ou endormie, elle ne le suit pas ; la musique ne l'en retient pas ; un curseur qui
+bouge en restant loin ne remet pas les 3 s à zéro, seul son retour près d'elle le fait ; et
+chaque réponse n'est écrite qu'une fois par attente au journal (sauf « elle vient »). Les
+idées des lots 13, 14 et 15 viennent de
 mochiiwuff/capri-desktop : des idées seulement, réécrites. Écartés le 29 novembre : une danse
 (planche `dance` de son ancien dessin), des gestes d'elle-même debout, et un nouvel essai
 d'images générées (« d'abord ce qui existe »).
@@ -417,15 +434,27 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   un autre écran), elle ne vient pas ; y est-elle déjà (`near`, à moins de `NEAR` de ce qui se
   voit d'elle) ; ce que l'app lui dit à chaque pas (`Calls` : un appel vient d'arriver, une
   session attend encore) ; ce qu'elle en fait (`Answer`, pour le journal) ; où en est sa venue
-  (`Venue` : en chemin, à côté du curseur jusqu'à une heure, ou écartée jusqu'à une heure) ; et
-  ses durées : `WAITS_AT_LEAST` (2 s : elle ne vient que si Claude Code attend encore ce temps
-  après l'appel, compté depuis l'appel, même pendant un trajet ou un geste), `COME_EVERY` (une
-  venue par minute au plus), `WAIT_LONGEST` (cinq minutes à côté du curseur au plus, et autant
-  écartée). `roam` l'y emmène (`Roamer::hear`, puis `answer`, `come`, `released` ; `venue`) par
-  son trajet ordinaire, dans un glitch, sans lire la liste des fenêtres ; arrivée, elle se
-  place à côté de là où est alors le curseur ; l'attente finie pendant son trajet, elle arrive
-  quand même, puis prend une attente ordinaire tirée à son arrivée. Rien de l'événement n'y
-  est lu : seulement qu'un appel est arrivé, et si une session attend encore.
+  (`Venue` : en chemin ou à côté du curseur, l'un et l'autre jusqu'à la fin de l'attente, ou
+  écartée jusqu'à une heure) ; et ses durées : `WAITS_AT_LEAST` (2 s : elle ne vient que si
+  Claude Code attend encore ce temps après l'appel, compté depuis l'appel, même pendant un
+  trajet ou un geste), `WAIT_LONGEST` (cinq minutes au plus depuis sa réponse au premier appel
+  d'une attente, ni la suivre ni un autre appel ne la prolongent, et autant écartée). **Elle
+  suit le curseur** (le lot 16) : pendant l'attente, le curseur resté loin d'elle (au-delà de
+  `NEAR` de ce qui se voit d'elle) `FOLLOW_AFTER` (3 s) sans interruption, elle le rejoint
+  (`may_follow`) ; jamais deux arrivées près du curseur à moins de `FOLLOW_EVERY` (10 s),
+  qu'elle vienne pour un appel ou pour le suivre (`may_arrive` : la seule règle d'espacement ;
+  `COME_EVERY`, une venue par minute, est retirée le 9 décembre 2026 : elle la laissait loin
+  du curseur le reste de l'attente). Un appel arrivé moins de `FOLLOW_EVERY` après son arrivée
+  la laisse à côté du curseur (`Answer::Again`), d'où elle le suivra. `roam` l'y emmène
+  (`Roamer::hear`, puis `answer`, `come`, `head_beside`, `released` ; pour le suivre, `stray`,
+  qui compte depuis quand le curseur est loin, et `follow`, `Event::Follows` ; `venue`) par son
+  trajet ordinaire, dans un glitch, sans lire la liste des fenêtres ; arrivée, elle se place à
+  côté de là où est alors le curseur ; l'attente finie pendant son trajet, elle arrive quand
+  même, puis prend une attente ordinaire tirée à son arrivée. Elle ne le suit ni écartée (un
+  geste de l'utilisateur pendant l'attente), ni allongée ou endormie, ni retenue (on se parle,
+  cachée, tenue…), ni le curseur sur un autre écran ; la musique ne la retient pas. Rien de
+  l'événement n'y est lu : seulement qu'un appel est arrivé, et si une session attend encore ;
+  pour le suivre, rien de plus que la position du curseur que chaque pas lit déjà.
   Et **son élan** (le lot 12 ; calculé à l'affichage, aucun dessin de plus). Dans `body`, deux
   choses de nature différente. **En vol, c'est du mouvement** : son élan (`Capri::heel`) suit sa
   vitesse horizontale à la cadence de l'écran (`TILT_PER_SPEED`, 2° par hauteur par seconde
@@ -910,7 +939,10 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   parle », « … pas de place à côté du curseur » ; « … attend depuis cinq minutes : elle
   reprend sa vie » ; et, depuis le 8 décembre 2026, un appel gardé faute d'être là, puis oublié
   sans réponse, une ligne par appel : « Claude Code attendait : l'appel est resté sans réponse,
-  gardé … s parce qu'elle n'était pas là … » ; tout au niveau `info`), rien de l'événement. Et
+  gardé … s parce qu'elle n'était pas là … » ; et, depuis le lot 16, « Claude Code attend
+  encore : elle rejoint le curseur » quand elle le suit, et chaque réponse à un appel une fois
+  par attente au plus, sauf « elle vient » (`RoamView::first_answer`, la mémoire remise à zéro
+  quand plus aucune session n'attend) ; tout au niveau `info`), rien de l'événement. Et
   sa vie retenue par la même raison, sans interruption, depuis `roam::HELD_LONG` (une minute)
   alors qu'elle serait partie, une ligne par épisode (« sa vie est retenue depuis 60 s : … », où,
   faute d'être là, l'état exact à cet instant, `Look::absence` ;
@@ -1648,9 +1680,13 @@ une fausse commande `security` placée en tête du `PATH`.
   l'appelle, avec des événements de Claude Code tirés au hasard et perdus comme dans l'app :
   le glitch d'une erreur finit toujours, elle n'arrive jamais sous le curseur et toujours
   entière dans la part libre, d'après son vrai rectangle sur un tour de son flottement, aucune
-  réponse à un appel avant `WAITS_AT_LEAST` d'attente sans interruption, jamais deux venues
-  dans la même minute, ni départ ni dérobade pendant qu'elle attend près du curseur, une
-  attente ordinaire ensuite, et cachée elle reste cachée ; depuis son élan : jamais un saut
+  réponse à un appel avant `WAITS_AT_LEAST` d'attente sans interruption, jamais deux arrivées
+  près du curseur à moins de `FOLLOW_EVERY`, ni départ ni dérobade pendant qu'elle attend près
+  du curseur ou va vers lui, une attente ordinaire ensuite, et cachée elle reste cachée ; et,
+  depuis qu'elle le suit : elle ne le rejoint qu'après `FOLLOW_AFTER` de curseur loin d'elle
+  sans interruption, jamais après un geste de l'utilisateur pendant l'attente, jamais au-delà
+  de `WAIT_LONGEST`, et une venue ou un « elle vient d'arriver » (`Again`) jamais refusé sans
+  raison ; depuis son élan : jamais un saut
   d'élan au-delà de sa borne, en vol son inclinaison montrée toujours égale à son élan (la
   place près d'un bord ne la coupe jamais), aucune bande de sa silhouette penchée plus loin
   hors de l'écran que droite, `visible` contient son dessin penché, son masque suit l'inclinaison, une prise
@@ -1689,12 +1725,24 @@ une fausse commande `security` placée en tête du `PATH`.
   (`summon::WAITS_AT_LEAST`), elle vient se tenir debout **à côté du curseur, jamais dessous**,
   entière dans la part libre de l'écran, par son trajet ordinaire, dans un glitch ; elle y
   reste tant qu'une session attend (`Tracker::awaits_the_user`), `WAIT_LONGEST` au plus, sans
-  timidité, puis reprend sa vie après une attente ordinaire. Pas de va-et-vient : déjà près du
-  curseur, elle ne bouge pas ; jamais plus d'une venue par `COME_EVERY`. Elle ne vient pas
+  timidité, puis reprend sa vie après une attente ordinaire. **Elle suit le curseur** (le lot
+  16) : le curseur resté loin d'elle `summon::FOLLOW_AFTER` (3 s) sans interruption, elle le
+  rejoint, par le même trajet, à côté de là où il est à son arrivée ; cela ne prolonge pas
+  l'attente (`WAIT_LONGEST` compte depuis sa réponse au premier appel). Pas de va-et-vient :
+  déjà près du curseur, elle ne bouge pas ; jamais deux arrivées près du curseur à moins de
+  `FOLLOW_EVERY` (10 s), pour un appel ou pour le suivre (la seule règle d'espacement ;
+  `COME_EVERY`, une venue par minute, est retirée). Le journal ne dit qu'une fois par attente
+  chacune de ses réponses (« … elle est déjà près du curseur, elle y reste » compris ; « elle
+  vient » à chaque venue), et « Claude Code attend encore : elle rejoint le curseur » quand
+  elle le suit ; jamais une position. Une même attente envoie plusieurs appels : chaque
+  message qui dit que Claude Code attend en est un (l'outil `AskUserQuestion`, une demande de
+  permission, ses notifications d'attente, `permission_prompt` environ six secondes après la
+  demande d'après sa documentation, `idle_prompt` une minute après la fin de sa réponse), et
+  plusieurs sessions peuvent attendre à la fois. Elle ne vient pas
   cachée, tenue ou en vol, pendant qu'on se parle (micro, sa parole, champ de saisie), pendant
   une intro, sa case « Vivre sa vie » décochée, pendant une répétition, ni le curseur hors de
   son écran ; posée ailleurs, cachée ou envoyée ailleurs pendant l'attente, elle n'y revient
-  pas tant qu'elle dure, `WAIT_LONGEST` au plus. La musique et `BY_HAND` ne la retiennent pas.
+  pas et ne le suit pas tant qu'elle dure, `WAIT_LONGEST` au plus. La musique et `BY_HAND` ne la retiennent pas.
   Endormie, elle se réveille tout de suite, comme avant, et vient si l'attente dure. Une
   commande qui échoue dans la session principale, hors interruption
   (`Message::fails_in_main_session` : la même règle de session principale que son sourire), fait

@@ -722,12 +722,17 @@ un plan à valider, ou il t'attend depuis un moment) :
   la part libre de l'écran ;
 - **seulement si l'attente dure** : elle ne part que si Claude Code attend encore deux secondes
   après t'avoir appelé. Une permission accordée tout de suite ne la dérange pas ;
-- **elle y reste tant qu'il attend**, cinq minutes au plus, sans être timide ; ensuite elle
-  reprend sa vie, après une attente ordinaire ;
-- **pas de va-et-vient** : déjà près du curseur, elle ne bouge pas ; jamais plus d'une venue par
-  minute, même si les demandes s'enchaînent ou que plusieurs sessions attendent ;
+- **elle y reste tant qu'il attend**, cinq minutes au plus depuis sa première réponse, sans être
+  timide ; ensuite elle reprend sa vie, après une attente ordinaire ;
+- **elle suit le curseur** (le seizième lot) : si le curseur reste loin d'elle trois secondes
+  d'affilée pendant qu'il attend, elle le rejoint, par le même trajet dans un glitch. Cela ne
+  rallonge pas les cinq minutes ;
+- **pas de va-et-vient** : déjà près du curseur, elle ne bouge pas ; jamais deux arrivées près
+  du curseur à moins de dix secondes, même si les demandes s'enchaînent ou que plusieurs
+  sessions attendent ;
 - **si tu la poses ailleurs, la caches ou l'envoies ailleurs pendant qu'il attend**, elle
-  n'insiste pas : elle ne revient pas tant que cette attente dure, cinq minutes au plus ;
+  n'insiste pas : elle ne revient pas et ne te suit pas tant que cette attente dure, cinq
+  minutes au plus ;
 - **elle ne vient pas** cachée, tenue ou lancée, pendant qu'on se parle (micro, sa parole,
   champ de saisie), pendant une intro, avec « Vivre sa vie » décochée, ni quand le curseur est
   sur un autre écran. Endormie, elle se réveille tout de suite, comme avant, et vient si
@@ -747,7 +752,10 @@ un plan à valider, ou il t'attend depuis un moment) :
 
 De l'événement, elle ne lit rien de plus qu'avant : ni la question posée, ni l'erreur, ni la
 commande. Son journal dit seulement ce qu'elle décide (« une commande a échoué : elle
-encaisse », « Claude Code attend : elle vient près du curseur »).
+encaisse », « Claude Code attend : elle vient près du curseur », « Claude Code attend encore :
+elle rejoint le curseur »), et chaque réponse une fois par attente au plus, sauf quand elle
+vient : une même attente envoie plusieurs appels (la question, la demande de permission, puis
+les rappels de Claude Code, quelques secondes ou une minute plus tard).
 
 Limites connues :
 
@@ -766,6 +774,14 @@ arrivait pendant un de ses trajets ; un aller-retour en dix secondes quand l'att
 pendant qu'elle venait ; et le délai de deux secondes, ajouté alors), images fixes du glitch rendues et regardées, et les deux réactions
 passées une fois dans la vraie app avec de faux événements ; **ni regardé en mouvement, ni
 essayé dans une vraie session de Claude Code** : la liste est dans « État de validation ».
+Regardé le 9 décembre 2026 dans une vraie session, avec des questions et des commandes ratées
+exprès : le glitch « bien dosé », sa venue près du curseur « telle quelle » ; pas essayé avec
+une demande de permission.
+
+Le seizième lot, elle suit le curseur, demandé le même jour : écrit et testé sans écran le 9
+décembre 2026, **pas regardé en mouvement**. Avant lui, une seconde venue dans la minute était
+refusée, et elle restait loin du curseur le reste de l'attente ; la minute est remplacée par
+les dix secondes entre deux arrivées, pour une venue comme pour le suivre.
 
 ### Elle bouge avec son élan
 
@@ -934,7 +950,8 @@ la fenêtre en 0,6 s (`body::GLIDE`).
 | elle sourit quand Claude Code finit son tour | une fois par minute au plus, jamais pendant qu'on se parle | `look::CHEER_EVERY` |
 | caressée, elle sourit (debout) ou ferme les yeux (assise, allongée) | une fois toutes les vingt secondes au plus, jamais endormie | `look::CARESS_EVERY` |
 | un gros glitch quand une commande de Claude Code échoue | une fois toutes les dix secondes au plus, jamais endormie | `look::JOLT_EVERY` |
-| elle vient à côté du curseur quand Claude Code attend ta réponse | si l'attente dure deux secondes ; une fois par minute au plus ; elle reste cinq minutes au plus | `summon::WAITS_AT_LEAST`, `COME_EVERY`, `WAIT_LONGEST` |
+| elle vient à côté du curseur quand Claude Code attend ta réponse | si l'attente dure deux secondes ; elle reste cinq minutes au plus | `summon::WAITS_AT_LEAST`, `WAIT_LONGEST` |
+| elle suit le curseur pendant cette attente | le curseur loin d'elle trois secondes d'affilée ; jamais deux arrivées à moins de dix secondes | `summon::FOLLOW_AFTER`, `FOLLOW_EVERY` |
 | assise, elle se balance | tant qu'un lecteur connu (Spotify, Musique) annonce qu'il joue | « Se balancer sur la musique » |
 
 **Son repos** (case « Vivre sa vie » ; tranquille veut dire : ni clic, ni prise, ni conversation, et, assise, pas de musique)
@@ -2955,8 +2972,12 @@ encore été vu en mouvement) :
 7. **le processeur au repos** : comme avant (pas mesuré dans la vraie app).
 
 **Claude Code l'appelle, et elle encaisse ses erreurs : à regarder dans une vraie session**
-(écrit et testé sans écran le 30 novembre 2026 ; rien n'a encore été vu en mouvement, ni essayé
-avec un vrai Claude Code). Claude Code branché sur elle par « Réglages… » :
+(écrit et testé sans écran le 30 novembre 2026 ; regardé le 9 décembre 2026 dans une vraie
+session, l'app installée, avec des questions par `AskUserQuestion` et des commandes ratées
+exprès : le glitch vu, « bien dosé », et sa venue près du curseur vue deux fois, « telle
+quelle » ; pas essayé : une demande de permission, et ce qu'elle fait après ta réponse n'a pas
+été décrit ; le reste de cette liste n'a pas été déroulé). Claude Code branché sur elle par
+« Réglages… » :
 
 1. **une demande de permission laissée deux secondes** : elle se défait dans un glitch et
    apparaît debout à droite du curseur (à gauche près du bord droit), entière, pas dessous ;
@@ -2967,8 +2988,9 @@ avec un vrai Claude Code). Claude Code branché sur elle par « Réglages… » 
    cinq minutes au plus (gênant ?) ;
 4. **une question, la sortie du mode plan**, et Claude Code qui t'attend depuis une minute :
    elle vient aussi (trop souvent ?) ;
-5. **une rafale de permissions, ou deux sessions qui attendent** : une venue par minute au
-   plus, et rien si le curseur est déjà près d'elle ;
+5. **une rafale de permissions, ou deux sessions qui attendent** : jamais deux arrivées à moins
+   de dix secondes, et rien si le curseur est déjà près d'elle ; son journal ne dit « déjà
+   près du curseur » qu'une fois par attente ;
 6. **pendant l'attente, la poser ailleurs**, « Changer de place », la cacher puis la montrer :
    elle n'y revient pas ;
 7. **Échap à une permission** : elle part au plus tard au bout de cinq minutes ;
@@ -2985,6 +3007,26 @@ avec un vrai Claude Code). Claude Code branché sur elle par « Réglages… » 
     vient dessous, et flotte sans toucher la barre ;
 12. **à l'œil** : la violence du glitch et sa demi-seconde, le côté où elle regarde quand elle
     arrive près du curseur, et si deux secondes d'attente sont le bon délai.
+
+**Elle suit le curseur : à regarder dans une vraie session** (le seizième lot, écrit et testé
+sans écran le 9 décembre 2026 ; rien n'a encore été vu en mouvement). Pendant qu'une question
+de Claude Code attend, elle près du curseur :
+
+1. **emmener le curseur loin d'elle et l'y laisser** : trois secondes après, elle se défait
+   dans un glitch et réapparaît à côté de là où il est, jamais dessous ; son journal dit
+   « Claude Code attend encore : elle rejoint le curseur » ;
+2. **revenir près d'elle avant trois secondes** : elle ne bouge pas ; **bouger sans cesse loin
+   d'elle** : elle vient quand même après trois secondes (le décompte ne repart que si le
+   curseur revient près d'elle) ;
+3. **la promener d'un coin à l'autre de l'écran** : jamais deux arrivées à moins de dix
+   secondes ; est-ce trop collant, ou pas assez ?
+4. **la prendre, la poser ailleurs, « Changer de place », la cacher puis la montrer** : elle ne
+   suit plus jusqu'à la fin de cette attente ;
+5. **lui parler pendant l'attente** : elle ne suit pas tant qu'on se parle, puis reprend ;
+   **le curseur sur un second écran** : elle ne suit pas ;
+6. **la réponse donnée** : elle cesse de suivre et reprend sa vie après une attente ordinaire ;
+   et cinq minutes au plus après sa première venue, même si elle a suivi entre-temps ;
+7. **son journal** : « déjà près du curseur, elle y reste » une fois par attente au plus.
 
 **Sa téléportation dans un glitch : à regarder à la main** (écrit et testé sans écran le 30
 novembre 2026 ; rien n'a encore été vu en mouvement) :
