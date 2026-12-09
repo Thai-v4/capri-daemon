@@ -724,6 +724,11 @@ un plan à valider, ou il t'attend depuis un moment) :
   après t'avoir appelé. Une permission accordée tout de suite ne la dérange pas ;
 - **elle y reste tant qu'il attend**, cinq minutes au plus depuis sa première réponse, sans être
   timide ; ensuite elle reprend sa vie, après une attente ordinaire ;
+- **un sous-agent qui travaille en arrière-plan, ou un autre outil lancé en même temps que la
+  question, ne met plus fin à l'attente** : seule la réponse à la question (ou la fin du tour)
+  la finit. Corrigé le 9 décembre 2026 : avant, le premier outil d'un sous-agent lui faisait
+  reprendre sa vie, la question encore à l'écran. Vu le soir même dans la vraie app, par son
+  journal : trente commandes d'un sous-agent pendant une question, et l'attente a tenu ;
 - **elle suit le curseur** (le seizième lot) : si le curseur reste loin d'elle trois secondes
   d'affilée pendant qu'il attend, elle le rejoint, par le même trajet dans un glitch. Cela ne
   rallonge pas les cinq minutes ;

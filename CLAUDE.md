@@ -635,8 +635,26 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   une notification qui attend l'utilisateur, ce qui la réveille et la fait venir près du
   curseur ; `Message::fails_in_main_session` : un outil qui échoue dans la session principale,
   hors interruption par l'utilisateur, ce qu'elle encaisse), suivi des sessions (dont
-  `Tracker::awaits_the_user` : une session attend-elle encore l'utilisateur, d'après les phases
-  que le bandeau dit en attente, et pas sans nouvelles depuis `STALE_AFTER_MS`), édition de `settings.json` de
+  `Tracker::awaits_the_user` : une session attend-elle encore l'utilisateur, d'après ses
+  attentes, et pas sans nouvelles depuis `STALE_AFTER_MS`. **Ses attentes sont tenues à part de
+  ce que fait Claude** (`Wait`, à côté de `Phase` : une question posée par un outil, une
+  question sans outil, une demande de permission, `idle_prompt` ; chacune avec son acteur, la
+  session principale ou le type du sous-agent, `Message::agent`), et **chacune ne finit que par
+  ce qui la résout** : une question par la fin de son appel (le même `tool_use_id`), une
+  permission par la fin de l'outil demandé ou par le même acteur qui passe à un autre outil
+  (`PermissionRequest` ne porte pas de `tool_use_id`, d'après la documentation des hooks : son
+  appel est retrouvé parmi les outils en cours), une question sans outil et `idle_prompt` par un
+  outil du même acteur ; **jamais par l'outil d'un autre acteur, ni, pour une question, par un
+  autre appel lancé avec elle** ; toutes par un nouveau prompt, la fin d'un tour, le début ou la
+  fin de la session. Corrigé le 9 décembre 2026 : avant, tout outil lancé ou fini dans la
+  session mettait fin à l'attente, celui d'un sous-agent en arrière-plan compris (vu dans le
+  journal détaillé de la vraie app : ses événements arrivent dans la même session), et Capri
+  reprenait sa vie pendant que la question était encore à l'écran. Tant qu'une session attend,
+  le bandeau dit son attente la plus récente, jamais l'outil d'un sous-agent. **Vu dans la vraie
+  app le soir même**, par son journal détaillé, l'utilisateur ne regardant pas : une question
+  restée posée pendant qu'un sous-agent lançait trente commandes, 55 de ses événements reçus
+  pendant l'attente, aucun n'y a mis fin (elle est venue, est restée, a rejoint le curseur une
+  fois, puis a repris sa vie au bout de ses cinq minutes)), édition de `settings.json` de
   texte à texte, le style de sortie « Capri » (`style` : son texte, la signature qui reconnaît le
   nôtre), le miroir (`mirror` : son réglage, l'extraction de la ligne `[Capri]`, l'attente d'une
   ligne arrivée pendant qu'elle parle), et où vivent les réglages (`places` : le dossier de Capri
@@ -1792,7 +1810,15 @@ une fausse commande `security` placée en tête du `PATH`.
   journal ne dit que ce qu'elle décide. Ni thread ni réveil de la boucle de plus, et la liste
   des fenêtres n'est pas lue pour venir. Limites connues : Claude Code ne signale pas une
   permission accordée, elle reste donc jusqu'à la fin de l'outil (`WAIT_LONGEST` au plus) ;
-  Échap à une permission n'envoie rien, elle reste `WAIT_LONGEST` ; une commande qui sort en
+  Échap à une permission n'envoie rien, elle reste `WAIT_LONGEST` ; une fin d'outil perdue (un
+  hook non remis) laisse l'attente ouverte jusqu'à la fin du tour, `WAIT_LONGEST` pour elle ;
+  deux sous-agents du même type comptent comme un seul acteur ; la fin du tour d'un coéquipier
+  finit aussi les attentes de la session principale ; ses durées comptent le temps de marche de
+  la machine (`Instant` : pendant une veille, `WAIT_LONGEST` ne court pas ; vu le 9 décembre
+  2026, près de quatre minutes de veille pendant une attente) ; une demande de permission remise après
+  la réponse à sa question rouvrirait l'attente jusqu'à la fin du tour (les hooks sont
+  asynchrones ; pas observé) ; la session principale qui lance un autre outil pendant qu'une
+  de ses permissions attend la fait tenir pour refusée (comme avant) ; une commande qui sort en
   erreur sans gravité compte comme une erreur ; des coéquipiers lancés en sessions à part, sans
   `agent_id`, comptent comme la session principale ; quand elle guette, une bande décalée par
   le glitch peut sortir un instant de sa part cachée (la coupe au bord tient) ; un second écran
