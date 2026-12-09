@@ -36,6 +36,10 @@
 //!
 //! Et, sous Windows, la console que le système donne à l'app lancée par l'Explorateur, qu'elle
 //! quitte quand elle n'est qu'à elle ([`console`]) ; rien à faire ailleurs.
+//!
+//! Et, pour l'installeur de Windows ([`setup`]) : les dossiers connus (où installer, le menu
+//! Démarrer), un programme en cours d'utilisation, le raccourci du menu Démarrer et lancer un
+//! programme sans console. Refus explicite ailleurs que sous Windows.
 
 use raw_window_handle::{HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle};
 use winit::event::{MouseButton, WindowEvent};
@@ -50,6 +54,7 @@ pub mod launch;
 pub mod login;
 pub mod music;
 pub mod settings_window;
+pub mod setup;
 pub mod terminal;
 mod voice;
 pub use ear::{Access, Ear, EarError, EarEvent, EarStatus, Permission};

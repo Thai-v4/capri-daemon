@@ -138,10 +138,23 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_Graphics_Dwm", # le cadre réel d'une fenêtre, et si elle est sur un autre bureau
     "Win32_Graphics_Gdi",
     "Win32_Security_Credentials", # le Gestionnaire d'identification, pour les clés d'API
+    "Win32_Storage_FileSystem", # l'installeur : un programme est-il en cours d'utilisation ?
+    "Win32_System_Com", # l'installeur : libérer le chemin d'un dossier connu (CoTaskMemFree)
     "Win32_System_Console", # lire une clé sans l'afficher
     "Win32_System_Threading", # le numéro de notre processus : nos fenêtres ne comptent pas
     "Win32_UI_Input_KeyboardAndMouse", # un bouton de la souris enfoncé : une fenêtre bouge peut-être
+    "Win32_UI_Shell", # l'installeur : les dossiers connus (SHGetKnownFolderPath)
     "Win32_UI_WindowsAndMessaging",
+] }
+# Le raccourci du menu Démarrer de l'installeur : IShellLinkW et IPersistFile, des interfaces COM
+# que windows-sys ne déclare pas (il n'a que le CLSID). Déjà tiré par wgpu-hal (gpu-allocator),
+# à la même version : aucun crate de plus, et rien qui compile du C (ses appels passent par
+# windows-link, en `raw-dylib`).
+windows = { version = "0.62.2", default-features = false, features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem", # IShellLinkW::GetPath (WIN32_FIND_DATAW)
+    "Win32_System_Com", # CoInitializeEx, CoCreateInstance, IPersistFile
+    "Win32_UI_Shell", # IShellLinkW, ShellLink
 ] }
 
 [lints]

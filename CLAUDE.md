@@ -689,7 +689,8 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   ailleurs** : `capri-platform` (la fenêtre, la voix, le micro, le trousseau, la liste des
   fenêtres, l'inscription à l'ouverture de session, le lancement d'Ollama, un fichier montré dans
   le Finder, la signature de l'app qu'une mise à jour refait et le relais vers son programme de
-  fin, la console de Windows quittée par l'app à fenêtre) et `capri-ipc` (le canal local).
+  fin, la console de Windows quittée par l'app à fenêtre, et ce que demande l'installeur de
+  Windows) et `capri-ipc` (le canal local).
 - `capri-ipc` : socket Unix ou tube nommé Windows, réservés à l'utilisateur. À part de
   `capri-platform` parce que `capri-hook` le charge à chaque événement de Claude Code : ni winit
   ni AppKit ici. Sous Windows, un tube n'a pas la file d'attente d'une socket : un thread
@@ -804,6 +805,49 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   ce qu'elle a fait, `for_log` la ligne du journal ; ailleurs que sous Windows, `Detach::NotHere`,
   rien à faire. Compilé par le Clippy croisé et la CI, **jamais exécuté sur un vrai PC**. Un
   manifeste `consoleAllocationPolicy` (Windows 11 24H2 et suivants) effacerait l'instant : pas fait.
+  Et ce que demande l'**installeur de Windows** (`setup.rs`, `windows/setup.rs` ; ailleurs :
+  `SetupError::Unavailable`). Il ne décide ni quoi installer, ni où, ni sous quel nom (le cœur
+  pur de l'installeur, un autre lot) : il reçoit des chemins et des noms. Quatre choses :
+  - les dossiers connus : `programs_dir` (`FOLDERID_UserProgramFiles`, par défaut
+    `%LOCALAPPDATA%\Programs`) et `start_menu_dir` (`FOLDERID_Programs`), par
+    `SHGetKnownFolderPath` (windows-sys), le chemin libéré par `CoTaskMemFree` que l'appel
+    réussisse ou non (sa page le demande), ni créés ni vérifiés (`KF_FLAG_DONT_VERIFY` : sans
+    lui, un dossier absent fait échouer l'appel). **Ce sont les seules fonctions qui désignent
+    les vrais dossiers** ; tout le reste les reçoit en paramètre ;
+  - un programme en cours d'utilisation (`usage` : `Free`, `InUse`, `Absent`, `NotAFile`,
+    `Failed(code)`) : `CreateFileW` en écriture, sans partage, `OPEN_EXISTING`, sans suivre un
+    lien, la poignée refermée aussitôt ; `ERROR_SHARING_VIOLATION` vaut « en cours
+    d'utilisation ». Rien n'est écrit, aucun processus n'est énuméré, tué ni signalé.
+    **Supposé** : qu'un `.exe` qui tourne refuse cette ouverture (la page de `CreateFileW` ne
+    parle que des poignées et des projections en écriture) ; l'essai
+    `the_running_test_program_is_in_use` le vérifie dans la CI sur le programme d'essai ;
+  - le raccourci du menu Démarrer (`write_shortcut`, `find_shortcut`, `remove_shortcut`,
+    `Shortcut` : cible, dossier de travail, description ; `Found`) : `IShellLinkW` et
+    `IPersistFile` (le crate `windows`), écrit sous un nom temporaire du même dossier
+    (`.<nom>.lnk.capri-tmp-<pid>`, sans extension `.lnk`), **relu** (`Save` peut rendre `S_FALSE`
+    pour un échec, que le crate compte comme une réussite), puis renommé si celui qui était là
+    n'a pas changé. **Jamais par-dessus ni à la place d'un raccourci dont la cible ne mène pas
+    dans notre dossier d'installation** (passé en paramètre), ni d'un fichier illisible comme
+    raccourci, d'un lien ou d'un dossier ; et une cible hors de ce dossier n'est jamais écrite.
+    La comparaison est pure et essayée partout (`points_into`, `same_path` : lettre de lecteur
+    exigée, `.` et `..` refusés, casse ASCII seule ignorée, jamais la racine d'un lecteur :
+    l'erreur possible est un « non » de trop) ; le nom aussi (`name_is_allowed`, d'après
+    « Naming Files, Paths, and Namespaces »). Un raccourci n'est jamais « résolu » (`Resolve`
+    pourrait chercher ailleurs et ouvrir une fenêtre). COM est initialisé et rendu sur le
+    thread appelant le temps de l'opération (`COINIT_APARTMENTTHREADED`, `S_OK` et `S_FALSE`
+    rendus ; `RPC_E_CHANGED_MODE`, COM déjà là dans un autre modèle, utilisé tel quel et pas
+    rendu : **supposé** que `ShellLink` y marche aussi) ;
+  - lancer un programme sans console (`start_detached`) : chemin absolu, `DETACHED_PROCESS`,
+    entrée et sorties nulles, dossier de travail celui du programme, sans attendre sa fin
+    (sous Windows, rien à relever : pas de thread comme `launch::start_program` sur macOS).
+  Aussi **supposés** : que `GetPath` sans drapeau rend le chemin long tel qu'il a été écrit, et
+  que `Save` accepte un nom sans `.lnk`. Rien n'est écrit au journal ici. Ses essais Windows
+  (raccourci écrit, relu, remplacé, retiré ; refus d'un raccourci étranger, d'un fichier qui
+  n'en est pas un, d'un dossier ; programme d'essai en cours d'utilisation ; fichier libre,
+  ouvert, absent, dossier ; dossiers connus ; `cmd.exe` lancé sans console, qui écrit un
+  fichier et s'arrête) travaillent dans un dossier temporaire, jamais dans le vrai menu
+  Démarrer ni le vrai dossier des programmes. **Écrit et compilé depuis un Mac (Clippy croisé),
+  jamais exécuté : ni par la CI au moment de l'écrire, ni sur un vrai PC.**
 - `capri-app` : assemble le tout. Pas d'appel système direct ici (sauf menus via `tray-icon`).
   La fenêtre passe toujours par `capri_platform::Overlay`, jamais par `winit::window::Window`.
   Les clés passent par `keys` (le trait `KeyStore` : le trousseau du système, ou un trousseau en
@@ -1139,8 +1183,10 @@ publication n'en posent (ni `dtolnay/rust-toolchain`, ni `Swatinem/rust-cache`, 
 documentation). La CI et la publication vérifient les deux `.exe` sur leur runner Windows après
 `cargo build --release` : `tools/windows/no-vcruntime.ps1` (`DUMPBIN /DEPENDENTS`, trouvé par
 `vswhere` à sa place documentée ; Visual Studio 2022 et ses outils MSVC sont sur les runners,
-d'après leur README) refuse toute DLL `vcruntime*` ou `msvcp*`. Écrit le 9 décembre 2026, pas
-encore passé dans la CI. Un décodeur WebP en Rust pur (la fonction `webp` du crate `image`) a servi
+d'après leur README) refuse toute DLL `vcruntime*` ou `msvcp*`. Écrit le 9 décembre 2026, et
+passé dans la CI le même jour, sur son runner Windows : les deux `.exe` n'importent que des DLL
+du système (pour `capri.exe`, vingt, dont aucune `vcruntime*`, `msvcp*` ni `api-ms-win-crt-*`).
+Pas essayé sur un Windows neuf. Un décodeur WebP en Rust pur (la fonction `webp` du crate `image`) a servi
 quelques heures à l'intro du coucou, puis a été retiré avec elle le 24 novembre 2026 : le crate
 `image` ne décode que du PNG.
 Tout comportement visible (transparence, clics, animation) se vérifie à la main : dire
@@ -1157,7 +1203,9 @@ une fausse commande `security` placée en tête du `PATH`.
 ## Règles
 
 - **API des crates** : wgpu 30, winit 0.30, objc2 0.6 / objc2-app-kit 0.3 / objc2-avf-audio 0.3 /
-  objc2-speech 0.3 / block2 0.6, windows-sys 0.61, tray-icon 0.26, cosmic-text 0.19, ureq 3.5
+  objc2-speech 0.3 / block2 0.6, windows-sys 0.61, windows 0.62 (seulement pour les interfaces
+  COM du raccourci, que windows-sys ne déclare pas ; la version que tire déjà wgpu-hal, sans
+  script de construction), tray-icon 0.26, cosmic-text 0.19, ureq 3.5
   (avec `native-tls-no-default` sur macOS et Windows seulement), security-framework 3.7. Une
   fonction C du système déclarée à la main (`readpassphrase`) se vérifie dans l'en-tête du SDK ;
   de même une méthode qu'objc2-avf-audio ne lie pas (`renderOffline:toBuffer:error:`, appelée par
