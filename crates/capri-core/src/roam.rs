@@ -239,6 +239,19 @@ pub const TAME: f64 = 180.0;
 /// là où elle ressortira, tant de secondes au plus (après sa glissade), puis ressort là.
 pub const LIE_LOW: f64 = 3.0;
 
+/// Son journal dit ce qui retient sa vie quand la même raison l'a retenue, sans interruption, au
+/// moins tant de secondes alors qu'elle serait partie ([`Note::HeldLong`]) : une minute. Ce qui
+/// retient sa vie en temps normal ne dure que quelques secondes (un geste, `look::LONGEST_GESTURE`,
+/// 4 s ; un trajet dans un glitch, une demi-seconde à chaque bout ; une glissade, `body::GLIDE`,
+/// 0,6 s ; retirée sans autre place, [`LIE_LOW`], 3 s) : une minute est dix fois plus, assez pour
+/// qu'une Capri qui ne bouge plus le dise dans les deux premières minutes après son lancement
+/// ([`FIRST`] : 40 s au plus), et assez peu pour qu'une raison longue n'écrive qu'une ligne.
+pub const HELD_LONG: f64 = 60.0;
+/// Deux pas plus espacés que tant de secondes ne se suivent pas, pour ce qui la retient : sa
+/// retenue recommence (cachée, la boucle ne fait aucun pas ; la machine en veille non plus). Au
+/// plus lent, elle fait un pas par dessin de son sommeil, 6 par seconde.
+const STEP_GAP: f64 = 2.0;
+
 /// Un générateur pseudo-aléatoire à graine : SplitMix64 (Steele, Lea et Flood, « Fast Splittable
 /// Pseudorandom Number Generators », 2014), dans la forme qu'en donne `splitmix64.c` de Sebastiano
 /// Vigna. Rien de cryptographique : de quoi varier sa vie, et la rejouer à l'identique dans les
@@ -760,6 +773,56 @@ impl Hold {
     }
 }
 
+/// Ce qui retient sa vie à un pas où elle serait partie ([`Note::HeldLong`]) : ce qui retient ses
+/// départs dans [`Roamer::step`], des états en mots, rien d'autre.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Holdup {
+    /// Tenue, en vol, pas là, on se parle, la musique, en marche ([`Hold`]).
+    Held(Hold),
+    /// Un geste en cours.
+    Gesture,
+    /// Le curseur est sur elle.
+    Hovered,
+    /// Elle se repose (allongée, endormie, ou en train de se réveiller).
+    Resting,
+    /// Elle attend près du curseur avec Claude Code, ou y va.
+    Beside,
+}
+
+impl Holdup {
+    /// Pour le journal.
+    pub fn describe(self) -> &'static str {
+        match self {
+            Holdup::Held(hold) => hold.describe(),
+            Holdup::Gesture => "un geste en cours",
+            Holdup::Hovered => "le curseur est sur elle",
+            Holdup::Resting => "elle se repose",
+            Holdup::Beside => "elle attend près du curseur avec Claude Code",
+        }
+    }
+
+    /// Son journal le dit-il, retenue longtemps ? Pas ce qui la retient longtemps en temps normal :
+    /// la musique (un morceau, une liste de lecture), son repos (jusqu'à une heure allongée,
+    /// `LIE_LONGEST`, et déjà dit : « repos : … »), près du curseur avec Claude Code (cinq minutes
+    /// au plus, `WAIT_LONGEST`, et déjà dit : « Claude Code attend : … »).
+    pub fn is_said(self) -> bool {
+        !matches!(self, Holdup::Held(Hold::Music) | Holdup::Resting | Holdup::Beside)
+    }
+}
+
+/// Ce que son journal doit dire pour qu'on sache ce qui la retient ([`Roamer::take_notes`]) : rien
+/// de sa vie n'en dépend, chaque note n'est rendue qu'une fois, et jamais dans le cas ordinaire.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Note {
+    /// Un appel de Claude Code gardé parce qu'elle n'était pas là (`Hold::Away` : elle apparaissait,
+    /// s'effaçait, était en chemin) est oublié sans avoir été servi (l'attente a pris fin, elle a été
+    /// cachée, envoyée ailleurs, sa vie décochée) ; `kept` : combien de secondes il a été gardé.
+    Unanswered { kept: f64 },
+    /// La même raison retient sa vie depuis [`HELD_LONG`], alors qu'elle serait partie : une fois
+    /// par épisode, et seulement si [`Holdup::is_said`].
+    HeldLong(Holdup),
+}
+
 /// Ce que l'app lui donne, au moment où elle en a besoin : la liste des fenêtres n'est lue que là.
 pub trait World {
     /// L'overlay, en ses pixels.
@@ -879,6 +942,59 @@ pub struct Roamer {
     venue: Venue,
     /// L'heure de sa dernière venue ([`COME_EVERY`]).
     came: Option<f64>,
+    /// Pour le journal seulement ([`Note`]) : rien de sa vie n'en dépend.
+    watch: Watch,
+}
+
+/// Ce que son journal doit savoir de ses pas ([`Note`]) : l'appel gardé faute d'être là, et ce qui
+/// la retient depuis quand. Rien de sa vie n'en dépend.
+#[derive(Clone, Debug, Default)]
+struct Watch {
+    /// L'appel (l'heure où il a été entendu, celle de `Roamer::call`) gardé parce qu'elle n'était
+    /// pas là, et depuis quand.
+    kept: Option<(f64, f64)>,
+    /// Ce qui la retient, depuis quand (en secondes, l'heure où elle serait partie), l'heure du
+    /// dernier pas, et si c'est déjà dit.
+    holding: Option<Holding>,
+    /// Ce qui reste à dire.
+    unanswered: Option<f64>,
+    held_long: Option<Holdup>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Holding {
+    why: Holdup,
+    since: f64,
+    last: f64,
+    said: bool,
+}
+
+impl Watch {
+    /// À l'instant `now`, `why` retient sa vie alors qu'elle serait partie à l'heure `next` (`None` :
+    /// rien ne la retient, ou elle ne serait pas partie).
+    fn hold(&mut self, why: Option<Holdup>, next: f64, now: f64) {
+        if now.is_nan() {
+            return;
+        }
+        let Some(why) = why else {
+            self.holding = None;
+            return;
+        };
+        match &mut self.holding {
+            Some(holding) if holding.why == why && now - holding.last <= STEP_GAP => {
+                holding.last = now;
+                if !holding.said && now - holding.since >= HELD_LONG {
+                    holding.said = true;
+                    if why.is_said() {
+                        self.held_long = Some(why);
+                    }
+                }
+            }
+            // une autre raison, ou un trou entre deux pas : elle recommence, à l'heure où elle
+            // serait partie (pas avant)
+            _ => self.holding = Some(Holding { why, since: next.max(now), last: now, said: false }),
+        }
+    }
 }
 
 /// Sa timidité (voir le module) : depuis quand le curseur est près d'elle, si elle le laisse
@@ -983,7 +1099,16 @@ impl Roamer {
             call: None,
             venue: Venue::Idle,
             came: None,
+            watch: Watch::default(),
         }
+    }
+
+    /// Ce que son journal doit dire depuis le dernier relevé ([`Note`]), rendu une seule fois. Rien
+    /// de sa vie n'en dépend.
+    pub fn take_notes(&mut self) -> Vec<Note> {
+        let unanswered = self.watch.unanswered.take().map(|kept| Note::Unanswered { kept });
+        let held = self.watch.held_long.take().map(Note::HeldLong);
+        unanswered.into_iter().chain(held).collect()
     }
 
     /// Retirée sans autre place où ressortir, attend-elle derrière son bord que le curseur
@@ -1042,6 +1167,9 @@ impl Roamer {
         // chemin vers lui, son trajet est oublié ; un appel arrivé pendant ce temps aussi
         self.calls.called = false;
         self.call = None;
+        // cachée, aucun pas : ce qui la retenait avant ne compte plus (un appel gardé et oublié
+        // ici se dit au pas suivant)
+        self.watch.holding = None;
         self.venue = match self.venue {
             Venue::Staying { .. } => Venue::Dismissed { until: now + WAIT_LONGEST },
             Venue::Dismissed { until } => Venue::Dismissed { until },
@@ -1097,6 +1225,8 @@ impl Roamer {
         if !self.calls.waiting {
             self.call = None;
         }
+        // pour le journal : l'heure où elle serait partie, avant que ce pas ne la recule
+        let next = self.roam.next;
         let mut events = self.decide(look, capri, world, busy, now, frame);
         if events.is_empty() && self.fidgets(look, capri, busy, now, frame) {
             events.push(Event::Fidgeted);
@@ -1110,7 +1240,50 @@ impl Roamer {
             Some(event) => events.push(event),
             None => {}
         }
+        self.notes(look, capri, busy, &events, next, now);
         events
+    }
+
+    /// Ce que son journal doit savoir de ce pas ([`Note`]), d'après ce que ce pas a laissé : rien n'y
+    /// est changé que pour le journal. Un appel gardé faute d'être là, qui n'attend plus sans avoir
+    /// eu de réponse à ce pas ; et ce qui la retient, si elle serait partie (`next` : l'heure de son
+    /// départ au début du pas ; tant que quelque chose la retient, il recule jusqu'à [`PATIENCE`]
+    /// devant elle, d'où la marge).
+    fn notes(&mut self, look: &Look, capri: &Capri, busy: Busy, events: &[Event], next: f64, now: f64) {
+        if let Some((call, kept)) = self.watch.kept
+            && self.call != Some(call)
+        {
+            self.watch.kept = None;
+            if !events.iter().any(|event| matches!(event, Event::Summoned(_))) {
+                self.watch.unanswered = Some(now - kept);
+            }
+        }
+        let why = if !self.enabled || now + PATIENCE < next {
+            None
+        } else if matches!(capri.stance(), Stance::Held { .. } | Stance::Thrown { .. }) {
+            Some(Holdup::Held(Hold::Carried))
+        } else if !look.is_here() {
+            Some(Holdup::Held(Hold::Away))
+        } else if self.walk.is_some() {
+            Some(Holdup::Held(Hold::Walking))
+        } else if busy.talking {
+            Some(Holdup::Held(Hold::Talking))
+        } else if look.is_grooving() {
+            Some(Holdup::Held(Hold::Music))
+        // son repos et son attente près du curseur la retiennent longtemps de toute façon : avant le
+        // curseur sur elle, qui n'y ajoute rien (posé sur elle allongée, il ne la retient pas)
+        } else if look.is_resting() {
+            Some(Holdup::Resting)
+        } else if self.venue.holds() {
+            Some(Holdup::Beside)
+        } else if look.gesture().is_some() {
+            Some(Holdup::Gesture)
+        } else if busy.hovered {
+            Some(Holdup::Hovered)
+        } else {
+            None
+        };
+        self.watch.hold(why, next, now);
     }
 
     /// Son repos, à ce pas (voir le module) : depuis quand elle est tranquille, et, si `act` (rien
@@ -1514,6 +1687,10 @@ impl Roamer {
         match hold {
             // en chemin, en train d'apparaître : un instant (cachée, ou pour une intro, non)
             Some(Hold::Away) if !look.is_hidden() && !look.is_performing() && !look.is_bowing_out() => {
+                // pour le journal : gardé faute d'être là, depuis maintenant (`Note::Unanswered`)
+                if self.watch.kept.is_none_or(|(call, _)| call != since) {
+                    self.watch.kept = Some((since, now));
+                }
                 return None;
             }
             Some(Hold::Music) | None => {}
@@ -5601,5 +5778,231 @@ mod tests {
         );
         assert!(answers(&events) == [Answer::Comes], "{events:?}");
         assert!(look.is_traveling() && look.rest() == Rest::Awake);
+    }
+
+    // --- ce que son journal dit de ce qui la retient (`Note`) ---
+
+    /// La boucle, comme `heard`, ses notes relevées à chaque pas (comme l'app) avec leur heure ;
+    /// `update` faux : son dessin n'avance pas (une présence qui ne finit pas, comme celle qu'on
+    /// soupçonne au lancement du 7 décembre 2026).
+    #[allow(clippy::too_many_arguments)]
+    fn noted(
+        roamer: &mut Roamer,
+        look: &mut Look,
+        capri: &mut Capri,
+        desk: &mut Desk,
+        busy: Busy,
+        calls: &dyn Fn(u64) -> Calls,
+        update: bool,
+        frames: std::ops::Range<u64>,
+    ) -> (Vec<(f64, Note)>, Vec<Event>) {
+        let (mut notes, mut events) = (Vec::new(), Vec::new());
+        for frame in frames {
+            capri.step(1.0 / 24.0, frame);
+            if update {
+                desk.recheck(capri, look.stature(), look.lurk_stature());
+                look.set_conversing(busy.talking);
+                look.update(capri, frame, false, false);
+            }
+            roamer.hear(calls(frame));
+            let now = frame as f64 / 24.0;
+            events.extend(roamer.step(look, capri, desk, busy, now, frame));
+            notes.extend(roamer.take_notes().into_iter().map(|note| (now, note)));
+        }
+        (notes, events)
+    }
+
+    /// Jamais d'appel.
+    fn silent(_: u64) -> Calls {
+        Calls::default()
+    }
+
+    #[test]
+    fn a_call_kept_while_she_is_not_there_is_noted_once_when_it_goes_unanswered() {
+        // son arrivée ne finit pas (son dessin n'avance plus) : l'appel est gardé sans réponse, puis
+        // oublié quand l'attente prend fin ; une note, une seule, avec le temps où il a été gardé
+        let (mut roamer, mut look, mut capri) = launched(4, true);
+        let mut desk = Desk { cursor: Some(FAR), ..world() };
+        assert!(!look.is_here() && !look.is_hidden());
+        let calls = waits(24, 24 * 90);
+        let (notes, events) =
+            noted(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), &calls, false, 1..24 * 130);
+        assert!(
+            answers(&events.iter().map(|event| (0, *event)).collect::<Vec<_>>()).is_empty(),
+            "{events:?}"
+        );
+        let unanswered: Vec<_> =
+            notes.iter().filter(|(_, note)| matches!(note, Note::Unanswered { .. })).collect();
+        assert_eq!(unanswered.len(), 1, "{notes:?}");
+        let (at, Note::Unanswered { kept }) = *unanswered[0] else { unreachable!() };
+        assert_eq!(at, 90.0, "dite quand l'attente prend fin");
+        // entendu à 1 s, gardé dès `WAITS_AT_LEAST` après
+        assert!((kept - (90.0 - 1.0 - summon::WAITS_AT_LEAST)).abs() < 0.05, "{kept}");
+        // sa vie aussi est retenue : dit une fois, une minute après l'heure où elle serait partie
+        let held: Vec<_> = notes.iter().filter(|(_, note)| matches!(note, Note::HeldLong(_))).collect();
+        assert_eq!(held.len(), 1, "{notes:?}");
+        let (at, note) = *held[0];
+        assert_eq!(note, Note::HeldLong(Holdup::Held(Hold::Away)));
+        assert!((FIRST.min + HELD_LONG..=FIRST.max + HELD_LONG + 0.05).contains(&at), "{at}");
+        assert!(roamer.take_notes().is_empty());
+
+        // le cas ordinaire : appelée en chemin, l'appel attend qu'elle soit là, puis elle vient ; rien
+        // de plus n'est noté
+        let (mut roamer, mut look, mut capri) = launched(4, true);
+        let mut desk = Desk { cursor: Some(FAR), ..world() };
+        run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), 1..24 * 5);
+        roamer.ask();
+        let calls = waits(24 * 5 + 1, 24 * 90);
+        let (notes, events) = noted(
+            &mut roamer,
+            &mut look,
+            &mut capri,
+            &mut desk,
+            Busy::default(),
+            &calls,
+            true,
+            24 * 5..24 * 95,
+        );
+        assert!(events.contains(&Event::Summoned(Answer::Comes)), "{events:?}");
+        assert!(notes.is_empty(), "{notes:?}");
+        // là, appelée : elle vient, et rien n'est noté ; l'attente finie sans elle (on se parlait),
+        // rien non plus : la réponse est déjà dite
+        for busy in [Busy::default(), Busy { talking: true, hovered: false, showing: false }] {
+            let (mut roamer, mut look, mut capri) = launched(4, true);
+            let mut desk = Desk { cursor: Some(FAR), ..world() };
+            run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), 1..24 * 5);
+            let calls = waits(24 * 5, 24 * 30);
+            let (notes, events) =
+                noted(&mut roamer, &mut look, &mut capri, &mut desk, busy, &calls, true, 24 * 5..24 * 35);
+            assert_eq!(events.iter().filter(|event| matches!(event, Event::Summoned(_))).count(), 1);
+            assert!(notes.iter().all(|(_, note)| !matches!(note, Note::Unanswered { .. })), "{notes:?}");
+        }
+    }
+
+    #[test]
+    fn her_life_held_a_minute_by_the_same_reason_is_noted_once_per_episode() {
+        // le curseur sur elle trois minutes dès son lancement : une note, une minute après l'heure où
+        // elle serait partie, et plus rien tant qu'il y reste
+        let (mut roamer, mut look, mut capri) = launched(4, true);
+        let mut desk = world();
+        let due = roamer.next();
+        let hovered = Busy { talking: false, hovered: true, showing: false };
+        let (notes, events) =
+            noted(&mut roamer, &mut look, &mut capri, &mut desk, hovered, &silent, true, 1..24 * 180);
+        assert!(events.is_empty(), "{events:?}");
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        let (at, note) = notes[0];
+        assert_eq!(note, Note::HeldLong(Holdup::Hovered));
+        assert!((due + HELD_LONG..due + HELD_LONG + 0.05).contains(&at), "{at} (due {due})");
+        // on se parle ensuite : une autre raison, un autre épisode
+        let talking = Busy { talking: true, hovered: false, showing: false };
+        let (notes, _) =
+            noted(&mut roamer, &mut look, &mut capri, &mut desk, talking, &silent, true, 24 * 180..24 * 300);
+        assert_eq!(
+            notes.iter().map(|(_, note)| *note).collect::<Vec<_>>(),
+            [Note::HeldLong(Holdup::Held(Hold::Talking))]
+        );
+        // retenue moins d'une minute : rien
+        let (mut roamer, mut look, mut capri) = launched(4, true);
+        let mut desk = world();
+        let first = (roamer.next() * 24.0).ceil() as u64;
+        let (notes, _) =
+            noted(&mut roamer, &mut look, &mut capri, &mut desk, hovered, &silent, true, 1..first + 24 * 50);
+        assert!(notes.is_empty(), "{notes:?}");
+        // sa vie ordinaire, une heure : ses gestes, ses trajets, son repos ; rien n'est noté
+        for seed in [1, 4, 9] {
+            let (mut roamer, mut look, mut capri) = launched(seed, true);
+            let mut desk = Desk { cursor: Some(FAR), ..world() };
+            let (notes, events) = noted(
+                &mut roamer,
+                &mut look,
+                &mut capri,
+                &mut desk,
+                Busy::default(),
+                &silent,
+                true,
+                1..24 * 3600,
+            );
+            assert!(events.iter().any(|event| matches!(event, Event::Leaves { .. })));
+            assert!(notes.is_empty(), "graine {seed} : {notes:?}");
+        }
+        // sa vie décochée : rien ne la retient, puisqu'elle ne part pas d'elle-même
+        let (mut roamer, mut look, mut capri) = launched(4, false);
+        let mut desk = world();
+        let (notes, _) =
+            noted(&mut roamer, &mut look, &mut capri, &mut desk, hovered, &silent, true, 1..24 * 180);
+        assert!(notes.is_empty(), "{notes:?}");
+    }
+
+    #[test]
+    fn the_cursor_on_her_while_she_rests_is_not_said_to_hold_her() {
+        // allongée sur son bord, son repos la retient de toute façon (jusqu'à une heure) : le curseur
+        // posé sur elle trois minutes ne la retient pas de plus, rien n'est noté
+        let (mut roamer, mut look, mut capri) = resting(4, true, false);
+        let mut desk = long_desk();
+        let never = |_: f64| false;
+        let quiet = Busy::default();
+        let events =
+            lived(&mut roamer, &mut look, &mut capri, &mut desk, quiet, false, 1..24 * 1500, 4, &never);
+        let lay = first(&events, 0.0, |event| *event == Event::LiesDown).expect("elle s'allonge");
+        assert!(roamer.take_notes().is_empty());
+        assert!(lay < 1500.0 - 60.0 && look.is_resting(), "allongée ou endormie, depuis plus d'une minute");
+        let from = 24 * 1500;
+        let hovered = Busy { talking: false, hovered: true, showing: false };
+        lived(
+            &mut roamer,
+            &mut look,
+            &mut capri,
+            &mut desk,
+            hovered,
+            false,
+            from..from + 24 * 180,
+            4,
+            &never,
+        );
+        assert!(look.is_resting(), "elle se repose encore");
+        assert_eq!(roamer.take_notes(), []);
+    }
+
+    #[test]
+    fn what_holds_her_long_starts_again_after_a_gap_and_long_ordinary_reasons_are_not_said() {
+        let hovered = Some(Holdup::Hovered);
+        // un pas toutes les secondes, mais un trou de trois secondes au milieu : elle recommence
+        let mut watch = Watch::default();
+        for second in (0..40).chain(43..110) {
+            watch.hold(hovered, 0.0, second as f64);
+            assert_eq!(watch.held_long.is_some(), second >= 103, "{second}");
+        }
+        // elle ne serait partie qu'à 30 s : compté depuis
+        let mut watch = Watch::default();
+        for second in 0..90 {
+            watch.hold(hovered, 30.0, second as f64);
+            assert_eq!(watch.held_long.is_some(), second >= 90, "{second}");
+        }
+        // la musique, son repos, près du curseur : longs en temps normal, jamais dits
+        for why in [Holdup::Held(Hold::Music), Holdup::Resting, Holdup::Beside] {
+            let mut watch = Watch::default();
+            for second in 0..600 {
+                watch.hold(Some(why), 0.0, second as f64);
+            }
+            assert!(!why.is_said() && watch.held_long.is_none(), "{why:?}");
+        }
+        // les autres, si ; chacun avec ses mots
+        for why in [
+            Holdup::Held(Hold::Carried),
+            Holdup::Held(Hold::Away),
+            Holdup::Held(Hold::Talking),
+            Holdup::Held(Hold::Walking),
+            Holdup::Gesture,
+            Holdup::Hovered,
+        ] {
+            assert!(why.is_said() && !why.describe().is_empty(), "{why:?}");
+        }
+        // un instant qui n'est pas un nombre ne change rien
+        let mut watch = Watch::default();
+        watch.hold(hovered, 0.0, 0.0);
+        watch.hold(hovered, 0.0, f64::NAN);
+        watch.hold(hovered, 0.0, 61.0);
+        assert!(watch.held_long.is_none(), "trou de 61 s : recommencée");
     }
 }

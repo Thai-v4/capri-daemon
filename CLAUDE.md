@@ -159,9 +159,19 @@ elle encaisse » ; une question posée par `AskUserQuestion`, et « Claude Code 
 vient près du curseur » deux secondes après ; ce qui se voit n'a pas été décrit par
 l'utilisateur. **Pas expliqué** : au lancement précédent (dix minutes, même app), elle n'a
 réagi à aucun des deux ni changé de place d'elle-même, alors que le hook remettait les
-événements et que son bandeau les montrait ; relancée, tout marchait, entrée « tombe du
-ciel » comprise. Depuis, son journal dit ce qu'elle répond à chaque appel, qu'elle vienne ou
-non. Mémoire relevée ce
+événements et que son bandeau les montrait ; relancée, tout marchait. Corrigé le 8 décembre
+2026 : c'est ce lancement-là qui a joué l'entrée « tombe du ciel », jusqu'au bout d'après son
+journal, et le suivant « se rassemble ». Son journal exclut une intro restée ouverte, une
+répétition et sa case « Vivre sa vie » décochée, et une caresse vers la fin, qui l'a fait
+sourire, prouve qu'elle était alors là, debout, libre, sans bonjour en attente ; la cause reste
+inconnue (deux pistes : « on se parle » resté vrai, ou une apparition qui ne finissait pas,
+pendant laquelle un appel était gardé sans rien écrire). Depuis, son journal dit ce qu'elle
+répond à chaque appel, qu'elle vienne ou non ; depuis le 8 décembre, aussi un appel resté sans
+réponse faute d'être là, une commande ratée qu'elle n'encaisse pas et pourquoi (une fois par
+raison, rien quand elle est cachée), et sa vie retenue une minute par la même raison (écrit et
+testé sans écran ; le 9 décembre, l'essai `claude_l_appelle` est passé dans la vraie app, où
+elle encaisse et répond à l'appel comme avant ; aucune de ces trois lignes n'y a été vue).
+Mémoire relevée ce
 jour-là : 353 Mo d'empreinte au repos, 663 Mo en pointe ; la version installée d'avant
 (lots jusqu'au 9) : 315 Mo et 520 Mo ; les 38 Mo de plus au repos sont ceux du lot 10.
 Le même jour, la caresse corrigée (elle ne compte plus que le mouvement de la main : le
@@ -785,7 +795,27 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   près du curseur », « … elle est déjà près du curseur, elle y reste », et, depuis le 7
   décembre 2026, ses autres réponses aussi, pour qu'on sache ce qui la retient : « … on se
   parle », « … pas de place à côté du curseur » ; « … attend depuis cinq minutes : elle
-  reprend sa vie » ; tout au niveau `info`), rien de l'événement. Quand elle guette, `figure` traduit sa
+  reprend sa vie » ; et, depuis le 8 décembre 2026, un appel gardé faute d'être là, puis oublié
+  sans réponse, une ligne par appel : « Claude Code attendait : l'appel est resté sans réponse,
+  gardé … s parce qu'elle n'était pas là … » ; tout au niveau `info`), rien de l'événement. Et
+  sa vie retenue par la même raison, sans interruption, depuis `roam::HELD_LONG` (une minute)
+  alors qu'elle serait partie, une ligne par épisode (« sa vie est retenue depuis 60 s : … », où,
+  faute d'être là, l'état exact à cet instant, `Look::absence` ;
+  pas pour la musique, son repos ni son attente près du curseur, longs en temps normal et déjà
+  dits, ni pour le curseur sur elle pendant l'un d'eux ; cachée, aucun pas) : `roam::Note`,
+  relevées par `Roamer::take_notes`. Une commande ratée qu'elle n'encaisse pas le dit aussi,
+  avec la raison prise dans les états de son dessin (`Look::unjolted` ; « une commande a
+  échoué : elle n'encaisse pas (…) », par `claude::react`, ou par `BannerView::listen_only`
+  quand elle n'est pas là : un seul état, `Look::absence`, « elle apparaît », « elle est en
+  chemin », « elle s'efface pour une intro », « une intro se joue », le film du lancement
+  compris, que l'app lui dit ; **rien quand elle est cachée**, un état ordinaire qui peut durer
+  des heures ; **ni pour « elle vient d'en encaisser une »**, le cas ordinaire, que la ligne
+  « elle encaisse » moins de dix secondes plus haut dit déjà ; **et une raison de refus ne
+  s'écrit que si elle diffère de la dernière écrite** : Claude Code compte comme erreur une
+  commande qui sort en erreur sans gravité, et le journal est borné. Une seule mémoire,
+  `claude::Refusals`, tenue par `BannerView` et partagée par `react` et `listen_only` ; quand
+  elle encaisse, elle est remise à zéro, et la même raison se réécrit à la fois suivante).
+  Quand elle guette, `figure` traduit sa
   pose penchée en calques inclinés et coupés, `perch_view` suit son côté (`Watch::flank`), et le
   journal ne dit que le côté, gauche ou droit, et des nombres. `roam_setup` lit et écrit `roam.json`
   (la case « Vivre sa vie » de son menu, cochée par défaut ; la ligne « Changer de place » la

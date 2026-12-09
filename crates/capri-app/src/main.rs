@@ -373,7 +373,7 @@ impl ApplicationHandler for App {
         self.handle_overlay(event_loop);
         if let Some(r) = self.running.as_mut() {
             if r.figure.look.is_gone() {
-                r.banner.listen_only(&r.figure.look);
+                r.banner.listen_only(&r.figure.look, r.intro.is_some());
                 r.music.tick(Instant::now(), false); // cachée, elle ne se balance pas
                 // cachée, ses planches de repos sont lâchées comme ailleurs, une minute après
                 r.figure.sync_rests(&mut r.renderer, Instant::now());
@@ -1585,7 +1585,7 @@ impl Running {
         // en train de s'effacer, comme cachée, ou pendant une intro qu'elle joue : elle suit Claude
         // Code sans rien dire ; en train d'apparaître, ce qui attend son tour attend encore
         if self.figure.look.is_away() || self.intro.is_some() {
-            self.banner.listen_only(&self.figure.look);
+            self.banner.listen_only(&self.figure.look, self.intro.is_some());
         } else {
             let look = &self.figure.look;
             let (here, still) = (look.is_here(), look.gesture().is_none());
@@ -1619,8 +1619,14 @@ impl Running {
         self.caress(seconds);
         // Claude Code : une commande a échoué, elle encaisse ; il a fini son tour, elle sourit ; il
         // attend une réponse, endormie, elle se réveille (`claude::react`), et sa vie la fait venir
-        let calls =
-            claude::react(self.banner.take_signals(), &mut self.figure.look, &mut self.capri, self.frame);
+        let signals = self.banner.take_signals();
+        let calls = claude::react(
+            signals,
+            &mut self.figure.look,
+            &mut self.capri,
+            self.frame,
+            self.banner.refusals(),
+        );
         // sa vie : elle part d'elle-même ailleurs, ou y apparaît, effacée d'ici ; elle se repose ;
         // Claude Code attend, elle vient près du curseur
         self.roam_step(seconds, calls);
@@ -1672,7 +1678,7 @@ impl Running {
     /// là : rien au-dessus de sa tête (son bandeau suit Claude Code sans rien dessiner), ni sa
     /// fenêtre suivie, ni sa vie, ni la musique.
     fn intro_tick(&mut self, now: Instant) {
-        self.banner.listen_only(&self.figure.look);
+        self.banner.listen_only(&self.figure.look, self.intro.is_some());
         self.music.tick(now, false);
         let frame = self.frame;
         let Some(view) = self.intro.as_mut().and_then(|showing| showing.film.as_mut()) else { return };

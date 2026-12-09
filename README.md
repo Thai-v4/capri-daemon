@@ -2823,8 +2823,14 @@ chaque approche : après deux dérobades, elle se laisse approcher trois minutes
 Les deux réactions à Claude Code ont été vues le même jour dans une vraie session, par son
 journal : une commande ratée (« elle encaisse »), et une question de Claude Code (« elle vient
 près du curseur », deux secondes après). Une fois, pendant dix minutes, elle n'a réagi à rien
-et n'a pas bougé d'elle-même ; relancée, tout marchait. La cause n'est pas trouvée ; son journal
-dit maintenant ce qui la retient quand Claude Code l'appelle. Les
+et n'a pas bougé d'elle-même ; relancée, tout marchait. La cause n'est pas trouvée (relu le 8
+décembre 2026 : son intro, « tombe du ciel », s'était jouée jusqu'au bout, et une caresse vers la
+fin l'a fait sourire, libre, sans bonjour en attente) ; son journal dit maintenant ce qui la
+retient quand Claude Code l'appelle, un appel resté sans réponse faute d'être là, une commande
+ratée qu'elle n'encaisse pas et pourquoi (une fois par raison, rien quand elle est cachée), et
+sa vie retenue une minute par la même raison, dite avec l'état exact où elle en est (écrit et
+testé sans écran ; le 9 décembre, l'essai `claude_l_appelle` est passé dans la vraie app, sans
+qu'aucune de ces trois lignes n'y soit vue). Les
 listes qui suivent restent à dérouler point par point.
 
 **Ses deux côtés : à regarder à la main** (écrit et testé sans écran le 2 décembre 2026 ; vu le

@@ -264,6 +264,82 @@ pub const CARESS_EVERY: u64 = 20 * 24;
 /// qu'on voie qu'elle savoure, pas assez pour qu'on la croie endormie.
 pub const EYES_SHUT: u32 = 24;
 
+/// Pourquoi le glitch d'une erreur ne passe pas sur elle ([`Look::unjolted`]) : des états de son
+/// dessin, pour le journal, rien de l'erreur.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unjolted {
+    /// Son bonjour attend d'être dit.
+    Greeting,
+    /// Elle en a encaissé une il y a moins de [`JOLT_EVERY`].
+    TooSoon,
+    /// Le glitch d'une erreur est à force nulle.
+    Off,
+    /// Elle n'est pas là ([`Look::absence`] : où elle en est).
+    Away(Absence),
+    /// On la tient, ou elle vole, ou elle tombe.
+    Carried,
+    /// On se parle.
+    Talking,
+    /// Un autre geste est en cours.
+    Gesture,
+    /// Elle marche.
+    Walking,
+    /// Elle dort, ou se réveille.
+    Asleep,
+    /// Là, mais dans aucune de ses poses : en glissade, ou en train de se poser sur son bord ou de
+    /// le quitter.
+    Unposed,
+}
+
+impl Unjolted {
+    /// Pour le journal.
+    pub fn describe(self) -> &'static str {
+        match self {
+            Unjolted::Greeting => "son bonjour attend d'être dit",
+            Unjolted::TooSoon => "elle vient d'en encaisser une",
+            Unjolted::Off => "son glitch est à force nulle",
+            Unjolted::Away(absence) => absence.describe(),
+            Unjolted::Carried => "on la tient, ou elle vole",
+            Unjolted::Talking => "on se parle",
+            Unjolted::Gesture => "un autre geste est en cours",
+            Unjolted::Walking => "elle marche",
+            Unjolted::Asleep => "elle dort",
+            Unjolted::Unposed => {
+                "elle n'est dans aucune de ses poses : en glissade, ou sur son bord en train d'arriver ou de partir"
+            }
+        }
+    }
+}
+
+/// Où elle en est quand elle n'est pas là ([`Look::absence`]), pour le journal : un seul état.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Absence {
+    /// Elle apparaît (là où elle est arrivée, ou en sortant de derrière son bord).
+    Appearing,
+    /// En chemin vers une autre place ([`Look::is_traveling`]) : elle s'efface pour y aller, ou elle
+    /// est effacée et attend d'être déplacée.
+    Traveling,
+    /// Elle s'efface pour une intro (« Voir une intro »).
+    Vanishing,
+    /// Une intro se joue : elle en joue l'entrée, ou, effacée pour elle, l'attend.
+    Intro,
+    /// Cachée : elle s'efface parce qu'on la cache, ou elle est partie ([`Look::is_hidden`]).
+    Hidden,
+}
+
+impl Absence {
+    /// Pour le journal.
+    pub fn describe(self) -> &'static str {
+        match self {
+            Absence::Appearing => "elle apparaît",
+            Absence::Traveling => "elle est en chemin",
+            Absence::Vanishing => "elle s'efface pour une intro",
+            Absence::Intro => "une intro se joue",
+            Absence::Hidden => "elle est cachée",
+        }
+    }
+}
+
 /// Un geste : une suite jouée une fois par-dessus sa boucle (voir le module).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Gesture {
@@ -1553,6 +1629,19 @@ impl Look {
         self.presence == Presence::Here
     }
 
+    /// Où elle en est quand elle n'est pas là, en un seul état ; `None` exactement quand elle est
+    /// là ([`Look::is_here`]). Pour le journal : rien n'en dépend.
+    pub fn absence(&self) -> Option<Absence> {
+        Some(match self.presence {
+            Presence::Here => return None,
+            Presence::Appearing(_) => Absence::Appearing,
+            Presence::Vanishing(_, Exit::Hidden) | Presence::Gone(_, Exit::Hidden) => Absence::Hidden,
+            Presence::Vanishing(_, Exit::Trip(_)) | Presence::Gone(_, Exit::Trip(_)) => Absence::Traveling,
+            Presence::Vanishing(_, Exit::Encore) => Absence::Vanishing,
+            Presence::Gone(_, Exit::Encore) | Presence::Entering(_) => Absence::Intro,
+        })
+    }
+
     /// S'efface-t-elle, ou est-elle partie, cachée ou en chemin ? Ce qu'elle dit attend son
     /// retour, et rien ne l'attrape.
     pub fn is_away(&self) -> bool {
@@ -2726,6 +2815,38 @@ impl Look {
             self.jolted = Some(frame);
         }
         jolted
+    }
+
+    /// Pourquoi [`Look::jolt`] refuserait, à l'image `frame`, d'après les seuls états de son dessin :
+    /// `None` exactement quand il jouerait. Rien n'est changé : c'est pour le journal (une commande
+    /// a échoué et elle n'encaisse pas). Les conditions sont celles de `jolt` et de `begin`, dans un
+    /// ordre choisi pour dire la plus parlante d'abord ; un essai vérifie qu'elles ne s'écartent pas.
+    pub fn unjolted(&self, capri: &Capri, frame: u64) -> Option<Unjolted> {
+        let why = if self.greeting_due {
+            Unjolted::Greeting
+        } else if self.jolted.is_some_and(|at| frame < at.saturating_add(JOLT_EVERY)) {
+            Unjolted::TooSoon
+        } else if !self.can(Gesture::Jolt) {
+            Unjolted::Off
+        } else if let Some(absence) = self.absence() {
+            // exactement quand elle n'est pas là (`is_here` faux)
+            Unjolted::Away(absence)
+        } else if carried(capri) {
+            Unjolted::Carried
+        } else if self.talking || self.conversing {
+            Unjolted::Talking
+        } else if self.act.is_some() {
+            Unjolted::Gesture
+        } else if capri.is_walking() {
+            Unjolted::Walking
+        } else if self.awake(capri) {
+            return None;
+        } else if !matches!(self.repose, Repose::Awake | Repose::Lying { .. }) {
+            Unjolted::Asleep
+        } else {
+            Unjolted::Unposed
+        };
+        Some(why)
     }
 
     /// Assise et libre, sans musique, son bonjour dit s'il y en avait un : un éclat, à l'image
@@ -6946,6 +7067,148 @@ mod tests {
         for strength in [-1.0, f32::NAN] {
             look.set_jolt_strength(strength);
             assert!(!look.jolt(&mut c, 100));
+        }
+    }
+
+    /// Ce que le journal dit d'une erreur qui ne la fait pas encaisser (`Look::unjolted`) : la raison
+    /// attendue dans chaque cas où `jolt` refuse, et rien exactement quand il joue (essayé à la
+    /// suite, sur le même état : `unjolted` ne change rien).
+    #[test]
+    fn why_an_error_does_not_jolt_her_is_said_and_agrees_with_jolt() {
+        fn check(look: &mut Look, c: &mut Capri, frame: u64, expected: Option<Unjolted>) {
+            let said = look.unjolted(c, frame);
+            assert_eq!(said, expected, "image {frame}");
+            assert_eq!(look.unjolted(c, frame), said, "rien n'a changé");
+            assert_eq!(look.jolt(c, frame), expected.is_none(), "image {frame} : {expected:?}");
+        }
+        let here = || {
+            let mut look = moving();
+            let mut c = capri(&look);
+            entered(&mut look, &mut c, 100);
+            (look, c)
+        };
+        // là, libre : elle encaisse, puis c'est trop tôt
+        let (mut look, mut c) = here();
+        check(&mut look, &mut c, 100, None);
+        at(&mut look, &mut c, 100 + Gesture::Jolt.frames(), false, false);
+        check(&mut look, &mut c, 100 + JOLT_EVERY - 1, Some(Unjolted::TooSoon));
+        // son bonjour attend
+        let (mut look, mut c) = here();
+        look.set_greeting_due(true);
+        check(&mut look, &mut c, 100, Some(Unjolted::Greeting));
+        // à force nulle
+        let (mut look, mut c) = here();
+        look.set_jolt_strength(0.0);
+        check(&mut look, &mut c, 100, Some(Unjolted::Off));
+        // en train de s'effacer, puis cachée
+        let (mut look, mut c) = here();
+        look.vanish(&mut c, 100);
+        check(&mut look, &mut c, 100, Some(Unjolted::Away(Absence::Hidden)));
+        at(&mut look, &mut c, 200, false, false);
+        assert!(look.is_gone());
+        check(&mut look, &mut c, 200, Some(Unjolted::Away(Absence::Hidden)));
+        // en chemin, jusqu'à ce qu'elle soit là
+        let (mut look, mut c) = here();
+        assert!(look.travel(&mut c, 100, Way::Glitch));
+        let mut frame = 100;
+        while !look.is_between() {
+            check(&mut look, &mut c, frame, Some(Unjolted::Away(Absence::Traveling)));
+            frame += 1;
+            at(&mut look, &mut c, frame, false, false);
+        }
+        check(&mut look, &mut c, frame, Some(Unjolted::Away(Absence::Traveling)));
+        c.set_at(c.feet() - Vec2::new(300.0, 0.0));
+        look.arrive(&mut c, frame);
+        while !look.is_here() {
+            check(&mut look, &mut c, frame, Some(Unjolted::Away(Absence::Appearing)));
+            frame += 1;
+            at(&mut look, &mut c, frame, false, false);
+        }
+        check(&mut look, &mut c, frame, None);
+        // tenue
+        let (mut look, mut c) = here();
+        hold(&mut look, &mut c, 100);
+        check(&mut look, &mut c, 100, Some(Unjolted::Carried));
+        // on se parle, elle parle
+        let (mut look, mut c) = here();
+        look.set_conversing(true);
+        check(&mut look, &mut c, 100, Some(Unjolted::Talking));
+        look.set_conversing(false);
+        at(&mut look, &mut c, 101, true, false);
+        check(&mut look, &mut c, 101, Some(Unjolted::Talking));
+        // un autre geste
+        let (mut look, mut c) = here();
+        assert_eq!(look.poke(&mut c, 100), Some(Gesture::Grin));
+        check(&mut look, &mut c, 101, Some(Unjolted::Gesture));
+        // en marche
+        let (mut look, mut c) = here();
+        let to = c.feet().x - 300.0;
+        assert!(look.walk(&mut c, 100, to));
+        check(&mut look, &mut c, 100, Some(Unjolted::Walking));
+        // guettant, en train de glisser hors de son bord (pas encore là), puis sortie
+        let mut look = dressed(true, true);
+        let mut c = capri(&look);
+        let mut frame = to_a_side(&mut look, &mut c, Side::Right);
+        while !look.is_here() {
+            check(&mut look, &mut c, frame, Some(Unjolted::Away(Absence::Appearing)));
+            frame += 1;
+            glide(&mut look, &mut c, frame);
+        }
+        check(&mut look, &mut c, frame, None);
+        // endormie, allongée ou debout, et en train de se réveiller
+        let (mut look, mut c, frame) = lying();
+        assert!(look.doze(&mut c, frame));
+        at(&mut look, &mut c, frame + 2, false, false);
+        check(&mut look, &mut c, frame + 2, Some(Unjolted::Asleep));
+        let mut look = moving();
+        look.offer(Wants { lying: false, sleeping: true });
+        look.dress_sleeping(Some(nap_masks()));
+        let mut c = capri(&look);
+        entered(&mut look, &mut c, 100);
+        assert!(look.doze(&mut c, 100));
+        at(&mut look, &mut c, 102, false, false);
+        check(&mut look, &mut c, 102, Some(Unjolted::Asleep));
+        assert!(look.rouse(&mut c, 103));
+        check(&mut look, &mut c, 104, Some(Unjolted::Asleep));
+        // pendant une intro qu'elle joue
+        let mut look = moving();
+        let mut c = capri(&look);
+        c.step(0.0, 0);
+        assert!(look.perform(&mut c, Act::Fall, 0));
+        assert_eq!(look.unjolted(&c, 0), Some(Unjolted::Away(Absence::Intro)));
+        assert!(!look.jolt(&mut c, 0));
+        // « Voir une intro » : elle s'efface pour elle, puis l'attend effacée
+        let (mut look, mut c) = here();
+        assert_eq!(look.bow_out(&mut c, 100), Ok(()));
+        let mut frame = 100;
+        while !look.is_offstage() {
+            check(&mut look, &mut c, frame, Some(Unjolted::Away(Absence::Vanishing)));
+            frame += 1;
+            at(&mut look, &mut c, frame, false, false);
+        }
+        check(&mut look, &mut c, frame, Some(Unjolted::Away(Absence::Intro)));
+        // un seul état pour chaque façon de ne pas être là, et aucun quand elle est là
+        let (look, _) = here();
+        assert_eq!(look.absence(), None);
+        // chaque raison a ses mots, sans rien de l'erreur
+        for why in [
+            Unjolted::Greeting,
+            Unjolted::TooSoon,
+            Unjolted::Off,
+            Unjolted::Away(Absence::Appearing),
+            Unjolted::Away(Absence::Traveling),
+            Unjolted::Away(Absence::Vanishing),
+            Unjolted::Away(Absence::Intro),
+            Unjolted::Away(Absence::Hidden),
+            Unjolted::Carried,
+            Unjolted::Talking,
+            Unjolted::Gesture,
+            Unjolted::Walking,
+            Unjolted::Asleep,
+            Unjolted::Unposed,
+        ] {
+            // dans la ligne « elle n'encaisse pas (…) » : pas de parenthèses en plus
+            assert!(!why.describe().is_empty() && !why.describe().contains(['(', ')']), "{why:?}");
         }
     }
 

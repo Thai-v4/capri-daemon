@@ -27,7 +27,7 @@ use capri_claude::mirror::Waiting;
 use capri_claude::protocol::{Event, MAX_LINE_BYTES, Said};
 use capri_claude::{Headline, Message, Tracker};
 use capri_core::Capri;
-use capri_core::look::Look;
+use capri_core::look::{Absence, Look, Unjolted};
 use capri_core::summon::Calls;
 use capri_ipc::{Endpoint, IpcError, Listener};
 
@@ -53,9 +53,18 @@ pub struct Signals {
 /// Claude Code attend une réponse, endormie, elle se réveille (`Look::stir`). Chacun seulement si
 /// elle le peut, et le journal le dit. Rend ce que sa vie doit en savoir pour venir près du curseur
 /// (`capri_core::roam::Roamer::hear`).
-pub fn react(signals: Signals, look: &mut Look, capri: &mut Capri, frame: u64) -> Calls {
-    if signals.failed && look.jolt(capri, frame) {
-        log::info!("une commande a échoué : elle encaisse");
+pub fn react(
+    signals: Signals,
+    look: &mut Look,
+    capri: &mut Capri,
+    frame: u64,
+    refusals: &mut Refusals,
+) -> Calls {
+    if signals.failed
+        // hors de la macro : elle n'évalue ses arguments que si le niveau est écrit
+        && let Some(line) = failed(look, capri, frame, refusals)
+    {
+        log::info!("{line}");
     }
     if signals.turn_end && look.cheer(capri, frame) {
         log::debug!("Claude Code a fini son tour : elle sourit");
@@ -64,6 +73,83 @@ pub fn react(signals: Signals, look: &mut Look, capri: &mut Capri, frame: u64) -
         log::debug!("Claude Code attend une réponse : elle se réveille");
     }
     Calls { called: signals.called, waiting: signals.waiting }
+}
+
+/// Une commande a échoué, à l'image `frame` : elle encaisse si elle le peut (`Look::jolt`) ; rend la
+/// ligne du journal : « elle encaisse », ou pourquoi elle n'encaisse pas, une fois par raison
+/// (voir [`Refusals`] ; rien si elle est cachée).
+pub(crate) fn failed(
+    look: &mut Look,
+    capri: &mut Capri,
+    frame: u64,
+    refusals: &mut Refusals,
+) -> Option<String> {
+    // pourquoi elle n'encaisserait pas, sur ce qu'elle est avant : rien n'est changé
+    let why = look.unjolted(capri, frame);
+    if look.jolt(capri, frame) {
+        refusals.took();
+        Some("une commande a échoué : elle encaisse".to_owned())
+    } else {
+        refusals.line(why)
+    }
+}
+
+/// La dernière raison de refus écrite au journal : Claude Code compte comme erreur une commande qui
+/// sort en erreur sans gravité, une session chargée en produit des centaines par heure, et le
+/// journal est borné. Une raison de refus ne s'écrit donc que si elle diffère de la dernière
+/// écrite ; quand elle encaisse, la mémoire est remise à zéro. Une seule mémoire pour [`react`] et
+/// `BannerView::listen_only`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Refusals {
+    /// `None` : rien d'écrit depuis qu'elle a encaissé (ou depuis le lancement) ; `Some(raison)`,
+    /// où la raison est celle de `Look::unjolted`, `None` si inconnue.
+    last: Option<Option<Unjolted>>,
+}
+
+impl Refusals {
+    /// La ligne à écrire pour ce refus, s'il y en a une, et la mémoire mise à jour. Jamais rien
+    /// pour [`unjolted_line`] qui se tait (cachée, « elle vient d'en encaisser une »), et ceux-là
+    /// ne touchent pas à la mémoire.
+    pub fn line(&mut self, why: Option<Unjolted>) -> Option<String> {
+        let line = unjolted_line(why)?;
+        if self.last == Some(why) {
+            return None;
+        }
+        self.last = Some(why);
+        Some(line)
+    }
+
+    /// Elle vient d'encaisser : la même raison se réécrira à la fois suivante.
+    pub fn took(&mut self) {
+        self.last = None;
+    }
+}
+
+/// La ligne du journal d'une commande qui a échoué sans qu'elle encaisse, avec ce qui l'en a
+/// empêchée (`Look::unjolted` : des états de son dessin, rien de l'erreur), de la même forme que
+/// « une commande a échoué : elle encaisse ». Rien si elle est cachée (c'est voulu : l'utilisateur
+/// peut la masquer des heures pendant que Claude Code travaille), ni pour `Unjolted::TooSoon` (le
+/// cas ordinaire : la ligne « elle encaisse » de moins de dix secondes plus haut le dit déjà).
+/// Les raisons ne s'écrivent qu'au changement : voir [`Refusals`].
+pub fn unjolted_line(why: Option<Unjolted>) -> Option<String> {
+    if matches!(why, Some(Unjolted::Away(Absence::Hidden) | Unjolted::TooSoon)) {
+        return None;
+    }
+    let why = why.map_or("raison inconnue", Unjolted::describe);
+    Some(format!("une commande a échoué : elle n'encaisse pas ({why})"))
+}
+
+/// Une commande a échoué pendant qu'elle n'est pas là pour y réagir, et `BannerView::listen_only`
+/// l'oublie : la raison, où elle en est, un seul état (`Look::absence`), à écrire par
+/// [`Refusals::line`] ; cachée, [`unjolted_line`] se tait. `intro` : une intro se joue (pendant le
+/// film du lancement, son dessin, pas encore entré en scène, se croit là : seule l'app sait que le
+/// film se joue).
+pub fn forgotten_why(look: &Look, intro: bool) -> Option<Unjolted> {
+    match look.absence() {
+        Some(absence) => Some(Unjolted::Away(absence)),
+        None if intro => Some(Unjolted::Away(Absence::Intro)),
+        None => None,
+    }
 }
 
 pub struct Feed {
@@ -210,10 +296,11 @@ impl Feed {
     /// Oublie ce que Claude Code a fait depuis le dernier relevé, sans l'avoir relevé (elle n'est pas
     /// là pour y réagir) : sa fin de tour, une commande qui a échoué, et son appel à l'utilisateur,
     /// sauf `keep_call` (elle est en chemin, et l'appel l'attendra là-bas).
-    pub fn forget_signals(&mut self, keep_call: bool) {
+    /// Rend `true` si une commande qui avait échoué est ainsi oubliée (pour le journal).
+    pub fn forget_signals(&mut self, keep_call: bool) -> bool {
         self.turn_end = false;
-        self.failed = false;
         self.awaits &= keep_call;
+        std::mem::take(&mut self.failed)
     }
 
     /// Oublie la ligne qui attendait : on a fait taire Capri (depuis son menu).
@@ -396,37 +483,39 @@ mod tests {
     fn what_claude_code_did_makes_her_jolt_grin_or_wake_and_tells_her_life_whether_it_waits() {
         use capri_core::look::{Gesture, Rest};
         // rien : rien ne se joue, et sa vie n'apprend rien
+        let mut r = Refusals::default();
         let (mut look, mut c) = her();
-        assert_eq!(react(Signals::default(), &mut look, &mut c, 100), Calls::default());
+        assert_eq!(react(Signals::default(), &mut look, &mut c, 100, &mut r), Calls::default());
         assert_eq!(look.gesture(), None);
         // une commande qui échoue : elle encaisse
         let failed = Signals { failed: true, ..Signals::default() };
-        assert_eq!(react(failed, &mut look, &mut c, 100), Calls::default());
+        assert_eq!(react(failed, &mut look, &mut c, 100, &mut r), Calls::default());
         assert_eq!(look.gesture(), Some(Gesture::Jolt));
         // sa fin de tour : elle sourit
         let (mut look, mut c) = her();
-        react(Signals { turn_end: true, ..Signals::default() }, &mut look, &mut c, 100);
+        react(Signals { turn_end: true, ..Signals::default() }, &mut look, &mut c, 100, &mut r);
         assert_eq!(look.gesture(), Some(Gesture::Grin));
         // une erreur et la fin du tour ensemble : elle encaisse d'abord, un geste à la fois
         let (mut look, mut c) = her();
-        react(Signals { turn_end: true, failed: true, ..Signals::default() }, &mut look, &mut c, 100);
+        react(Signals { turn_end: true, failed: true, ..Signals::default() }, &mut look, &mut c, 100, &mut r);
         assert_eq!(look.gesture(), Some(Gesture::Jolt));
         // Claude Code l'appelle et attend : sa vie le sait, et l'appel une fois
         let (mut look, mut c) = her();
         let called = Signals { called: true, waiting: true, ..Signals::default() };
-        assert_eq!(react(called, &mut look, &mut c, 100), Calls { called: true, waiting: true });
+        assert_eq!(react(called, &mut look, &mut c, 100, &mut r), Calls { called: true, waiting: true });
         let waiting = Signals { waiting: true, ..Signals::default() };
-        assert_eq!(react(waiting, &mut look, &mut c, 101), Calls { called: false, waiting: true });
+        assert_eq!(react(waiting, &mut look, &mut c, 101, &mut r), Calls { called: false, waiting: true });
         // endormie debout : l'appel la réveille ; une erreur, non (ni le glitch, ni le réveil)
         let (mut look, mut c) = her();
         assert!(look.doze(&mut c, 100));
-        react(failed, &mut look, &mut c, 101);
+        react(failed, &mut look, &mut c, 101, &mut r);
         assert_eq!((look.rest(), look.gesture()), (Rest::Asleep { lying: false }, None));
         react(
             Signals { called: true, failed: true, waiting: true, ..Signals::default() },
             &mut look,
             &mut c,
             102,
+            &mut r,
         );
         assert_eq!(
             (look.rest(), look.gesture()),

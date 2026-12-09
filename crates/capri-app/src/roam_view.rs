@@ -38,7 +38,7 @@ use capri_core::look::Look;
 #[cfg(test)]
 use capri_core::look::Way;
 use capri_core::perch::{Lurk, LurkStature, Seen, Stature, Support};
-use capri_core::roam::{Busy, Choice, Event, Hold, Roamer, World};
+use capri_core::roam::{Busy, Choice, Event, Hold, Holdup, Note, Roamer, World};
 use capri_core::summon::Calls;
 use capri_core::{Capri, Rect, Vec2};
 use capri_platform::Overlay;
@@ -53,6 +53,9 @@ pub struct RoamView {
     /// Une répétition de la vraie app : elle ne part pas d'elle-même, case cochée ou non.
     #[cfg(any(target_os = "macos", windows))]
     rehearsing: bool,
+    /// Les lignes de ses notes écrites au journal, pour les essais.
+    #[cfg(test)]
+    written: Vec<String>,
 }
 
 impl RoamView {
@@ -65,6 +68,8 @@ impl RoamView {
             enabled,
             #[cfg(any(target_os = "macos", windows))]
             rehearsing,
+            #[cfg(test)]
+            written: Vec::new(),
         }
     }
 
@@ -114,6 +119,13 @@ impl RoamView {
         let mut said = None;
         for event in events {
             said = tell(event).or(said);
+        }
+        // ce qui la retient, quand le journal doit le dire (une fois chacun, jamais d'ordinaire)
+        for note in self.roamer.take_notes() {
+            let line = note_line(note, look);
+            log::info!("{line}");
+            #[cfg(test)]
+            self.written.push(line);
         }
         said
     }
@@ -167,6 +179,27 @@ fn lurking(lurk: &Lurk) -> String {
     match lurk.spot.support {
         Support::Window(_) => format!("guetter derrière le côté {} d'une fenêtre", lurk.spot.side.describe()),
         Support::Screen => format!("guetter depuis le bord {} de l'écran", lurk.spot.side.edge()),
+    }
+}
+
+/// La ligne du journal d'une note de sa vie (`capri_core::roam::Note`) : des états en mots et des
+/// secondes, rien de Claude Code au-delà de ce qu'un appel est arrivé. Retenue faute d'être là
+/// (`Hold::Away`), la ligne dit où elle en est à cet instant (`Look::absence`) ; redevenue là entre
+/// temps, une formule générale.
+fn note_line(note: Note, look: &Look) -> String {
+    match note {
+        Note::Unanswered { kept } => format!(
+            "Claude Code attendait : l'appel est resté sans réponse, gardé {kept:.0} s parce qu'elle \
+             n'était pas là (elle apparaissait, s'effaçait ou était en chemin)"
+        ),
+        Note::HeldLong(why) => {
+            let why = match (why, look.absence()) {
+                (Holdup::Held(Hold::Away), Some(absence)) => absence.describe(),
+                (Holdup::Held(Hold::Away), None) => "elle n'était pas là, elle vient d'y revenir",
+                (why, _) => why.describe(),
+            };
+            format!("sa vie est retenue depuis {:.0} s : {why}", capri_core::roam::HELD_LONG)
+        }
     }
 }
 
@@ -371,6 +404,73 @@ mod tests {
         view.step(&mut look, &mut capri, &mut desk, busy, called, 2.0, 48);
         view.step(&mut look, &mut capri, &mut desk, busy, waiting, later, 96);
         assert!(!look.is_traveling());
+    }
+
+    /// Ce que son journal dit de ce qui retient sa vie (`Note`) : écrit par `RoamView::step`, une
+    /// fois par épisode, jamais dans sa vie ordinaire ; et un appel resté sans réponse faute d'être
+    /// là, une fois.
+    #[test]
+    fn what_holds_her_is_written_once_and_never_in_her_ordinary_life() {
+        let mut desk = Bare { cursor: Some(Vec2::new(600.0, 500.0)) };
+        let quiet = Calls::default();
+        let step =
+            |view: &mut RoamView, look: &mut Look, capri: &mut Capri, desk: &mut Bare, busy, calls, frame| {
+                capri.step(1.0 / 24.0, frame);
+                look.update(capri, frame, false, false);
+                view.step(look, capri, desk, busy, calls, frame as f64 / 24.0, frame);
+            };
+        // sa vie ordinaire, une demi-heure : rien
+        let (mut look, mut capri) = her();
+        let mut view = RoamView::new(true, false, 7);
+        for frame in 1..24 * 1800 {
+            step(&mut view, &mut look, &mut capri, &mut desk, Busy::default(), quiet, frame);
+        }
+        assert!(view.written.is_empty(), "{:?}", view.written);
+        // le curseur sur elle trois minutes : une ligne, une seule
+        let (mut look, mut capri) = her();
+        let mut view = RoamView::new(true, false, 7);
+        let hovered = Busy { talking: false, hovered: true, showing: false };
+        for frame in 1..24 * 180 {
+            step(&mut view, &mut look, &mut capri, &mut desk, hovered, quiet, frame);
+        }
+        assert_eq!(view.written, ["sa vie est retenue depuis 60 s : le curseur est sur elle"]);
+        // son apparition qui ne finit pas (son dessin n'avance plus) : l'appel gardé, puis sans
+        // réponse quand l'attente prend fin ; sa vie retenue, une fois
+        let (mut look, mut capri) = her();
+        assert!(look.travel(&mut capri, 0, Way::Glitch));
+        let mut frame = 0;
+        while !look.is_between() {
+            frame += 1;
+            capri.step(1.0 / 24.0, frame);
+            look.update(&mut capri, frame, false, false);
+        }
+        look.arrive(&mut capri, frame);
+        assert!(!look.is_here() && !look.is_hidden() && frame < 24);
+        let mut view = RoamView::new(true, false, 7);
+        for frame in frame + 1..24 * 120 {
+            capri.step(1.0 / 24.0, frame);
+            let calls = Calls { called: frame == 24, waiting: frame < 24 * 30 };
+            view.step(&mut look, &mut capri, &mut desk, Busy::default(), calls, frame as f64 / 24.0, frame);
+        }
+        assert_eq!(
+            view.written,
+            [
+                "Claude Code attendait : l'appel est resté sans réponse, gardé 27 s parce qu'elle n'était \
+                 pas là (elle apparaissait, s'effaçait ou était en chemin)",
+                "sa vie est retenue depuis 60 s : elle apparaît",
+            ]
+        );
+        assert_eq!(capri_core::roam::HELD_LONG, 60.0, "les lignes disent « 60 s »");
+        // revenue là au moment d'écrire : une formule générale, jamais « cachée »
+        let (look, _) = her();
+        let line = note_line(Note::HeldLong(Holdup::Held(Hold::Away)), &look);
+        assert_eq!(line, "sa vie est retenue depuis 60 s : elle n'était pas là, elle vient d'y revenir");
+        assert!(!line.contains("cachée"));
+        // une autre raison garde sa phrase
+        assert_eq!(
+            note_line(Note::HeldLong(Holdup::Hovered), &look),
+            "sa vie est retenue depuis 60 s : le curseur est sur elle"
+        );
     }
 
     #[test]

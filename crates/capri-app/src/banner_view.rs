@@ -96,6 +96,8 @@ pub struct BannerView {
     refresh: bool,
     /// Dernier dessin (deux images d'animation) pour lequel sa parole a été relue.
     spoken_drawing: u64,
+    /// La dernière raison de refus d'encaisser écrite au journal (`claude::react`, `listen_only`).
+    refusals: crate::claude::Refusals,
 }
 
 /// Le traceur de texte, dont la création (lecture des polices du système) se fait en tâche de fond.
@@ -148,12 +150,14 @@ impl BannerView {
             ticks: 0,
             refresh: false,
             spoken_drawing: u64::MAX,
+            refusals: crate::claude::Refusals::default(),
         }
     }
 
-    /// Quand Capri est cachée, ou s'efface (`look` : où elle en est) : continuer à suivre Claude
-    /// Code, sans rien dessiner. Elle ne parle pas dans le vide : ce qu'elle disait attend son retour.
-    pub fn listen_only(&mut self, look: &capri_core::look::Look) {
+    /// Quand Capri est cachée, ou s'efface (`look` : où elle en est), ou pendant une intro
+    /// (`intro`) : continuer à suivre Claude Code, sans rien dessiner. Elle ne parle pas dans le
+    /// vide : ce qu'elle disait attend son retour.
+    pub fn listen_only(&mut self, look: &capri_core::look::Look, intro: bool) {
         if let Some(feed) = &mut self.feed {
             feed.pump();
             // une fin de tour pendant qu'elle n'est pas là ne la fera pas sourire à son retour, une
@@ -161,7 +165,14 @@ impl BannerView {
             // qu'elle change de place (`Look::is_traveling` : son propre trajet, jamais cachée ni pour
             // une intro) la fera venir près du curseur une fois là (`capri_core::summon`) ; cachée,
             // non : elle reste cachée, et montrée de nouveau elle ne vient pas pour un appel d'avant
-            feed.forget_signals(look.is_traveling());
+            //
+            // une commande ratée ainsi oubliée : le journal dit où elle en est (rien, cachée)
+            if feed.forget_signals(look.is_traveling())
+                // hors de la macro : elle n'évalue ses arguments que si le niveau est écrit
+                && let Some(line) = self.refusals.line(crate::claude::forgotten_why(look, intro))
+            {
+                log::info!("{line}");
+            }
         }
         self.chat.pump();
         self.pump_ear();
@@ -407,6 +418,11 @@ impl BannerView {
         self.refresh = true;
     }
 
+    /// La mémoire des raisons de refus d'encaisser, que `claude::react` partage avec `listen_only`.
+    pub fn refusals(&mut self) -> &mut crate::claude::Refusals {
+        &mut self.refusals
+    }
+
     /// Ce que Claude Code a fait depuis le dernier appel, et s'il attend encore l'utilisateur (voir
     /// `Feed::take_signals`) ; rien sans canal.
     pub fn take_signals(&mut self) -> crate::claude::Signals {
@@ -645,6 +661,7 @@ mod tests {
             ticks: 0,
             refresh: false,
             spoken_drawing: u64::MAX,
+            refusals: crate::claude::Refusals::default(),
         }
     }
 
@@ -780,6 +797,121 @@ mod tests {
         (look, capri)
     }
 
+    /// Une commande a échoué : la ligne du journal dit qu'elle encaisse, ou pourquoi elle n'encaisse
+    /// pas (`claude::failed`, que `claude::react` écrit), d'après les seuls états de son dessin, et
+    /// seulement quand la raison diffère de la dernière écrite (`claude::Refusals`) ; jamais « elle
+    /// vient d'en encaisser une », et encaisser remet la mémoire à zéro. La même forme, avec la même
+    /// mémoire, quand elle n'est pas là pour y réagir (`listen_only`, `claude::forgotten_why`), avec
+    /// un seul état, et rien quand elle est cachée.
+    #[test]
+    fn a_failed_command_says_whether_she_takes_it_and_else_why_once() {
+        use crate::claude::{Refusals, failed, forgotten_why, unjolted_line};
+        use capri_core::look::{Absence, Unjolted, Way};
+
+        let line = |why: &str| Some(format!("une commande a échoué : elle n'encaisse pas ({why})"));
+        let (mut look, mut capri) = her();
+        let mut refusals = Refusals::default();
+        look.set_greeting_due(true);
+        // même raison trois fois : une ligne
+        assert_eq!(failed(&mut look, &mut capri, 100, &mut refusals), line("son bonjour attend d'être dit"));
+        assert_eq!(failed(&mut look, &mut capri, 100, &mut refusals), None);
+        assert_eq!(failed(&mut look, &mut capri, 100, &mut refusals), None);
+        look.set_greeting_due(false);
+        assert_eq!(
+            failed(&mut look, &mut capri, 101, &mut refusals).as_deref(),
+            Some("une commande a échoué : elle encaisse")
+        );
+        // « elle vient d'en encaisser une » : jamais écrit
+        assert_eq!(failed(&mut look, &mut capri, 102, &mut refusals), None);
+        assert_eq!(unjolted_line(Some(Unjolted::TooSoon)), None);
+        // la raison change : une ligne de plus, et la même ensuite se tait
+        look.set_conversing(true);
+        let later = 101 + capri_core::look::JOLT_EVERY;
+        assert_eq!(failed(&mut look, &mut capri, later, &mut refusals), line("on se parle"));
+        assert_eq!(failed(&mut look, &mut capri, later, &mut refusals), None);
+        // après « elle encaisse », la même raison se réécrit (un dessin neuf : le geste d'avant,
+        // qu'aucun pas ne finit ici, n'est pas ce qu'on essaie)
+        let (mut look, mut capri) = her();
+        look.set_conversing(false);
+        assert_eq!(
+            failed(&mut look, &mut capri, later, &mut refusals).as_deref(),
+            Some("une commande a échoué : elle encaisse")
+        );
+        look.set_conversing(true);
+        assert_eq!(
+            failed(&mut look, &mut capri, later + capri_core::look::JOLT_EVERY, &mut refusals),
+            line("on se parle")
+        );
+        assert_eq!(unjolted_line(None), line("raison inconnue"));
+        // pas là : un seul état, sans parenthèses imbriquées ; cachée, rien
+        for (absence, why) in [
+            (Absence::Appearing, "elle apparaît"),
+            (Absence::Traveling, "elle est en chemin"),
+            (Absence::Vanishing, "elle s'efface pour une intro"),
+            (Absence::Intro, "une intro se joue"),
+        ] {
+            assert_eq!(unjolted_line(Some(Unjolted::Away(absence))), line(why));
+        }
+        assert_eq!(unjolted_line(Some(Unjolted::Away(Absence::Hidden))), None);
+        // ce qu'écrit `listen_only`, d'après son dessin : pendant le film du lancement, elle se croit
+        // là, et c'est l'intro ; en chemin ; cachée, rien, pendant une intro comme ailleurs ; là, hors
+        // intro, une raison inconnue
+        let why_line =
+            |look: &capri_core::look::Look, intro| Refusals::default().line(forgotten_why(look, intro));
+        let (look, _) = her();
+        assert_eq!(why_line(&look, true), line("une intro se joue"));
+        assert_eq!(why_line(&look, false), line("raison inconnue"));
+        let (mut look, mut capri) = her();
+        assert!(look.travel(&mut capri, 0, Way::Glitch));
+        assert_eq!(why_line(&look, false), line("elle est en chemin"));
+        let (mut look, mut capri) = her();
+        look.vanish(&mut capri, 0);
+        assert!(look.is_hidden());
+        assert_eq!(why_line(&look, false), None);
+        assert_eq!(why_line(&look, true), None);
+        // cachée, la mémoire n'est pas touchée : la raison d'avant se tait encore
+        let mut refusals = Refusals::default();
+        assert!(refusals.line(Some(Unjolted::Talking)).is_some());
+        assert_eq!(refusals.line(Some(Unjolted::Away(Absence::Hidden))), None);
+        assert_eq!(refusals.line(Some(Unjolted::Talking)), None);
+        // `react` et `listen_only` partagent la mémoire : en chemin, la raison écrite par l'un se tait
+        // chez l'autre
+        let (mut look, mut capri) = her();
+        assert!(look.travel(&mut capri, 0, Way::Glitch));
+        let mut shared = Refusals::default();
+        assert_eq!(failed(&mut look, &mut capri, 100, &mut shared), line("elle est en chemin"));
+        assert_eq!(shared.line(forgotten_why(&look, false)), None);
+        // oubliée faute d'être là : dite une fois, par `listen_only`
+        let (endpoint, dir) = channel("oubliee");
+        let mut feed = Feed::start_at(endpoint.clone()).expect("le canal s'ouvre");
+        assert!(!feed.forget_signals(false), "rien n'a échoué");
+        let message = capri_claude::Message {
+            v: capri_claude::protocol::VERSION,
+            session: "s".into(),
+            cwd: None,
+            at_ms: 1,
+            agent: None,
+            event: capri_claude::protocol::Event::ToolFailed {
+                tool: "Bash".into(),
+                id: None,
+                error: None,
+                interrupted: false,
+                duration_ms: None,
+            },
+        };
+        capri_ipc::send_line(&endpoint, &message.encode().unwrap(), std::time::Duration::from_secs(2))
+            .unwrap();
+        let started = std::time::Instant::now();
+        while !feed.forget_signals(false) {
+            assert!(started.elapsed() < std::time::Duration::from_secs(5), "le message n'arrive pas");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            feed.pump();
+        }
+        assert!(!feed.forget_signals(false), "une seule fois");
+        drop(feed);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// Un pas de l'app (`Running::tick`, `App::about_to_wait`), à l'image `frame` ; rend ce que
     /// Claude Code lui a fait faire.
     fn tick(
@@ -793,17 +925,17 @@ mod tests {
         capri.step(1.0 / 24.0, frame);
         if look.is_gone() {
             // cachée : la boucle ne fait pas de pas
-            view.listen_only(look);
+            view.listen_only(look, false);
             return crate::claude::Signals::default();
         }
         if look.is_away() {
-            view.listen_only(look);
+            view.listen_only(look, false);
         } else if let Some(feed) = view.feed.as_mut() {
             feed.pump();
         }
         look.update(capri, frame, false, false);
         let signals = view.take_signals();
-        let calls = crate::claude::react(signals, look, capri, frame);
+        let calls = crate::claude::react(signals, look, capri, frame, view.refusals());
         let now = frame as f64 / 24.0;
         roam.step(look, capri, desk, capri_core::roam::Busy::default(), calls, now, frame);
         signals
