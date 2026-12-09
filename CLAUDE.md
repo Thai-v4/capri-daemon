@@ -202,9 +202,26 @@ quelle ». Pas essayé : une demande de permission ; ce qu'elle fait après sa r
 été décrit. Le même jour, il demande **le lot 16, elle suit le curseur** : pendant l'attente,
 le curseur parti loin d'elle, elle le rejoint, sans va-et-vient (`FOLLOW_AFTER`, 3 s de
 curseur loin sans interruption ; `FOLLOW_EVERY`, 10 s au moins entre deux arrivées :
-**deux valeurs de départ choisies par nous, pas par lui**, à juger en mouvement ;
-`WAITS_AT_LEAST` et `WAIT_LONGEST` inchangés, et la suivre ne prolonge pas l'attente). Écrit
-et testé sans écran le même jour ; pas regardé en mouvement. Notre
+**deux valeurs de départ choisies par nous, puis validées par lui en mouvement** le soir même,
+« Bien comme ça » ; `WAITS_AT_LEAST` et `WAIT_LONGEST` inchangés, et la suivre ne prolonge pas
+l'attente). Écrit et testé sans écran le même jour. **Regardé par l'utilisateur le soir du 9
+décembre 2026**, la Capri du dépôt lancée avec ses vrais réglages, des questions posées par
+`AskUserQuestion` depuis une session : elle l'a rejoint 2 fois sur 2, puis 5 fois sur 5 (« Oui,
+les cinq fois » ; son journal : une arrivée toutes les 10 à 11 s). Le tout premier essai n'est
+**pas expliqué** : un seul suivi, puis plus rien pendant 45 s, alors qu'aucun événement de
+Claude Code n'avait mis fin à l'attente (transcript relu), qu'aucune autre session ni
+sous-agent ne travaillait, sur un seul écran ; l'utilisateur ne sait plus s'il l'avait prise à
+la souris, ce qui l'écartait alors jusqu'à sa réponse (la piste la plus cohérente, pas
+prouvée). Depuis, son journal détaillé dit où en est sa venue (« près du curseur : … »,
+niveau `debug`). **Posée ailleurs à la main pendant l'attente**, elle restait là jusqu'à sa
+réponse (notre choix) : vu et **refusé par lui** le même soir (« Restée, mais non » : il
+préfère qu'elle recommence à le suivre). Changé aussitôt : prise ou lancée, elle n'est plus
+écartée ; posée, c'est une arrivée (elle reste là au moins `FOLLOW_EVERY`, **délai choisi par
+nous**, puis le rejoint) ; cachée ou envoyée ailleurs par « Changer de place », elle reste
+écartée. Écrit et testé sans écran ; **pas encore regardé en mouvement** (au second essai du
+soir, il ne regardait pas et ne l'a pas prise). Le même soir, un défaut trouvé en lisant son
+journal détaillé et corrigé : l'outil d'un sous-agent en arrière-plan mettait fin à l'attente
+(voir `capri-claude` plus bas). Notre
 interprétation, pas décidée par lui : `COME_EVERY` retirée (`FOLLOW_EVERY` est la seule règle
 d'espacement, pour un appel comme pour la suivre) ; `WAIT_LONGEST` compté depuis sa réponse au
 premier appel de l'attente (avant, une seconde venue dans la même attente le prolongeait) ;
@@ -450,9 +467,15 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   qui compte depuis quand le curseur est loin, et `follow`, `Event::Follows` ; `venue`) par son
   trajet ordinaire, dans un glitch, sans lire la liste des fenêtres ; arrivée, elle se place à
   côté de là où est alors le curseur ; l'attente finie pendant son trajet, elle arrive quand
-  même, puis prend une attente ordinaire tirée à son arrivée. Elle ne le suit ni écartée (un
-  geste de l'utilisateur pendant l'attente), ni allongée ou endormie, ni retenue (on se parle,
-  cachée, tenue…), ni le curseur sur un autre écran ; la musique ne la retient pas. Rien de
+  même, puis prend une attente ordinaire tirée à son arrivée. Elle ne le suit ni écartée
+  (cachée, ou envoyée ailleurs par « Changer de place », pendant l'attente), ni allongée ou
+  endormie, ni retenue (on se parle, cachée, tenue…), ni le curseur sur un autre écran ; la
+  musique ne la retient pas. **Prise ou lancée pendant qu'elle attend avec lui, elle n'est pas
+  écartée** (décidé par l'utilisateur le 9 décembre 2026) : posée ou retombée, c'est une
+  arrivée près du curseur (`arrived`, et `strayed` repart de là : elle reste là au moins
+  `FOLLOW_EVERY`, délai choisi par nous, puis le rejoint comme d'habitude) ; l'attente finie
+  avant qu'elle soit repartie, elle garde là ses `BY_HAND`, comptées de son lâcher
+  (`Roamer::put`), et jamais moins qu'une attente ordinaire. Rien de
   l'événement n'y est lu : seulement qu'un appel est arrivé, et si une session attend encore ;
   pour le suivre, rien de plus que la position du curseur que chaque pas lit déjà.
   Et **son élan** (le lot 12 ; calculé à l'affichage, aucun dessin de plus). Dans `body`, deux
@@ -1693,7 +1716,10 @@ une fausse commande `security` placée en tête du `PATH`.
   près du curseur à moins de `FOLLOW_EVERY`, ni départ ni dérobade pendant qu'elle attend près
   du curseur ou va vers lui, une attente ordinaire ensuite, et cachée elle reste cachée ; et,
   depuis qu'elle le suit : elle ne le rejoint qu'après `FOLLOW_AFTER` de curseur loin d'elle
-  sans interruption, jamais après un geste de l'utilisateur pendant l'attente, jamais au-delà
+  sans interruption, jamais tenue ni en vol, jamais après qu'on l'a cachée ou envoyée ailleurs
+  pendant l'attente, jamais moins de `FOLLOW_EVERY` après qu'on l'a posée pendant l'attente
+  (posée, elle n'en est pas écartée : c'est une arrivée), une attente ordinaire au moins quand
+  l'attente finit, ses `BY_HAND` au plus si on l'a posée là, jamais au-delà
   de `WAIT_LONGEST`, et une venue ou un « elle vient d'arriver » (`Again`) jamais refusé sans
   raison ; depuis son élan : jamais un saut
   d'élan au-delà de sa borne, en vol son inclinaison montrée toujours égale à son élan (la
@@ -1750,8 +1776,14 @@ une fausse commande `security` placée en tête du `PATH`.
   plusieurs sessions peuvent attendre à la fois. Elle ne vient pas
   cachée, tenue ou en vol, pendant qu'on se parle (micro, sa parole, champ de saisie), pendant
   une intro, sa case « Vivre sa vie » décochée, pendant une répétition, ni le curseur hors de
-  son écran ; posée ailleurs, cachée ou envoyée ailleurs pendant l'attente, elle n'y revient
-  pas et ne le suit pas tant qu'elle dure, `WAIT_LONGEST` au plus. La musique et `BY_HAND` ne la retiennent pas.
+  son écran ; cachée, ou envoyée ailleurs par « Changer de place », pendant l'attente, elle n'y
+  revient pas et ne le suit pas tant qu'elle dure, `WAIT_LONGEST` au plus. **Prise et posée
+  ailleurs à la main pendant l'attente, elle recommence à le suivre** (décidé par l'utilisateur
+  le 9 décembre 2026, après l'avoir vue rester où il l'avait posée) : tenue ou en vol, elle ne
+  le suit pas ; posée, elle reste là au moins `FOLLOW_EVERY` (ce délai-là choisi par nous),
+  puis le rejoint dès que le curseur est loin d'elle depuis `FOLLOW_AFTER`, assise sur un bord
+  comprise ; l'attente finie avant qu'elle soit repartie, elle garde là ses `BY_HAND`. La
+  musique et `BY_HAND` ne la retiennent pas.
   Endormie, elle se réveille tout de suite, comme avant, et vient si l'attente dure. Une
   commande qui échoue dans la session principale, hors interruption
   (`Message::fails_in_main_session` : la même règle de session principale que son sourire), fait

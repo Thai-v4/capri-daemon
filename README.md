@@ -730,9 +730,13 @@ un plan à valider, ou il t'attend depuis un moment) :
 - **pas de va-et-vient** : déjà près du curseur, elle ne bouge pas ; jamais deux arrivées près
   du curseur à moins de dix secondes, même si les demandes s'enchaînent ou que plusieurs
   sessions attendent ;
-- **si tu la poses ailleurs, la caches ou l'envoies ailleurs pendant qu'il attend**, elle
+- **si tu la caches ou l'envoies ailleurs (« Changer de place ») pendant qu'il attend**, elle
   n'insiste pas : elle ne revient pas et ne te suit pas tant que cette attente dure, cinq
   minutes au plus ;
+- **si tu la prends et la poses ailleurs à la souris**, elle recommence à te suivre : elle
+  reste au moins dix secondes là où tu l'as posée, puis te rejoint dès que le curseur est loin
+  d'elle depuis trois secondes. Si l'attente finit avant, elle reste là ses cinq minutes,
+  comme toujours quand on la pose à la main ;
 - **elle ne vient pas** cachée, tenue ou lancée, pendant qu'on se parle (micro, sa parole,
   champ de saisie), pendant une intro, avec « Vivre sa vie » décochée, ni quand le curseur est
   sur un autre écran. Endormie, elle se réveille tout de suite, comme avant, et vient si
@@ -779,9 +783,18 @@ exprès : le glitch « bien dosé », sa venue près du curseur « telle quelle 
 une demande de permission.
 
 Le seizième lot, elle suit le curseur, demandé le même jour : écrit et testé sans écran le 9
-décembre 2026, **pas regardé en mouvement**. Avant lui, une seconde venue dans la minute était
-refusée, et elle restait loin du curseur le reste de l'attente ; la minute est remplacée par
-les dix secondes entre deux arrivées, pour une venue comme pour le suivre.
+décembre 2026. Avant lui, une seconde venue dans la minute était refusée, et elle restait loin
+du curseur le reste de l'attente ; la minute est remplacée par les dix secondes entre deux
+arrivées, pour une venue comme pour le suivre. **Regardé le soir même**, la Capri du dépôt
+lancée avec les vrais réglages : elle a rejoint le curseur 2 fois sur 2, puis 5 fois sur 5,
+une arrivée toutes les dix secondes environ, et son rythme (trois secondes, dix secondes) a
+été jugé « bien comme ça ». Posée ailleurs à la souris, elle restait là jusqu'à la réponse :
+vu, et refusé ; elle recommence maintenant à suivre (écrit et testé sans écran le même soir,
+**pas encore regardé en mouvement**). Un premier essai, où elle n'a suivi qu'une fois puis
+plus rien pendant 45 secondes, n'est pas expliqué : rien de Claude Code n'avait mis fin à
+l'attente ; elle avait peut-être été prise à la souris, ce qui l'écartait alors. Depuis, son
+journal détaillé (`RUST_LOG=debug`) dit où en est sa venue chaque fois que cela change
+(« près du curseur : … »), sans jamais une position du curseur.
 
 ### Elle bouge avec son élan
 
@@ -3009,8 +3022,9 @@ quelle » ; pas essayé : une demande de permission, et ce qu'elle fait après t
     arrive près du curseur, et si deux secondes d'attente sont le bon délai.
 
 **Elle suit le curseur : à regarder dans une vraie session** (le seizième lot, écrit et testé
-sans écran le 9 décembre 2026 ; rien n'a encore été vu en mouvement). Pendant qu'une question
-de Claude Code attend, elle près du curseur :
+sans écran le 9 décembre 2026 ; vus le soir même : les points 1 et 3, son rythme jugé bien, et
+le début du point 4, dont la règle a été changée depuis). Pendant qu'une question de Claude
+Code attend, elle près du curseur :
 
 1. **emmener le curseur loin d'elle et l'y laisser** : trois secondes après, elle se défait
    dans un glitch et réapparaît à côté de là où il est, jamais dessous ; son journal dit
@@ -3020,8 +3034,10 @@ de Claude Code attend, elle près du curseur :
    curseur revient près d'elle) ;
 3. **la promener d'un coin à l'autre de l'écran** : jamais deux arrivées à moins de dix
    secondes ; est-ce trop collant, ou pas assez ?
-4. **la prendre, la poser ailleurs, « Changer de place », la cacher puis la montrer** : elle ne
-   suit plus jusqu'à la fin de cette attente ;
+4. **la prendre et la poser ailleurs** : tant qu'on la tient, elle ne suit pas ; posée, elle
+   reste là au moins dix secondes, puis rejoint le curseur s'il est loin d'elle (pas encore
+   vu en mouvement) ; **« Changer de place », la cacher puis la montrer** : elle ne suit plus
+   jusqu'à la fin de cette attente ;
 5. **lui parler pendant l'attente** : elle ne suit pas tant qu'on se parle, puis reprend ;
    **le curseur sur un second écran** : elle ne suit pas ;
 6. **la réponse donnée** : elle cesse de suivre et reprend sa vie après une attente ordinaire ;

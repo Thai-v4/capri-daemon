@@ -47,11 +47,21 @@
 //!
 //! **Elle ne vient pas** : cachée (elle reste cachée), tenue ou en vol, pendant qu'on se parle (le
 //! micro, sa parole, le champ de saisie), pendant une intro, sa case « Vivre sa vie » décochée ou
-//! pendant une répétition ; posée ailleurs (ou cachée, ou envoyée ailleurs par « Changer de place »)
-//! pendant l'attente, elle ne revient pas et ne le suit pas tant qu'elle dure, et au plus
-//! [`WAIT_LONGEST`] après. Elle fait alors ce qu'elle faisait avant ce lot : endormie, elle se
-//! réveille (`Look::stir`, que l'app appelle à chaque appel, sans délai). Elle ne le suit pas non
-//! plus le curseur sur un autre écran, ni allongée ou endormie (rien ne la réveille pour cela).
+//! pendant une répétition ; cachée, ou envoyée ailleurs par « Changer de place », pendant l'attente,
+//! elle ne revient pas et ne le suit pas tant qu'elle dure, et au plus [`WAIT_LONGEST`] après.
+//! Elle fait alors ce qu'elle faisait avant ce lot : endormie, elle se réveille (`Look::stir`, que
+//! l'app appelle à chaque appel, sans délai). Elle ne le suit pas non plus le curseur sur un autre
+//! écran, ni allongée ou endormie (rien ne la réveille pour cela).
+//!
+//! **Prise ou lancée pendant qu'elle attend avec lui** (décidé par l'utilisateur le 9 décembre 2026,
+//! vu en mouvement : il préfère qu'elle recommence à le suivre) : elle n'est pas écartée, elle attend
+//! toujours avec lui ([`Venue::Staying`], jusqu'au même instant : rien ne prolonge [`WAIT_LONGEST`]).
+//! Tenue ou en vol, elle ne le suit pas. Posée (ou retombée après un lancer), c'est une arrivée près
+//! du curseur : elle reste là au moins [`FOLLOW_EVERY`], et le compte du curseur loin d'elle
+//! ([`FOLLOW_AFTER`]) part de là ; puis elle le rejoint comme d'habitude, assise sur un bord comprise
+//! (allongée ou endormie, non). Ce délai est **notre interprétation** de « qu'elle recommence à me
+//! suivre » : l'utilisateur n'en a pas donné. Un appel juste après qu'on l'a posée suit les règles
+//! d'une arrivée ([`Answer::Near`], [`Answer::Again`]).
 //!
 //! Rien de l'événement n'est lu ici : ni la question posée, ni l'outil, ni un message ; seulement
 //! qu'un appel est arrivé, et si une session attend encore. Le suivre ne demande rien de plus que la
@@ -127,8 +137,8 @@ pub enum Answer {
     Held(Hold),
     /// Ni le curseur connu, ni la place à côté de lui.
     NoRoom,
-    /// Posée ailleurs, cachée, ou envoyée ailleurs pendant cette attente : elle ne revient pas tant
-    /// qu'elle dure.
+    /// Cachée, ou envoyée ailleurs par « Changer de place », pendant cette attente : elle ne revient
+    /// pas tant qu'elle dure (prise et posée ailleurs, elle n'est pas écartée).
     Dismissed,
     /// Sa case « Vivre sa vie » décochée, ou une répétition : elle ne vient pas.
     Off,
@@ -143,7 +153,7 @@ impl Answer {
             Answer::Again => "elle vient d'arriver près du curseur, elle le rejoindra s'il reste loin",
             Answer::Held(hold) => hold.describe(),
             Answer::NoRoom => "pas de place à côté du curseur",
-            Answer::Dismissed => "posée ailleurs pendant cette attente, elle y reste",
+            Answer::Dismissed => "cachée ou envoyée ailleurs pendant cette attente, elle y reste",
             Answer::Off => "sa vie décochée, elle ne vient pas",
         }
     }
@@ -222,9 +232,10 @@ pub enum Venue {
     /// [`FOLLOW_EVERY`] ; elle reste tant que Claude Code attend, jusqu'à `until` au plus, et le
     /// rejoint s'il s'éloigne ([`FOLLOW_AFTER`]).
     Staying { until: f64 },
-    /// Posée ailleurs, cachée, ou envoyée ailleurs pendant cette attente : elle ne revient pas tant
-    /// qu'elle dure, et jamais plus tard que `until` ([`WAIT_LONGEST`] après : une autre session qui
-    /// attend sans fin, sur `idle_prompt` par exemple, ne l'empêche pas de venir pour toujours).
+    /// Cachée, ou envoyée ailleurs par « Changer de place », pendant cette attente (prise et posée
+    /// ailleurs, non : elle attend toujours avec lui) : elle ne revient pas tant qu'elle dure, et
+    /// jamais plus tard que `until` ([`WAIT_LONGEST`] après : une autre session qui attend sans fin,
+    /// sur `idle_prompt` par exemple, ne l'empêche pas de venir pour toujours).
     Dismissed { until: f64 },
 }
 
@@ -235,7 +246,7 @@ impl Venue {
             Venue::Idle => "elle ne vient pas",
             Venue::Coming { .. } => "elle est en chemin vers lui",
             Venue::Staying { .. } => "elle attend avec lui",
-            Venue::Dismissed { .. } => "écartée pendant cette attente",
+            Venue::Dismissed { .. } => "écartée pendant cette attente (cachée ou envoyée ailleurs)",
         }
     }
 

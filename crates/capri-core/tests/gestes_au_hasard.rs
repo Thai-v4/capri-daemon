@@ -75,8 +75,10 @@
 //!   n'arrive jamais sous le curseur, debout, entière dans la part libre de l'écran ; tant qu'elle
 //!   attend avec lui, elle ne part pas d'elle-même et ne se dérobe pas, et le curseur (qui saute
 //!   d'un bout à l'autre de l'écran) resté loin d'elle `FOLLOW_AFTER`, elle le rejoint (le lot 16),
-//!   jamais tenue, parlée, cachée, ni après qu'on l'a prise, cachée ou envoyée ailleurs pendant
-//!   cette attente (moins de `WAIT_LONGEST` après) ; ensuite elle repart après une attente
+//!   jamais tenue, en vol, parlée, cachée, ni après qu'on l'a cachée ou envoyée ailleurs pendant
+//!   cette attente (moins de `WAIT_LONGEST` après) ; prise puis posée (ou retombée) pendant qu'elle
+//!   attend avec lui, elle n'en est pas écartée : c'est une arrivée, et aucune arrivée près du
+//!   curseur ne vient moins de `FOLLOW_EVERY` après ; ensuite elle repart après une attente
 //!   ordinaire ; cachée, elle reste cachée ;
 //! - elle penche avec son élan (en vol, et un peu en flottant) : seuls ses dessins qui penchent sont
 //!   penchés, de ce que son corps penche ; son élan ne change d'un pas au suivant que de ce qu'il
@@ -629,7 +631,8 @@ struct Tally {
     glitch_hidden: usize,
     glitch_turned: usize,
     /// Claude Code : ses appels, et ce qu'elle en a fait (venue, déjà là, trop tôt, retenue, sa vie
-    /// décochée, posée ailleurs, sans place) ; la fin de ses attentes (avant ou après cinq minutes) ;
+    /// décochée, écartée : cachée ou envoyée ailleurs, sans place) ; la fin de ses attentes (avant
+    /// ou après cinq minutes) ;
     /// des pas à attendre avec lui ; des commandes qui échouent, et elle qui encaisse, debout,
     /// assise, allongée, guettant ; des pas de son glitch d'erreur.
     calls: usize,
@@ -645,6 +648,8 @@ struct Tally {
     resumed: usize,
     resumed_long: usize,
     staying_steps: usize,
+    /// (et les fois où on l'a posée pendant qu'elle attendait avec lui : une arrivée)
+    put_down: usize,
     failures: usize,
     jolts: usize,
     jolts_by_pose: [usize; 4],
@@ -898,12 +903,16 @@ fn live(
     // depuis quand il attend sans interruption (une réponse à un appel n'arrive pas avant
     // `summon::WAITS_AT_LEAST`)
     let mut waiting_since: Option<f64> = None;
-    // l'heure de sa dernière arrivée près du curseur (`FOLLOW_EVERY`) ; depuis quand le curseur est
-    // loin d'elle pendant qu'elle attend avec lui (`FOLLOW_AFTER`) ; l'heure où un geste de
-    // l'utilisateur (prise, cachée, « Changer de place ») l'a écartée de cette attente
+    // l'heure de sa dernière arrivée près du curseur (`FOLLOW_EVERY`), son lâcher pendant qu'elle
+    // attend avec lui compris ; l'heure de ce lâcher ; depuis quand le curseur est loin d'elle pendant
+    // qu'elle attend avec lui (`FOLLOW_AFTER`) ; l'heure où un geste de l'utilisateur (cachée,
+    // « Changer de place » ; plus une prise, depuis le 9 décembre 2026) l'a écartée de cette attente ;
+    // et si elle était tenue ou en vol au pas précédent de sa vie
     let mut last_arrival: Option<f64> = None;
+    let mut put_at: Option<f64> = None;
     let mut far_since: Option<f64> = None;
     let mut dismissed_at: Option<f64> = None;
+    let mut carried_seen = false;
     let mut last_jolt: Option<u64> = None;
     // on la caresse : le va-et-vient en cours, sa reconnaissance (comme l'app), sa dernière réaction,
     // un hasard à part pour ses va-et-vient, et un appui commencé pendant l'un d'eux
@@ -2217,13 +2226,24 @@ fn live(
             && !near_before
             && desk.cursor.is_some_and(|cursor| summon::on_screen(cursor, SCREEN));
         far_since = if far_before { far_since.or(Some(now)) } else { None };
-        // un geste de l'utilisateur pendant qu'elle attend avec lui : elle n'y revient pas
+        // cachée pendant qu'elle attend avec lui : elle n'y revient pas (prise, elle n'est pas écartée)
         if !claude_waits {
             dismissed_at = None;
-        } else if staying_before && (carried(&capri) || look.is_hidden()) {
+        } else if staying_before && look.is_hidden() {
             dismissed_at = Some(now);
         }
+        // posée (ou retombée) pendant qu'elle attend avec lui : à ce pas, sa vie la voit lâchée
+        let carried_now = carried(&capri);
+        let put_down = staying_before && carried_seen && !carried_now;
+        carried_seen = carried_now;
         let events = roamer.step(&mut look, &mut capri, &mut desk, busy, now, frame);
+        // toujours avec lui après ce pas (l'attente n'a pas fini là) : c'est une arrivée près du curseur
+        if put_down && matches!(roamer.venue(), Venue::Staying { .. }) {
+            tally.put_down += 1;
+            last_arrival = Some(now);
+            put_at = Some(now);
+            story.push(format!("{frame} : posée pendant qu'elle attend avec lui"));
+        }
         // une prise faite au relâchement : tenue pendant ce pas, lâchée à sa fin
         if let Some(at) = hand.let_go() {
             capri.release(at);
@@ -2568,6 +2588,14 @@ fn live(
                         || events.contains(&Event::Summoned(Answer::Comes))
                         || events.contains(&Event::Follows);
                     if came {
+                        // posée pendant qu'elle attend avec lui : pas d'arrivée près de lui avant
+                        // `FOLLOW_EVERY`
+                        if put_at.is_some_and(|at| now - at < FOLLOW_EVERY - 1e-9) {
+                            return fail(
+                                format!("image {frame} : arrivée près du curseur, posée à {put_at:?}"),
+                                &story,
+                            );
+                        }
                         // jamais deux arrivées près de lui à moins de `FOLLOW_EVERY`
                         if last_arrival.is_some_and(|at| now - at < FOLLOW_EVERY - 1e-9) {
                             return fail(
@@ -2856,7 +2884,9 @@ fn live(
                     // il attend encore, elle attendait avec lui, là, ni tenue, ni parlée, ni cachée, sa
                     // vie cochée ; le curseur loin d'elle depuis `FOLLOW_AFTER` au moins ; jamais dans
                     // les dix secondes d'une arrivée près de lui, ni écartée de cette attente
+                    // (posée pendant qu'elle attend avec lui : pas avant `FOLLOW_EVERY`)
                     let fair = claude_waits
+                        && put_at.is_none_or(|at| now - at >= FOLLOW_EVERY - 1e-9)
                         && staying_before
                         && here
                         && !held_back
@@ -2900,7 +2930,15 @@ fn live(
                         || (perched_before && capri.perched().is_none());
                     let least = if lost { 0.0 } else { STANDING.min - 1e-6 };
                     let free = !carried(&capri) && !look.is_hidden() && !look.is_traveling();
-                    if free && !(least..=SEATED.max + 1e-6).contains(&waits) {
+                    // posée à la main pendant cette attente et pas repartie depuis (aucune arrivée
+                    // après son lâcher) : ses cinq minutes, comptées de son lâcher, tiennent ; jamais
+                    // moins qu'une attente ordinaire
+                    let by_hand = put_at
+                        .filter(|&at| last_arrival == Some(at))
+                        .map_or(0.0, |at| at + BY_HAND.max - now);
+                    let most = SEATED.max.max(by_hand) + 1e-6;
+                    put_at = None;
+                    if free && !(least..=most).contains(&waits) {
                         return fail(
                             format!("image {frame} : reprend sa vie, et repart dans {waits} s"),
                             &story,
@@ -4073,9 +4111,11 @@ fn random_gestures_never_leave_her_stuck_hidden_or_off_her_edge() {
             "{wardrobe:?} : {tally:?}"
         );
         assert!(perch_sheets || tally.seated_glitch + tally.seated_drawn == 0, "{wardrobe:?} : {tally:?}");
-        // Claude Code, dans chaque garde-robe : elle vient, y est déjà, le suit (de 47 à 71 fois par
+        // Claude Code, dans chaque garde-robe : elle vient, y est déjà, le suit (de 48 à 72 fois par
         // garde-robe le 9 décembre 2026),
-        // retenue, sa vie décochée, posée ailleurs, sans place ; elle reprend sa vie, avant et après
+        // retenue, sa vie décochée, écartée (cachée ou envoyée ailleurs : de 6 à 23 fois par
+        // garde-robe le 9 décembre 2026, de 18 à 43 quand une prise l'écartait aussi), posée pendant
+        // qu'elle attend avec lui (de 40 à 59 fois), sans place ; elle reprend sa vie, avant et après
         // cinq minutes ; elle encaisse, debout, assise (sa pose assise là), allongée (ses planches
         // allongées), guettant (ses planches debout)
         assert!(
@@ -4084,7 +4124,8 @@ fn random_gestures_never_leave_her_stuck_hidden_or_off_her_edge() {
                 && tally.follows > 20
                 && tally.held > 100
                 && tally.off > 100
-                && tally.dismissed > 10
+                && tally.dismissed > 3
+                && tally.put_down > 20
                 && tally.no_room > 50
                 && tally.resumed > 100
                 && tally.resumed_long > 50
