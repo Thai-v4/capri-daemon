@@ -94,6 +94,7 @@ mod update_view;
 mod voice_rehearsal;
 mod voice_setup;
 
+use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -115,7 +116,7 @@ use winit::window::WindowId;
 /// Écart entre ses pieds et le champ de saisie, en points.
 const INPUT_GAP_POINTS: f32 = 10.0;
 
-fn main() -> Result<()> {
+fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         None => {}
@@ -143,8 +144,31 @@ fn main() -> Result<()> {
         }
     }
 
+    // l'app à fenêtre seulement, avant son journal : sous Windows, la console que l'Explorateur
+    // lui a donnée, quittée si elle n'est qu'à elle (ses commandes de terminal, plus haut, la
+    // gardent toujours)
+    let console = capri_platform::console::detach_if_alone();
     // l'app à fenêtre seulement : ses commandes de terminal, plus haut, n'écrivent aucun fichier
     let journal_file = journal::start();
+    // une panique de l'app à fenêtre : son emplacement et son fil au journal, jamais son message
+    journal::watch_panics();
+    if let Some(line) = console.for_log() {
+        let failed = matches!(console, capri_platform::console::Detach::Failed(_));
+        log::log!(if failed { log::Level::Warn } else { log::Level::Info }, "{line}");
+    }
+    match windowed(journal_file) {
+        Ok(()) => ExitCode::SUCCESS,
+        // sans console (lancée par l'Explorateur), seul son journal garde l'erreur et ses causes
+        Err(err) => {
+            journal::fatal(&err);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// L'app à fenêtre, son journal lancé (`journal_file` : la place de son fichier). Une erreur
+/// rendue ici l'arrête ; `main` l'écrit dans son journal.
+fn windowed(journal_file: Option<std::path::PathBuf>) -> Result<()> {
     // les restes d'une mise à jour interrompue, à côté de son app, s'ils sont à nous
     #[cfg(target_os = "macos")]
     if let Some(app) = login_setup::this_app() {

@@ -32,6 +32,12 @@ jobs:
       - name: Build release
         if: matrix.os != 'ubuntu-latest'
         run: cargo build --release -p capri-app -p capri-hook
+      # Le runtime C de Visual C++ lié dans les deux programmes (.cargo/config.toml) : un Windows
+      # neuf n'a pas VCRUNTIME140.dll. DUMPBIN, des outils MSVC du runner, le vérifie.
+      - name: Runtime C lié (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File tools/windows/no-vcruntime.ps1 target/release
       # Les deux binaires seulement, qui ne contiennent aucune image. Jamais Capri.app ni assets/ :
       # les images ne se distribuent pas (voir CREDITS.md et tools/bundle-macos.sh).
       - uses: actions/upload-artifact@v7

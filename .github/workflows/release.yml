@@ -59,6 +59,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Build release
         run: cargo build --release --locked -p capri-app -p capri-hook
+      # Le runtime C de Visual C++ lié dans les deux programmes (.cargo/config.toml) : un Windows
+      # neuf n'a pas VCRUNTIME140.dll. DUMPBIN, des outils MSVC du runner, le vérifie.
+      - name: Vérifier le runtime C
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File tools/windows/no-vcruntime.ps1 target/release
       - name: Nommer les fichiers
         shell: bash
         run: |

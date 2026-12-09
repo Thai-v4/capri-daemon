@@ -85,6 +85,100 @@ fn start_as(who: &str) -> Option<PathBuf> {
     place.ok()
 }
 
+/// L'erreur rendue qui arrête l'app à fenêtre (ses images introuvables, la carte graphique
+/// refusée…) : écrite au niveau `error`, sur la sortie d'erreur et dans le fichier, avec toute sa
+/// chaîne de causes. Ces messages sont ceux de son propre code et des bibliothèques qui la lancent
+/// (des chemins, des refus du système) : jamais ce qui se dit, une clé, une fenêtre d'une autre
+/// app ni une annonce de musique, qui ne passent pas par là. Si `RUST_LOG` ne laisse pas passer
+/// le niveau `error` (`off`), elle est écrite sur la sortie d'erreur comme Rust le faisait quand
+/// `main` la rendait (`Error: {err:?}`), et nulle part ailleurs.
+pub fn fatal(err: &anyhow::Error) {
+    fatal_to(log::logger(), &mut std::io::stderr(), err);
+}
+
+/// [`fatal`], vers `logger`, ou vers `stderr` s'il ne prend pas le niveau `error`.
+fn fatal_to(logger: &dyn log::Log, stderr: &mut dyn Write, err: &anyhow::Error) {
+    let target = module_path!();
+    let error = log::Metadata::builder().level(log::Level::Error).target(target).build();
+    if !logger.enabled(&error) {
+        let _ = writeln!(stderr, "Error: {err:?}");
+        return;
+    }
+    // la ligne construite à la main, pour que les essais lui passent leur journal (`log::error!`
+    // ne connaît que le journal global)
+    logger.log(&log::Record::builder().metadata(error).args(format_args!("arrêt : {err:#}")).build());
+    logger.flush();
+}
+
+thread_local! {
+    /// Ce fil écrit en ce moment dans le fichier du journal : le verrou qu'`env_logger` tient
+    /// autour de [`LogFile`] est à lui. Une panique ici ne doit pas faire attendre le crochet de
+    /// panique sur ce verrou (un `Mutex` de la bibliothèque standard n'est pas réentrant).
+    static WRITING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Le crochet de panique écrit en ce moment sur ce fil : une panique pendant son écriture
+    /// n'y revient pas.
+    static IN_HOOK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Tient [`WRITING`] le temps d'une écriture dans le fichier, et le rend même si elle panique.
+struct Writing;
+
+impl Writing {
+    fn enter() -> Self {
+        let _ = WRITING.try_with(|writing| writing.set(true));
+        Self
+    }
+}
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        let _ = WRITING.try_with(|writing| writing.set(false));
+    }
+}
+
+/// Pour l'app à fenêtre seulement, après [`start`] : une panique écrit au journal, au niveau
+/// `error`, **son emplacement et le nom du fil, jamais son message** (arbitraire, il ne peut pas
+/// être relu contre les interdits du journal ; un emplacement, si : un fichier source et une
+/// ligne). Puis le crochet d'avant fait ce qu'il faisait (le message sur la sortie d'erreur).
+/// Lancée sans console, la ligne du fichier est sa seule trace.
+pub fn watch_panics() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current();
+        record_panic(log::logger(), info.location(), thread.name());
+        previous(info);
+    }));
+}
+
+/// Écrit la ligne d'une panique dans `logger`, sauf si ce fil tient le verrou du fichier du
+/// journal ou y écrit déjà une panique : alors rien, sans jamais attendre. Rend si elle a écrit.
+fn record_panic(
+    logger: &dyn log::Log,
+    location: Option<&std::panic::Location<'_>>,
+    thread: Option<&str>,
+) -> bool {
+    if WRITING.try_with(std::cell::Cell::get).unwrap_or(true) {
+        return false;
+    }
+    if IN_HOOK.try_with(|busy| busy.replace(true)).unwrap_or(true) {
+        return false;
+    }
+    let place = location.map_or_else(
+        || "emplacement inconnu".to_owned(),
+        |at| format!("{}:{}:{}", at.file(), at.line(), at.column()),
+    );
+    logger.log(
+        &log::Record::builder()
+            .level(log::Level::Error)
+            .target(module_path!())
+            .args(format_args!("panique ({place}, fil « {} »)", thread.unwrap_or("sans nom")))
+            .build(),
+    );
+    logger.flush();
+    let _ = IN_HOOK.try_with(|busy| busy.set(false));
+    true
+}
+
 /// Ce qu'elle dit quand elle n'a aucun fichier à montrer : sa place est inconnue, ou il n'a pas pu
 /// s'écrire (il n'est pas là, ou ce n'est pas un fichier ordinaire).
 #[cfg(any(target_os = "macos", windows, test))]
@@ -280,6 +374,7 @@ impl Write for LogFile {
     /// Ne rend jamais d'erreur : une panne le fait taire, une fois dite, et la sortie d'erreur
     /// continue.
     fn write(&mut self, line: &[u8]) -> std::io::Result<usize> {
+        let _writing = Writing::enter();
         if self.open.is_some()
             && let Err(err) = self.append(line)
         {
@@ -554,6 +649,97 @@ mod tests {
             text.contains(" ERROR capri_app] en panne\n") && text.contains(" INFO  capri_app] lancée\n"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn the_error_that_stops_her_lands_in_the_file_with_all_its_causes() {
+        let scratch = Scratch::new("arret");
+        let (stderr, complaints, path) = (Written::default(), Written::default(), scratch.journal());
+        let usual = logger("info", &stderr, Some(open(&path, MAX_BYTES, &complaints)));
+        write(&usual, "capri_app::journal", log::Level::Info, "Capri lancée");
+        let err = anyhow!("aucun dossier d'images").context("images introuvables");
+        let mut unused = Written::default();
+        fatal_to(&usual, &mut unused, &err);
+        assert!(unused.text().is_empty(), "le journal l'a prise : rien de plus");
+        let text = read(&path);
+        let expected = " ERROR capri::journal] arrêt : images introuvables: aucun dossier d'images\n";
+        assert!(text.ends_with(expected), "{text}");
+        assert_eq!(undated(&text), undated(&stderr.text()), "la même ligne sur la sortie d'erreur");
+        // même avec un filtre qui ne garde que les erreurs
+        let (stderr, quiet) = (Written::default(), scratch.0.join("calme").join("capri.log"));
+        let only_errors = logger("error", &stderr, Some(open(&quiet, MAX_BYTES, &complaints)));
+        fatal_to(&only_errors, &mut unused, &err);
+        assert!(read(&quiet).contains("arrêt : images introuvables"), "{}", read(&quiet));
+        assert!(complaints.text().is_empty());
+    }
+
+    #[test]
+    fn with_the_error_level_off_the_error_still_reaches_the_standard_error() {
+        let scratch = Scratch::new("muet");
+        let (stderr, complaints, path) = (Written::default(), Written::default(), scratch.journal());
+        let silent = logger("off", &stderr, Some(open(&path, MAX_BYTES, &complaints)));
+        let err = anyhow!("aucun dossier d'images").context("images introuvables");
+        let mut direct = Written::default();
+        fatal_to(&silent, &mut direct, &err);
+        // comme quand `main` rendait l'erreur : `Error: ` et le `Debug` d'anyhow, causes comprises
+        assert_eq!(direct.text(), format!("Error: {err:?}\n"));
+        assert!(direct.text().contains("images introuvables") && direct.text().contains("aucun dossier"));
+        assert!(stderr.text().is_empty() && read(&path).is_empty(), "le journal ne prend rien");
+    }
+
+    #[test]
+    fn a_panic_leaves_its_place_and_its_thread_never_its_message() {
+        let scratch = Scratch::new("panique");
+        let (stderr, complaints, path) = (Written::default(), Written::default(), scratch.journal());
+        let usual = logger("info", &stderr, Some(open(&path, MAX_BYTES, &complaints)));
+        let here = std::panic::Location::caller();
+        assert!(record_panic(&usual, Some(here), Some("capri-essai")));
+        let text = read(&path);
+        let expected = format!(
+            " ERROR capri::journal] panique ({}:{}:{}, fil « capri-essai »)\n",
+            here.file(),
+            here.line(),
+            here.column()
+        );
+        assert!(text.ends_with(&expected), "{text}");
+        assert_eq!(undated(&text), undated(&stderr.text()));
+        // sans emplacement ni nom
+        assert!(record_panic(&usual, None, None));
+        assert!(read(&path).ends_with("panique (emplacement inconnu, fil « sans nom »)\n"));
+        // même filtré à `error`
+        let quiet = scratch.0.join("calme").join("capri.log");
+        let only_errors = logger("error", &Written::default(), Some(open(&quiet, MAX_BYTES, &complaints)));
+        assert!(record_panic(&only_errors, None, Some("main")));
+        assert!(read(&quiet).contains("panique (emplacement inconnu, fil « main »)"));
+        assert!(complaints.text().is_empty());
+    }
+
+    #[test]
+    fn a_panic_while_this_thread_writes_the_file_never_waits_for_its_lock() {
+        let scratch = Scratch::new("verrou");
+        let (stderr, complaints, path) = (Written::default(), Written::default(), scratch.journal());
+        let usual = logger("info", &stderr, Some(open(&path, MAX_BYTES, &complaints)));
+        // ce fil tient le verrou du fichier : rien n'est écrit, et rien n'attend
+        {
+            let _writing = Writing::enter();
+            assert!(!record_panic(&usual, None, Some("main")));
+        }
+        // le crochet écrit déjà une panique sur ce fil : il n'y revient pas
+        IN_HOOK.with(|busy| busy.set(true));
+        assert!(!record_panic(&usual, None, Some("main")));
+        IN_HOOK.with(|busy| busy.set(false));
+        assert!(read(&path).is_empty() && stderr.text().is_empty());
+        // une écriture du fichier rend la main au crochet, ensuite
+        write(&usual, "capri_app", log::Level::Info, "une ligne");
+        assert!(!WRITING.with(std::cell::Cell::get));
+        assert!(record_panic(&usual, None, Some("main")));
+        assert!(read(&path).contains("panique (emplacement inconnu"));
+        // et le drapeau est rendu même quand l'écriture est interrompue par une panique
+        let _ = std::panic::catch_unwind(|| {
+            let _writing = Writing::enter();
+            panic!("pendant l'écriture");
+        });
+        assert!(!WRITING.with(std::cell::Cell::get));
     }
 
     #[test]

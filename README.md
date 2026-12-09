@@ -1513,6 +1513,17 @@ pour qui la lance d'un terminal).
   aussi (`0700`, `0600` ; un fichier déjà là est resserré) ; sous Windows, ce sont les droits de
   ton dossier `AppData` qui le protègent. Elle n'écrit jamais à travers un lien symbolique ni
   par-dessus autre chose qu'un fichier ordinaire.
+- **Ce qu'il garde d'un arrêt** : une erreur qui l'arrête (ses images introuvables, la carte
+  graphique refusée…), au niveau `ERROR` (« arrêt : … », avec ses causes), avant qu'elle ne
+  quitte avec le code 1 ; une panique, au niveau `ERROR` aussi, mais seulement **son emplacement
+  et le nom du fil** (« panique (src/…rs:12:5, fil « main ») »), jamais son message, qui ne va
+  que sur la sortie d'erreur ; une erreur de la carte graphique que wgpu n'a pas prise, son texte
+  (ce que disent wgpu et le pilote, et nos étiquettes), puis l'arrêt. Il ne garde pas le message
+  d'une panique, ni un arrêt brutal (le système qui la tue). Avec `RUST_LOG=off`, l'erreur qui
+  l'arrête va sur la sortie d'erreur seulement (`Error: …`), comme avant. Essayé sur macOS le 9
+  décembre 2026 (un dossier d'images vide, `RUST_LOG=info` puis `off` : la ligne dans le fichier,
+  puis sur la sortie d'erreur seulement ; le code 1 les deux fois) ; la panique et l'erreur de
+  wgpu par des essais sans écran seulement.
 - **Jamais une panne** : dossier impossible à créer, disque plein, fichier retiré ou remplacé
   pendant qu'elle tourne : elle cesse d'écrire le fichier, le dit une fois sur la sortie
   d'erreur, et continue comme avant.
@@ -1821,6 +1832,48 @@ Aucune permission système n'est nécessaire. Pour plus de détails dans le term
 journal, voir « Son journal ») : `RUST_LOG=debug cargo run --release` ; pour comprendre ce que
 fait le hook :
 `CAPRI_HOOK_DEBUG=1` (il écrit alors une ligne sur sa sortie d'erreur).
+
+Lancée par un double-clic ou un raccourci (écrit le 9 décembre 2026, **jamais exécuté sur un vrai
+PC**) :
+
+- **la console** : `capri.exe` reste un programme console, parce qu'il est aussi une ligne de
+  commande (`capri chat …`, dont la saisie d'une clé sans écho) : lancé d'un terminal, il en
+  partage la console, et le terminal attend sa fin. Lancé par l'Explorateur, Windows lui ouvre
+  une console à lui : l'app à fenêtre la quitte aussitôt si elle n'est qu'à elle
+  (`capri_platform::console`, `GetConsoleProcessList` puis `FreeConsole` ; ses poignées standard
+  de console sont remplacées par `NULL` et laissées ouvertes, exprès). Le prix : une fenêtre
+  de console apparaît un instant au lancement. Une ligne de son journal dit ce qu'elle a fait
+  (« console : elle n'était qu'à elle, elle l'a quittée », « … partagée avec un autre programme,
+  elle la garde »). Le sous-système fenêtre, sans cet instant, a été écarté : un shell n'attendrait
+  plus la commande, et le shell et `capri chat key` liraient le même clavier. Plus tard, un
+  manifeste (`consoleAllocationPolicy`, Windows 11 24H2 et suivants) pourrait effacer cet
+  instant : pas fait. **Limite, et contrainte pour le futur installeur** : elle ne compte les
+  programmes de sa console qu'au lancement. Lancée par un programme console qui la partage sans
+  attendre sa fin (`start /b`, `Start-Process -NoNewWindow`, un lanceur console sans option),
+  elle la garde ; ce programme fini, fermer la console l'arrête encore. Un lanceur doit donc la
+  lancer avec `DETACHED_PROCESS` (aucune console, aucune fenêtre : elle n'a rien à quitter), ou
+  à défaut `CREATE_NEW_CONSOLE` (une console à elle seule, qu'elle quitte, avec le même instant
+  de console qu'au double-clic) ;
+- **le runtime C** : lié dans les deux programmes (`.cargo/config.toml`, `+crt-static` pour
+  `x86_64-pc-windows-msvc` seulement) : ni `VCRUNTIME140.dll` ni le paquet « Visual C++
+  Redistributable » ne sont nécessaires. La CI et la publication le vérifient sur leur runner
+  Windows (`tools/windows/no-vcruntime.ps1`, `DUMPBIN /DEPENDENTS` des outils de Visual Studio) ;
+- **un arrêt** est écrit dans son journal (`%LOCALAPPDATA%\Capri\logs\capri.log`), au niveau
+  `ERROR` : une erreur qui l'arrête, avec ses causes ; une panique, son emplacement et son fil
+  seulement ; une erreur de la carte graphique non prise par wgpu, son texte (voir « Son
+  journal »). Sans console, la sortie d'erreur ne mène nulle part : le fichier est ce qui reste.
+
+À regarder sur un vrai PC : la console qui apparaît puis se ferme d'elle-même au double-clic
+(sous Windows 11, le terminal par défaut peut être Windows Terminal : son onglet se ferme-t-il,
+ou reste-t-il ouvert sur « processus terminé » ?), alors que ses anciennes poignées de console
+restent ouvertes ; d'un terminal, `capri` garde sa console et
+`capri chat status` y écrit ; fermer la console d'un `capri` lancé d'un terminal l'arrête ; un
+`dumpbin /dependents capri.exe` sans `VCRUNTIME140.dll` ; ses images retirées, la ligne `ERROR`
+dans le fichier ; sur une carte graphique qui refuse la transparence, une ligne `ERROR` de la
+carte graphique ou d'une panique dans le fichier ; et `capri-hook.exe`, appelé par Claude Code à
+chaque événement : une console clignote-t-elle ? Lancé par un Claude Code ouvert dans un terminal,
+il en partage la console ; lancé autrement (une extension d'éditeur, une app), sa documentation ne
+dit pas si la fenêtre est cachée. Il n'a pas été changé.
 
 ## Publier une version
 

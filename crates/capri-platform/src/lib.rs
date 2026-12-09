@@ -33,12 +33,16 @@
 //! horodatage par un serveur ni notarisation, et les noms des identités de signature du trousseau,
 //! seulement pour une app installée signée par une identité). Refus explicite ailleurs que sur
 //! macOS.
+//!
+//! Et, sous Windows, la console que le système donne à l'app lancée par l'Explorateur, qu'elle
+//! quitte quand elle n'est qu'à elle ([`console`]) ; rien à faire ailleurs.
 
 use raw_window_handle::{HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle};
 use winit::event::{MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoopBuilder};
 
 pub mod codesign;
+pub mod console;
 pub mod desk;
 mod ear;
 pub mod keychain;

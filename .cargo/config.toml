@@ -1,0 +1,16 @@
+# Le runtime C de Microsoft lié dans les programmes Windows (`+crt-static`, d'après « Static and
+# dynamic C runtimes » de la référence de Rust) : sans lui, `capri.exe` et `capri-hook.exe`
+# demanderaient VCRUNTIME140.dll, absent d'un Windows neuf. Pour cette cible seulement : macOS et
+# Linux ne changent pas.
+#
+# Ce que cela implique (documentation de Cargo, `build.rustflags`) :
+# - sans `--target`, sur un PC Windows (la CI), les scripts de construction et les macros
+#   procédurales le reçoivent aussi : sans conséquence, aucune dépendance ne compile de C (un
+#   code C devrait alors l'être en `/MT`, cf. `CARGO_CFG_TARGET_FEATURE`) ;
+# - `RUSTFLAGS` ou `CARGO_ENCODED_RUSTFLAGS`, posées, remplaceraient ce réglage au lieu de s'y
+#   ajouter : ni la CI ni la publication n'en posent ;
+# - le Clippy croisé depuis un Mac (`--target x86_64-pc-windows-msvc`) le reçoit, sans rien lier.
+#
+# Vérifié sur le runner Windows, après la construction, par `tools/windows/no-vcruntime.ps1`.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

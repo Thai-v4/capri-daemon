@@ -188,10 +188,21 @@ pub enum Refusal {
 }
 
 impl Refusal {
-    /// Bulle : une phrase courte, jamais une commande de terminal, sauf pour une version qui
-    /// change ce que contient l'app (l'app ne sait pas faire cette installation-là).
+    /// Bulle, sur macOS : une phrase courte, jamais une commande de terminal, sauf pour une
+    /// version qui change ce que contient l'app (l'app ne sait pas faire cette installation-là).
     pub fn say(&self) -> String {
+        self.say_on(true)
+    }
+
+    /// Bulle : [`say`](Self::say), sur un système qui sait l'installer (`installs_here`, macOS)
+    /// ou non. Ailleurs, une version qui change ce que contient l'app ne renvoie à aucun outil
+    /// (`tools/install-macos.sh` n'y a pas de sens, et l'installeur de Windows n'existe pas
+    /// encore) : la phrase de son menu, qui dit seulement qu'il faudra la réinstaller.
+    pub fn say_on(&self, installs_here: bool) -> String {
         match self {
+            Self::NotInstallable { latest, why: why @ Obstacle::Bundle { .. } } if !installs_here => {
+                super::say::detail(&Verdict::NotInstallable { latest: *latest, why: *why })
+            }
             Self::Unsupported => "Je ne sais pas encore m'installer seule sur ce système".to_owned(),
             Self::NotInApp => "Je ne tourne pas depuis mon app : je ne peux pas m'y installer".to_owned(),
             Self::NotWritable => "Je n'ai pas le droit d'écrire à côté de mon app".to_owned(),
@@ -388,7 +399,7 @@ impl Installation {
                     Verdict::Installable { .. } => None,
                 };
                 if let Some(refusal) = refused {
-                    return Reply::say(refusal.say());
+                    return Reply::say(refusal.say_on(here.supported));
                 }
                 match plan(manifest, &here.installed) {
                     Ok(plan) => {
@@ -708,6 +719,40 @@ mod tests {
         assert_eq!(Installation::new().menu_line(Some(&found(&same)), true), None);
         assert_eq!(Installation::new().menu_line(None, true), None);
         assert_eq!(Installation::new().chosen(None, &HERE), Reply { order: Order::Nothing, say: None });
+    }
+
+    /// Hors de macOS (Windows, Linux), une version qui change ce que contient l'app ne renvoie ni
+    /// au script de macOS, ni à aucune commande, ni à un installeur qui n'existe pas encore ; la
+    /// phrase de macOS ne change pas.
+    #[test]
+    fn elsewhere_a_version_that_changes_the_app_names_no_tool() {
+        let windows = Here { supported: false, ..HERE };
+        let bundle = manifest("0.2.0", 2);
+        let reply = Installation::new().chosen(Some((&found(&bundle), &bundle)), &windows);
+        assert_eq!(reply.order, Order::Nothing);
+        let said = reply.say.expect("une phrase");
+        assert_eq!(said, "La 0.2.0 change ce que contient mon app : il faudra me réinstaller");
+        for banned in ["tools/", "install-macos", ".sh", "capri ", "installeur", "`"] {
+            assert!(!said.contains(banned), "{said}");
+        }
+        // sur macOS, la même version garde sa phrase, qui renvoie au script
+        let refusal = Refusal::NotInstallable {
+            latest: Version::new(0, 2, 0),
+            why: Obstacle::Bundle { published: 2, installed: 1 },
+        };
+        assert_eq!(refusal.say(), refusal.say_on(true));
+        assert_eq!(refusal.say(), "La 0.2.0 change mon app : réinstalle-moi par tools/install-macos.sh");
+        assert_eq!(refusal.say_on(false), said);
+        // tous les autres refus disent la même chose partout
+        let changes_the_app =
+            |other: &Refusal| matches!(other, Refusal::NotInstallable { why: Obstacle::Bundle { .. }, .. });
+        for other in refusals().into_iter().filter(|other| !changes_the_app(other)) {
+            assert_eq!(other.say_on(false), other.say(), "{other:?}");
+        }
+        // une version installable ailleurs que sur macOS : elle dit qu'elle ne sait pas
+        let newer = manifest("0.2.0", 1);
+        let reply = Installation::new().chosen(Some((&found(&newer), &newer)), &windows);
+        assert_eq!(reply.say, Some(Refusal::Unsupported.say()));
     }
 
     fn refusals() -> Vec<Refusal> {

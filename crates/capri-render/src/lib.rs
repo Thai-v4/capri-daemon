@@ -829,7 +829,34 @@ fn open(
         memory_hints: wgpu::MemoryHints::MemoryUsage,
         ..Default::default()
     }))?;
+    device.on_uncaptured_error(std::sync::Arc::new(uncaptured));
     Ok((adapter, device, queue))
+}
+
+/// Une erreur de wgpu qu'aucune portée n'a prise : écrite au journal, au niveau `error`, puis
+/// l'arrêt, comme le fait le gestionnaire par défaut de wgpu (une panique), pour que rien ne
+/// continue sur une carte graphique dans un état invalide.
+///
+/// Ce que dit son texte, lu dans les sources de wgpu 30 (`backend/wgpu_core.rs` : `handle_error_inner`,
+/// `format_error` ; `api/device.rs` : `Display for Error`) : « Out of Memory », ou l'arbre des
+/// erreurs de wgpu-core (le nom de la fonction de wgpu, l'étiquette de la ressource, des
+/// dimensions, des formats, et ce que dit le pilote de la carte graphique). Nos étiquettes sont
+/// toutes écrites en dur, nos shaders aussi : rien de l'utilisateur, d'une autre app ni d'une
+/// fenêtre n'y entre (ni le texte du bandeau, ni les pixels, qui ne sont jamais cités). Le
+/// message de la panique, lui, ne répète pas l'erreur.
+fn uncaptured(err: wgpu::Error) {
+    log::error!("{}", uncaptured_line(&err));
+    panic!("erreur de la carte graphique non capturée (voir la ligne d'avant)");
+}
+
+/// La ligne du journal d'une erreur de wgpu non capturée.
+fn uncaptured_line(err: &wgpu::Error) -> String {
+    let kind = match err {
+        wgpu::Error::OutOfMemory { .. } => "mémoire épuisée",
+        wgpu::Error::Validation { .. } => "validation",
+        wgpu::Error::Internal { .. } => "interne",
+    };
+    format!("carte graphique, erreur non capturée ({kind}) : {}", err.to_string().trim_end())
 }
 
 /// Les pixels font-ils bien la taille annoncée ?
@@ -932,6 +959,30 @@ pub fn premultiply_in_place(rgba: &mut [u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_uncaptured_gpu_error_is_logged_then_stops_her() {
+        let source = || -> wgpu::ErrorSource { "cause".into() };
+        let invalid = wgpu::Error::Validation {
+            source: source(),
+            description: "Validation Error\n\nCaused by:\n  In a set_pipeline command\n".to_owned(),
+        };
+        assert_eq!(
+            uncaptured_line(&invalid),
+            "carte graphique, erreur non capturée (validation) : Validation Error\n\nCaused by:\n  \
+             In a set_pipeline command"
+        );
+        let full = wgpu::Error::OutOfMemory { source: source() };
+        assert_eq!(
+            uncaptured_line(&full),
+            "carte graphique, erreur non capturée (mémoire épuisée) : Out of Memory"
+        );
+        // l'arrêt d'avant est gardé : une panique, dont le message ne répète pas l'erreur
+        let stopped = std::panic::catch_unwind(|| uncaptured(wgpu::Error::OutOfMemory { source: source() }));
+        let message = stopped.expect_err("elle s'arrête");
+        let message = message.downcast_ref::<&str>().expect("un message fixe");
+        assert!(!message.contains("Out of Memory"), "{message}");
+    }
 
     #[test]
     fn premultiplies_colors_by_alpha() {

@@ -629,7 +629,8 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   plan (`plan` : une version `Installable` dont la cible macOS donne exactement `capri`,
   `capri-hook` et `Info.plist`, chacun à sa place, `Slot`), l'`Info.plist` reçu vérifié
   (`check_info` : notre identifiant de bundle, la version du manifeste deux fois, notre
-  programme), les refus et leurs phrases (`Refusal`, `say` et `for_log`), et le déroulé, une
+  programme), les refus et leurs phrases (`Refusal`, `say` et `for_log` ; `say_on`, hors de
+  macOS, ne renvoie à aucun outil pour une version qui change l'app), et le déroulé, une
   machine à états (`Installation` : la ligne choisie, les étapes, l'app prête, le redémarrage,
   et la ligne du menu qui en découle). L'adresse d'un fichier se calcule par la source
   (`Source::asset_url` : `asset_url` chez GitHub, la même forme sous le faux serveur d'essai).
@@ -677,12 +678,18 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   calques du film ne coûtent plus rien ensuite. `Renderer::trim` les lâche **sans attendre** la
   carte graphique : il sert à la fin d'un glitch, quand elle est à l'écran ; `settle`, qui attend,
   reste pour les moments où plus rien ne se dessine. `Offscreen` fait le même rendu dans une image en mémoire, pour les essais.
-  Couleurs prémultipliées de bout en bout.
+  Couleurs prémultipliées de bout en bout. Une erreur de wgpu qu'aucune portée ne prend
+  (`Device::on_uncaptured_error`, posé à la création du périphérique : `uncaptured`) est écrite
+  par `log` au niveau `error`, puis l'arrêt, comme le gestionnaire par défaut de wgpu (une
+  panique, dont le message ne répète pas l'erreur). Son texte, lu dans les sources de wgpu 30 :
+  « Out of Memory », ou l'arbre des erreurs de wgpu-core (fonction de wgpu, étiquette de la
+  ressource, dimensions, formats, et ce que dit le pilote) ; nos étiquettes et nos shaders sont
+  écrits en dur, rien de l'utilisateur n'y entre. Toute étiquette nouvelle reste écrite en dur.
 - Les appels système et l'`unsafe` lié à l'OS vivent dans **deux crates, et nulle part
   ailleurs** : `capri-platform` (la fenêtre, la voix, le micro, le trousseau, la liste des
   fenêtres, l'inscription à l'ouverture de session, le lancement d'Ollama, un fichier montré dans
   le Finder, la signature de l'app qu'une mise à jour refait et le relais vers son programme de
-  fin) et `capri-ipc` (le canal local).
+  fin, la console de Windows quittée par l'app à fenêtre) et `capri-ipc` (le canal local).
 - `capri-ipc` : socket Unix ou tube nommé Windows, réservés à l'utilisateur. À part de
   `capri-platform` parce que `capri-hook` le charge à chaque événement de Claude Code : ni winit
   ni AppKit ici. Sous Windows, un tube n'a pas la file d'attente d'une socket : un thread
@@ -775,6 +782,28 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   par `/usr/bin/security find-identity -v -p codesigning`, appelée seulement pour une app
   installée signée par une identité ; leur sortie n'est jamais recopiée ; ailleurs :
   `CodesignError::Unavailable`).
+  Et la console de Windows (`console.rs` : `detach_if_alone`, que `main` appelle pour l'app à
+  fenêtre seulement, au tout début, jamais pour une commande de terminal). `capri.exe` reste un
+  programme console, parce qu'il est aussi une ligne de commande, dont la saisie d'une clé sans
+  écho : le sous-système fenêtre est écarté (d'après « Console Allocation Policy » et « Creation
+  of a Console » de Microsoft, un shell ne l'attendrait plus et lirait le même clavier que lui).
+  Lancée par l'Explorateur, la console n'a qu'elle (`GetConsoleProcessList` : `alone`, essayé
+  partout) : ses poignées standard qui sont des consoles sont remplacées par `NULL`
+  (`SetStdHandle` ; Rust écrit alors comme vers `NUL`) et **laissées ouvertes, exprès** (notre
+  prudence, pas une règle documentée : une DLL du processus a pu en garder une copie, et un numéro
+  fermé pourrait désigner ensuite un de nos fichiers ; le coût, trois poignées au plus) ; puis
+  `FreeConsole`, dont la page ne dit pas ce qu'il advient d'elles. Partagée (un terminal, ou le
+  programme qui l'a lancée), elle la garde. Le prix : la console apparaît un instant. **Limite,
+  et contrainte pour le futur installeur** : le nombre n'est lu qu'au lancement ; lancée par un
+  programme console qui partage sa console sans attendre sa fin (`start /b`,
+  `Start-Process -NoNewWindow`, un lanceur sans option), elle la garde, et ce programme fini, la
+  fermer l'arrête encore. Un lanceur doit la lancer avec `DETACHED_PROCESS` (« Process Creation
+  Flags » : elle n'hérite d'aucune console, aucune fenêtre ne s'ouvre ; `GetConsoleProcessList`
+  échoue alors et elle n'a rien à quitter, `Detach::NoConsole`) ; `CREATE_NEW_CONSOLE` marche
+  aussi (une console à elle seule, qu'elle quitte), avec l'instant de console en plus. `Detach` dit
+  ce qu'elle a fait, `for_log` la ligne du journal ; ailleurs que sous Windows, `Detach::NotHere`,
+  rien à faire. Compilé par le Clippy croisé et la CI, **jamais exécuté sur un vrai PC**. Un
+  manifeste `consoleAllocationPolicy` (Windows 11 24H2 et suivants) effacerait l'instant : pas fait.
 - `capri-app` : assemble le tout. Pas d'appel système direct ici (sauf menus via `tray-icon`).
   La fenêtre passe toujours par `capri_platform::Overlay`, jamais par `winit::window::Window`.
   Les clés passent par `keys` (le trait `KeyStore` : le trousseau du système, ou un trousseau en
@@ -907,9 +936,18 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   commandes de terminal sont servies avant et n'écrivent aucun fichier ; l'essai
   `journal_des_commandes` les lance pour de vrai) ; `NoWireLog`, qui enveloppe deux journaux
   d'`env_logger` réglés par le même `RUST_LOG`, la sortie d'erreur (inchangée) et le fichier
-  (`LogFile`, sans couleurs) ; et `show`, ce que fait « Montrer le journal » de ses menus (le
+  (`LogFile`, sans couleurs) ; `show`, ce que fait « Montrer le journal » de ses menus (le
   fichier montré par `capri_platform::launch::reveal` s'il est là, sinon une phrase pour le
-  bandeau).
+  bandeau) ; `fatal`, l'erreur rendue qui arrête l'app à fenêtre (`main` : `windowed`), écrite
+  au niveau `error` avec toutes ses causes, puis le code de sortie 1 ; `RUST_LOG` fermé au niveau
+  `error`, sur la sortie d'erreur seulement, comme avant (`Error: {err:?}`) (essayé sans écran,
+  et sur macOS le 9 décembre 2026 avec un dossier d'images vide, `RUST_LOG=info` et `off`) ; et
+  `watch_panics`, le crochet de panique de l'app à fenêtre seulement, posé après `start` : au
+  niveau `error`, l'emplacement de la panique et le nom du fil, **jamais son message**
+  (arbitraire), puis le crochet d'avant. Il n'attend jamais le verrou du fichier : rien si ce fil
+  y écrit (`WRITING`, posé par `LogFile::write`, rendu même sur une panique) ou s'il écrit déjà
+  une panique (`IN_HOOK`). Limite : une panique pendant l'écriture du fichier empoisonnerait le
+  verrou d'`env_logger`, dont chaque ligne suivante paniquerait ; `LogFile` ne panique jamais.
   `update_setup` tient la case « Chercher les mises à jour » (`update.json`, cochée sans
   fichier, décochée s'il est illisible), ce qui tourne ici (`installed` : la version du
   `Cargo.toml`, `tools/macos/bundle-format` lu par `include_str!`, `capri_chat::update::TARGET`),
@@ -1090,7 +1128,19 @@ Les deux clippy croisés tiennent parce qu'aucune dépendance ne compile de C (s
 wayland-backend tire `cc`, mais ne s'en sert qu'avec sa fonction `log`, qui n'est pas active) :
 pas de rustls (son fournisseur par défaut dans ureq, ring, compile du C, et son script de
 construction échoue vers Windows depuis un Mac), pas d'OpenSSL. Ne pas en ajouter sans revérifier
-les trois. Un décodeur WebP en Rust pur (la fonction `webp` du crate `image`) a servi
+les trois. **Le runtime C de Microsoft est lié dans les programmes Windows**
+(`.cargo/config.toml` : `+crt-static` pour `x86_64-pc-windows-msvc` seulement, d'après « Static
+and dynamic C runtimes » de la référence de Rust) : sans lui, ils demanderaient
+`VCRUNTIME140.dll`, absent d'un Windows neuf. Sans `--target`, sur la CI Windows, scripts de
+construction et macros procédurales le reçoivent aussi (documentation de Cargo) : sans
+conséquence tant qu'aucune dépendance ne compile de C (un tel code devrait l'être en `/MT`).
+`RUSTFLAGS` ou `CARGO_ENCODED_RUSTFLAGS`, posées, **remplaceraient** ce réglage : ni la CI ni la
+publication n'en posent (ni `dtolnay/rust-toolchain`, ni `Swatinem/rust-cache`, d'après leur
+documentation). La CI et la publication vérifient les deux `.exe` sur leur runner Windows après
+`cargo build --release` : `tools/windows/no-vcruntime.ps1` (`DUMPBIN /DEPENDENTS`, trouvé par
+`vswhere` à sa place documentée ; Visual Studio 2022 et ses outils MSVC sont sur les runners,
+d'après leur README) refuse toute DLL `vcruntime*` ou `msvcp*`. Écrit le 9 décembre 2026, pas
+encore passé dans la CI. Un décodeur WebP en Rust pur (la fonction `webp` du crate `image`) a servi
 quelques heures à l'intro du coucou, puis a été retiré avec elle le 24 novembre 2026 : le crate
 `image` ne décode que du PNG.
 Tout comportement visible (transparence, clics, animation) se vérifie à la main : dire
@@ -1221,6 +1271,8 @@ une fausse commande `security` placée en tête du `PATH`.
   `bundle-macos`, ni `install-macos`, ni `codesign`, ni `assets/`, ne signe rien, ne reçoit ni
   certificat ni clé, et ne joint à la version que les deux binaires de chaque système,
   `Info.plist` et `latest.json`. Un essai de `assets.rs` le vérifie, sur lui et sur `ci.yml`.
+  Sur son runner Windows, il vérifie aussi que les deux `.exe` n'importent pas le runtime C de
+  Visual C++ (`tools/windows/no-vcruntime.ps1`, comme la CI).
 - `tools/release-manifest.sh <dossier> <version> <format> <bundle>` écrit `latest.json` sur la
   sortie standard (bash 3.2 et Ubuntu, `shasum` ou `sha256sum`, pas de `jq`, aucun réseau) ; le
   contrat du manifeste (noms des fichiers de la version, champs) est celui que lit l'app, et le
@@ -1274,9 +1326,11 @@ une fausse commande `security` placée en tête du `PATH`.
   l'utilisateur le 23 novembre 2026. D'elle-même, elle ne fait toujours que lire le manifeste.
   1. **Le geste** : la ligne « Installer la version … » de son menu (là seulement si la version
      est `Installable` et que ce système sait l'installer ; ailleurs, la ligne dit pourquoi :
-     Windows et Linux, une version qui change ce que contient l'app, avec alors le seul renvoi
-     permis à une commande, `tools/install-macos.sh`, puisque l'app ne sait pas faire cette
-     installation-là). Puis « Redémarrer pour passer à la … », le second geste.
+     Windows et Linux, une version qui change ce que contient l'app, avec alors, sur macOS
+     seulement, le seul renvoi permis à une commande, `tools/install-macos.sh`, puisque l'app ne
+     sait pas faire cette installation-là ; sous Windows et Linux, aucun outil n'est nommé, ni
+     l'installeur de Windows qui n'existe pas encore : « il faudra me réinstaller »,
+     `Refusal::say_on`). Puis « Redémarrer pour passer à la … », le second geste.
   2. **Ce qui part** : les trois fichiers de la version (`capri`, `capri-hook`, `Info.plist` de
      la cible `macos-arm64`, exactement ceux-là), chacun par un `GET` à l'adresse que calcule
      `asset_url` (jamais lue dans le manifeste), par la même règle que le manifeste (mêmes hôtes,
@@ -1652,10 +1706,20 @@ une fausse commande `security` placée en tête du `PATH`.
   ferait dépasser la borne, même si une ligne se répète en boucle. **Réservé à l'utilisateur** :
   dossier créé en `0700`, fichier en `0600` (resserré s'il existait) sous Unix ; jamais écrit à
   travers un lien ni par-dessus autre chose qu'un fichier ordinaire (alors, pas de fichier, et
-  elle continue). **Jamais une panne d'elle** : quoi qu'il arrive au fichier, il cesse d'écrire,
-  le dit une fois sur la sortie d'erreur, ne panique jamais (le verrou d'`env_logger` serait
-  empoisonné : jamais d'`unwrap`, jamais de `log::…` depuis son écriture), et la sortie d'erreur
-  continue. Chaque ligne est écrite tout de suite, sans tampon. Le même filtre (`RUST_LOG`) et le
+  elle continue). **Ce qui y est écrit d'un arrêt** : une erreur rendue par l'app à fenêtre
+  (`journal::fatal`, au niveau `error`, « arrêt : » et toute sa chaîne de causes ; ces messages
+  sont ceux de son code et des bibliothèques qui la lancent, chemins et refus du système, jamais
+  ce qui se dit, une clé, une fenêtre d'une autre app ni une annonce de musique) ; une panique
+  (`journal::watch_panics`) : son emplacement (fichier source, ligne, colonne) et le nom du fil,
+  **jamais son message**, qui ne part que sur la sortie d'erreur ; une erreur de wgpu non
+  capturée : son texte (voir `capri-render`), puis la panique. **Ce qui n'y est pas** : le
+  message d'une panique, une panique pendant que ce fil écrit le fichier, un arrêt brutal sans
+  panique (le système qui la tue, un abandon). Sans console (Explorateur, double-clic), la sortie
+  d'erreur ne mène nulle part : le fichier est alors tout ce qui reste.
+  **Jamais une panne d'elle** : quoi qu'il arrive au fichier, il cesse d'écrire, le dit une fois
+  sur la sortie d'erreur, ne panique jamais (le verrou d'`env_logger` serait empoisonné : jamais
+  d'`unwrap`, jamais de `log::…` depuis son écriture), et la sortie d'erreur continue. Chaque ligne
+  est écrite tout de suite, sans tampon. Le même filtre (`RUST_LOG`) et le
   même format (celui d'`env_logger`, en temps universel) que la sortie d'erreur, qui ne change pas.
   Elle ne le relit jamais, et **rien n'en part nulle part** : ni réseau, ni cerveau, ni
   téléversement. **Les interdits du journal valent d'autant plus qu'il reste sur le disque** :
