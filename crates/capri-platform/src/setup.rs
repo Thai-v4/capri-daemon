@@ -18,7 +18,9 @@
 //! - rien n'est écrit dans le journal ici, aucun titre de fenêtre ni nom d'app n'est lu.
 //!
 //! **Écrit et compilé depuis un Mac, jamais exécuté sur un vrai PC.** Ses essais Windows tournent
-//! dans la CI (windows-latest). Ce qui n'y est que supposé est écrit « supposé » à sa place.
+//! dans la CI (windows-latest) : les douze y sont passés le 9 décembre 2026. Ce qui reste supposé
+//! est écrit « supposé » à sa place ; ce que la documentation ne dit pas et que ces essais
+//! vérifient est dit « vérifié dans la CI ».
 //!
 //! Ailleurs que sous Windows : [`SetupError::Unavailable`].
 
@@ -101,8 +103,8 @@ pub enum Usage {
     /// Personne ne le tient ouvert : on peut le remplacer.
     Free,
     /// Le système refuse de l'ouvrir en écriture sans partage (`ERROR_SHARING_VIOLATION`) : un
-    /// processus le tient ouvert, ou il tourne (supposé pour un `.exe` qui tourne, voir
-    /// [`usage`]).
+    /// processus le tient ouvert, ou il tourne (pour un `.exe` qui tourne : pas documenté, vérifié
+    /// dans la CI sur le programme d'essai, voir [`usage`]).
     InUse,
     /// Il n'y a rien à ce chemin.
     Absent,

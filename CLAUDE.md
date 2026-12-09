@@ -866,9 +866,9 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
     `Failed(code)`) : `CreateFileW` en écriture, sans partage, `OPEN_EXISTING`, sans suivre un
     lien, la poignée refermée aussitôt ; `ERROR_SHARING_VIOLATION` vaut « en cours
     d'utilisation ». Rien n'est écrit, aucun processus n'est énuméré, tué ni signalé.
-    **Supposé** : qu'un `.exe` qui tourne refuse cette ouverture (la page de `CreateFileW` ne
-    parle que des poignées et des projections en écriture) ; l'essai
-    `the_running_test_program_is_in_use` le vérifie dans la CI sur le programme d'essai ;
+    **Pas documenté, vérifié dans la CI** : qu'un `.exe` qui tourne refuse cette ouverture (la
+    page de `CreateFileW` ne parle que des poignées et des projections en écriture) ; l'essai
+    `the_running_test_program_is_in_use` le vérifie sur le programme d'essai ;
   - le raccourci du menu Démarrer (`write_shortcut`, `find_shortcut`, `remove_shortcut`,
     `Shortcut` : cible, dossier de travail, description ; `Found`) : `IShellLinkW` et
     `IPersistFile` (le crate `windows`), écrit sous un nom temporaire du même dossier
@@ -888,14 +888,18 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   - lancer un programme sans console (`start_detached`) : chemin absolu, `DETACHED_PROCESS`,
     entrée et sorties nulles, dossier de travail celui du programme, sans attendre sa fin
     (sous Windows, rien à relever : pas de thread comme `launch::start_program` sur macOS).
-  Aussi **supposés** : que `GetPath` sans drapeau rend le chemin long tel qu'il a été écrit, et
-  que `Save` accepte un nom sans `.lnk`. Rien n'est écrit au journal ici. Ses essais Windows
+  Pas documentés non plus, et vérifiés dans la CI par l'essai d'aller-retour du raccourci : que
+  `GetPath` sans drapeau rend la cible et le dossier tels qu'ils ont été écrits, et que `Save`
+  accepte un nom sans `.lnk`. Rien n'est écrit au journal ici. Ses essais Windows
   (raccourci écrit, relu, remplacé, retiré ; refus d'un raccourci étranger, d'un fichier qui
   n'en est pas un, d'un dossier ; programme d'essai en cours d'utilisation ; fichier libre,
   ouvert, absent, dossier ; dossiers connus ; `cmd.exe` lancé sans console, qui écrit un
   fichier et s'arrête) travaillent dans un dossier temporaire, jamais dans le vrai menu
-  Démarrer ni le vrai dossier des programmes. **Écrit et compilé depuis un Mac (Clippy croisé),
-  jamais exécuté : ni par la CI au moment de l'écrire, ni sur un vrai PC.**
+  Démarrer ni le vrai dossier des programmes. Écrit et compilé depuis un Mac (Clippy croisé) le
+  9 décembre 2026, et **passé dans la CI le même jour, sur son runner Windows** (ses douze
+  essais, dont les huit qui touchent au système). **Jamais exécuté sur un vrai PC.** Reste
+  supposé : `ShellLink` depuis un thread où COM est d'un autre modèle, et qu'un programme qui
+  tourne se laisse renommer.
 - `capri-app` : assemble le tout. Pas d'appel système direct ici (sauf menus via `tray-icon`).
   La fenêtre passe toujours par `capri_platform::Overlay`, jamais par `winit::window::Window`.
   Les clés passent par `keys` (le trait `KeyStore` : le trousseau du système, ou un trousseau en

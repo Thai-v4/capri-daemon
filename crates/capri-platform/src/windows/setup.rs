@@ -1,5 +1,6 @@
 //! Windows : ce que demande l'installeur. **Écrit et compilé depuis un Mac, jamais exécuté sur un
-//! vrai PC** ; ses essais tournent dans la CI (windows-latest).
+//! vrai PC** ; ses essais tournent dans la CI (windows-latest), où ils sont passés le 9 décembre
+//! 2026.
 //!
 //! - les dossiers connus : `SHGetKnownFolderPath` (windows-sys), le chemin rendu libéré par
 //!   `CoTaskMemFree` que l'appel réussisse ou non, comme le demande sa page ;
@@ -107,11 +108,12 @@ fn known_folder(id: &GUID, what: &'static str) -> Result<PathBuf, SetupError> {
 /// « has a file mapping with write access ». Un fichier qu'un autre processus tient ouvert
 /// (lecture comprise) refuse donc notre ouverture.
 ///
-/// **Supposé** : qu'un `.exe` qui tourne refuse lui aussi cette ouverture en écriture, par une
-/// violation de partage. La documentation de `CreateFileW` ne parle pas des programmes en cours
-/// d'exécution ; l'essai `the_running_test_program_is_in_use` le vérifie dans la CI, sur le
-/// programme d'essai lui-même. L'accès `DELETE` seul ne suffirait pas : Windows laisse renommer un
-/// programme qui tourne (supposé aussi, d'après l'usage courant, non documenté ici).
+/// **Pas documenté, vérifié dans la CI** : qu'un `.exe` qui tourne refuse lui aussi cette ouverture
+/// en écriture, par une violation de partage. La documentation de `CreateFileW` ne parle pas des
+/// programmes en cours d'exécution ; l'essai `the_running_test_program_is_in_use` le vérifie sur le
+/// programme d'essai lui-même (passé le 9 décembre 2026 sur windows-latest ; jamais sur un vrai
+/// PC). L'accès `DELETE` seul ne suffirait pas : Windows laisse renommer un programme qui tourne
+/// (**supposé**, d'après l'usage courant, non documenté ici, et qu'aucun essai ne vérifie).
 ///
 /// `OPEN_EXISTING` n'ouvre que ce qui existe, sans le créer ni le tronquer ; rien n'est écrit, et la
 /// poignée est refermée aussitôt. `FILE_FLAG_OPEN_REPARSE_POINT` : un lien n'est jamais suivi (et un
@@ -216,7 +218,8 @@ impl Drop for Com {
 /// raccourci doit être chargé (`IPersistFile::Load`, ici en lecture, `STGM_READ`) avant
 /// `GetPath`. Il n'est jamais « résolu » (`Resolve`, qui pourrait chercher sa cible ailleurs et
 /// afficher une fenêtre) : on lit ce qui y est écrit. Sans drapeau, `GetPath` rend le chemin long
-/// (supposé : la page ne décrit que `SLGP_SHORTPATH`, le chemin court, et `SLGP_RAWPATH`) ; sans
+/// (pas documenté : la page ne décrit que `SLGP_SHORTPATH`, le chemin court, et `SLGP_RAWPATH` ;
+/// dans la CI, l'essai d'aller-retour relit la cible et le dossier tels qu'ils ont été écrits) ; sans
 /// `WIN32_FIND_DATAW` (« If this parameter is NULL, then no additional information is
 /// returned »). Un chemin vide (`S_FALSE` : « no path is retrieved »), ou qui remplit tout le
 /// tampon (`MAX_PATH`, le plus long que `GetPath` rende d'après sa page), est refusé.
@@ -298,8 +301,8 @@ pub fn find_shortcut(file: &Path, ours: &Path) -> Result<Found, SetupError> {
 
 /// Le nom temporaire d'un raccourci, dans le même dossier : `.<nom>.capri-tmp-<processus>`, sans
 /// l'extension `.lnk`, pour que le menu Démarrer ne le prenne pas pour un raccourci le temps de
-/// l'écrire (supposé : `IPersistFile::Save` d'un raccourci ne demande pas l'extension ; l'essai
-/// d'aller-retour le vérifie dans la CI).
+/// l'écrire (pas documenté : `IPersistFile::Save` d'un raccourci ne demande pas l'extension ;
+/// l'essai d'aller-retour le vérifie dans la CI, où il est passé le 9 décembre 2026).
 fn temporary_for(file: &Path) -> PathBuf {
     let name = file.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     file.with_file_name(format!(".{name}.capri-tmp-{}", std::process::id()))
@@ -545,8 +548,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// Le programme d'essai tourne : c'est lui qui exécute cet essai. **Ce qu'il vérifie est
-    /// supposé dans le code** : qu'un `.exe` qui tourne refuse l'ouverture en écriture sans partage.
+    /// Le programme d'essai tourne : c'est lui qui exécute cet essai. **Ce qu'il vérifie n'est pas
+    /// documenté** : qu'un `.exe` qui tourne refuse l'ouverture en écriture sans partage.
     #[test]
     fn the_running_test_program_is_in_use() {
         let running = std::env::current_exe().unwrap();
