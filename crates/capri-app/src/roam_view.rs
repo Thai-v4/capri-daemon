@@ -47,8 +47,8 @@ use capri_core::look::Look;
 use capri_core::look::Way;
 use capri_core::perch::{Lurk, LurkStature, Seen, Stature, Support};
 use capri_core::roam::{Busy, Choice, Event, Hold, Holdup, Note, Roamer, World};
-use capri_core::summon::{Answer, Calls};
-use capri_core::{Capri, Rect, Vec2};
+use capri_core::summon::{self, Answer, Calls, Venue};
+use capri_core::{Capri, Rect, Stance, Vec2};
 use capri_platform::Overlay;
 
 use crate::perch_view::{self, PerchView};
@@ -64,6 +64,8 @@ pub struct RoamView {
     /// Ce qu'elle a répondu aux appels de l'attente en cours, déjà écrit au journal : chaque
     /// réponse une fois par attente ([`Answer::Comes`] exceptée).
     answered: Vec<Answer>,
+    /// Où en était sa venue près du curseur à la dernière ligne du journal détaillé ([`Beside`]).
+    beside: Option<Beside>,
     /// Les lignes de ses notes écrites au journal, pour les essais.
     #[cfg(test)]
     written: Vec<String>,
@@ -83,6 +85,7 @@ impl RoamView {
             #[cfg(any(target_os = "macos", windows))]
             rehearsing,
             answered: Vec::new(),
+            beside: None,
             #[cfg(test)]
             written: Vec::new(),
             #[cfg(test)]
@@ -136,6 +139,12 @@ impl RoamView {
             self.answered.clear();
         }
         let events = self.roamer.step(look, capri, desk, busy, now, frame);
+        // au journal détaillé seulement : où en est sa venue près du curseur, quand cela change
+        if log::log_enabled!(log::Level::Debug)
+            && let Some(line) = self.trace(Beside::of(self.roamer.venue(), look, capri, &*desk, busy, calls))
+        {
+            log::debug!("{line}");
+        }
         // chaque événement écrit sa ligne du journal ; elle dit le dernier qui a quelque chose à dire
         let mut said = None;
         for event in events {
@@ -160,6 +169,21 @@ impl RoamView {
             self.written.push(line);
         }
         said
+    }
+
+    /// La ligne du journal détaillé qui dit où en est sa venue près du curseur (`now`), si cela a
+    /// changé depuis la dernière ; rien tant que Claude Code n'attend personne et qu'elle ne vient pas.
+    fn trace(&mut self, now: Beside) -> Option<String> {
+        let quiet = now.venue == Venue::Idle.describe() && !now.waiting;
+        let now = (!quiet).then_some(now);
+        if now == self.beside {
+            return None;
+        }
+        self.beside = now;
+        Some(match now {
+            Some(now) => format!("près du curseur : {}", now.describe()),
+            None => "près du curseur : plus rien n'attend".to_owned(),
+        })
     }
 
     /// Cette réponse à un appel est-elle la première de l'attente en cours (à écrire au journal) ?
@@ -190,6 +214,55 @@ pub struct Desk<'a> {
     pub now: f64,
     /// Le curseur, en pixels de l'overlay, tel que lu à ce pas.
     pub cursor: Option<Vec2>,
+}
+
+/// Où en est sa venue près du curseur, pour le journal détaillé (`RUST_LOG=debug`) : de quoi savoir
+/// pourquoi elle ne rejoint pas le curseur quand Claude Code attend encore. **Jamais une position** :
+/// du curseur, seulement s'il est près d'elle, loin d'elle ou hors de son écran (`summon::near`,
+/// `summon::on_screen`, comme sa vie les lit) ; rien de l'événement.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Beside {
+    venue: &'static str,
+    /// Une session attend encore l'utilisateur.
+    waiting: bool,
+    cursor: &'static str,
+    /// Ce qui la retiendrait de le rejoindre, dans l'ordre où sa vie le regarde.
+    held: &'static str,
+}
+
+impl Beside {
+    fn of(venue: Venue, look: &Look, capri: &Capri, desk: &dyn World, busy: Busy, calls: Calls) -> Self {
+        let cursor = match desk.cursor() {
+            None => "inconnu",
+            Some(cursor) if !summon::on_screen(cursor, desk.screen()) => "hors de son écran",
+            Some(cursor) if summon::near(look.visible(capri), cursor, look.stature().height) => "près d'elle",
+            Some(_) => "loin d'elle",
+        };
+        let held = if matches!(capri.stance(), Stance::Held { .. } | Stance::Thrown { .. }) {
+            "tenue ou en vol"
+        } else if !look.is_here() {
+            "pas là"
+        } else if busy.talking {
+            "on se parle"
+        } else if look.gesture().is_some() {
+            "un geste en cours"
+        } else if look.is_resting() {
+            "elle se repose"
+        } else {
+            "rien"
+        };
+        Self { venue: venue.describe(), waiting: calls.waiting, cursor, held }
+    }
+
+    fn describe(self) -> String {
+        format!(
+            "{}, Claude Code {}, le curseur {}, ce qui la retient : {}",
+            self.venue,
+            if self.waiting { "attend" } else { "n'attend pas" },
+            self.cursor,
+            self.held
+        )
+    }
 }
 
 impl World for Desk<'_> {
@@ -551,6 +624,66 @@ mod tests {
         assert_eq!(view.summoned, [Some(Answer::Near), None, Some(Answer::Near)]);
         assert_eq!(far, Some(24 * 12 + (capri_core::summon::FOLLOW_AFTER * 24.0) as u64));
         assert!(capri.feet().x < 1500.0, "près du curseur : {:?}", capri.feet());
+    }
+
+    /// Sa venue au journal détaillé (`Beside`) : du curseur, seulement inconnu, hors de son écran,
+    /// près d'elle ou loin d'elle ; aucun chiffre dans la ligne ; et une ligne seulement quand
+    /// quelque chose change, rien tant que rien n'attend.
+    #[test]
+    fn the_trace_of_her_venue_never_says_a_position_nor_the_same_thing_twice() {
+        let (look, mut capri) = her();
+        let seen = look.visible(&capri);
+        let (busy, quiet) = (Busy::default(), Calls::default());
+        let waiting = Calls { called: false, waiting: true };
+        let staying = Venue::Staying { until: 312.5 };
+        let (far, off, on) = (Vec2::new(300.0, 300.0), Vec2::new(500.0, -300.0), seen.min + seen.size * 0.5);
+        let of = |venue, cursor, capri: &Capri, calls| {
+            Beside::of(venue, &look, capri, &Bare { cursor }, busy, calls)
+        };
+        assert_eq!(of(staying, None, &capri, waiting).cursor, "inconnu");
+        assert_eq!(of(staying, Some(off), &capri, waiting).cursor, "hors de son écran");
+        assert_eq!(of(staying, Some(on), &capri, waiting).cursor, "près d'elle");
+        assert_eq!(of(staying, Some(far), &capri, waiting).cursor, "loin d'elle");
+        assert_eq!(of(staying, Some(far), &capri, waiting).held, "rien");
+        let talking = Beside::of(
+            staying,
+            &look,
+            &capri,
+            &Bare { cursor: Some(far) },
+            Busy { talking: true, hovered: false, showing: false },
+            waiting,
+        );
+        assert_eq!(talking.held, "on se parle");
+        // aucun chiffre, quoi qu'elle en dise
+        let venues =
+            [Venue::Idle, Venue::Coming { until: 123.25 }, staying, Venue::Dismissed { until: 789.0 }];
+        for venue in venues {
+            for cursor in [None, Some(off), Some(on), Some(far)] {
+                for calls in [quiet, waiting] {
+                    let line = of(venue, cursor, &capri, calls).describe();
+                    assert!(!line.chars().any(|c| c.is_ascii_digit()), "{line}");
+                }
+            }
+        }
+        // tenue : dit comme tel
+        capri.grab(capri.position() + Vec2::new(30.0, 30.0), 1.0);
+        assert_eq!(of(staying, Some(far), &capri, waiting).held, "tenue ou en vol");
+        let (_, capri) = her();
+        // rien tant que rien n'attend ; une ligne quand cela change, jamais deux fois la même
+        let mut view = RoamView::new(true, false, 7);
+        let idle = of(Venue::Idle, Some(far), &capri, quiet);
+        assert_eq!(view.trace(idle), None);
+        assert_eq!(view.trace(of(Venue::Idle, Some(on), &capri, quiet)), None);
+        let line = view.trace(of(staying, Some(far), &capri, waiting));
+        assert!(line.as_deref().is_some_and(|line| line.contains("elle attend avec lui")), "{line:?}");
+        assert_eq!(view.trace(of(staying, Some(far), &capri, waiting)), None);
+        // (un autre instant de fin ne change rien à la ligne)
+        assert_eq!(view.trace(of(Venue::Staying { until: 400.0 }, Some(far), &capri, waiting)), None);
+        let line = view.trace(of(staying, Some(on), &capri, waiting));
+        assert!(line.as_deref().is_some_and(|line| line.contains("près d'elle")), "{line:?}");
+        assert_eq!(view.trace(of(staying, Some(on), &capri, waiting)), None);
+        assert_eq!(view.trace(idle).as_deref(), Some("près du curseur : plus rien n'attend"));
+        assert_eq!(view.trace(idle), None);
     }
 
     #[test]

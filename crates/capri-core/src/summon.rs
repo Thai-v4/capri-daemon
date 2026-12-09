@@ -229,6 +229,16 @@ pub enum Venue {
 }
 
 impl Venue {
+    /// Pour le journal détaillé.
+    pub fn describe(self) -> &'static str {
+        match self {
+            Venue::Idle => "elle ne vient pas",
+            Venue::Coming { .. } => "elle est en chemin vers lui",
+            Venue::Staying { .. } => "elle attend avec lui",
+            Venue::Dismissed { .. } => "écartée pendant cette attente",
+        }
+    }
+
     /// La retient-elle de changer de place d'elle-même ? En chemin vers le curseur, ou à côté de lui
     /// tant qu'il attend.
     pub fn holds(self) -> bool {

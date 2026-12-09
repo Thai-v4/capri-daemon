@@ -946,7 +946,12 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   gardé … s parce qu'elle n'était pas là … » ; et, depuis le lot 16, « Claude Code attend
   encore : elle rejoint le curseur » quand elle le suit, et chaque réponse à un appel une fois
   par attente au plus, sauf « elle vient » (`RoamView::first_answer`, la mémoire remise à zéro
-  quand plus aucune session n'attend) ; tout au niveau `info`), rien de l'événement. Et
+  quand plus aucune session n'attend) ; tout au niveau `info`), rien de l'événement. Au niveau
+  `debug` seulement, où en est sa venue chaque fois que cela change (`roam_view::Beside`,
+  `RoamView::trace` : « près du curseur : elle attend avec lui, Claude Code attend, le curseur
+  loin d'elle, ce qui la retient : rien »), pour savoir pourquoi elle ne rejoint pas le
+  curseur : **jamais une position** (du curseur, seulement près d'elle, loin d'elle, hors de
+  son écran ou inconnu ; un essai vérifie qu'aucun chiffre n'y est écrit). Et
   sa vie retenue par la même raison, sans interruption, depuis `roam::HELD_LONG` (une minute)
   alors qu'elle serait partie, une ligne par épisode (« sa vie est retenue depuis 60 s : … », où,
   faute d'être là, l'état exact à cet instant, `Look::absence` ;
