@@ -1581,6 +1581,10 @@ un geste de ta part (voir « Installer une version, sur un geste », plus bas).
   restent un geste, et l'adresse d'un fichier d'une version est calculée par l'app, jamais lue
   dans le manifeste.
 
+Une règle plus étroite est écrite dans le code pour des images à télécharger un jour : un seul
+hôte, `raw.githubusercontent.com`, et **aucune redirection suivie**. **Rien ne l'appelle
+aujourd'hui** : l'app ne télécharge aucune image, et aucun essai n'a contacté cet hôte.
+
 **Son journal** n'en dit que la conclusion : « mises à jour : à jour (installée 0.1.0, dernière
 publiée 0.1.0) », « mises à jour : version 0.2.0 disponible », « mises à jour : vérification
 impossible (délai dépassé), nouvel essai dans 15 min ». Au niveau `debug`, l'hôte de chaque

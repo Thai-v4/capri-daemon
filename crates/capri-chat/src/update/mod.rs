@@ -19,7 +19,10 @@
 //! - [`say`] : ce qu'elle en dit, dans sa bulle, son menu, un terminal et son journal ;
 //! - [`digest`] : l'empreinte SHA-256 d'un fichier téléchargé, calculée au fil de sa lecture ;
 //! - [`install`] : sur un geste, ce qu'il faut télécharger, ce qu'il faut vérifier, le déroulé de
-//!   l'installation et ses refus.
+//!   l'installation et ses refus ;
+//! - [`image_url`], [`Source::image_url`] et [`Source::image_route`] : l'adresse d'une image de
+//!   `tools/images.list`, **calculée depuis la liste**, et la règle qui ne permet que son hôte, sans
+//!   redirection (pour l'installeur de Windows, qui n'existe pas encore).
 
 pub mod digest;
 pub mod install;
@@ -33,6 +36,8 @@ pub use manifest::{Manifest, ManifestError};
 pub use route::{Address, Route, RouteError};
 pub use schedule::Schedule;
 pub use version::Version;
+
+use capri_core::images::Image;
 
 /// Le dépôt public de Capri : son adresse, écrite une seule fois. Celle du manifeste et celle des
 /// fichiers d'une version en sont calculées.
@@ -58,6 +63,21 @@ pub fn asset_url(version: Version, asset: &manifest::Name) -> String {
 /// L'adresse d'un fichier d'une version, sous l'adresse `base` d'un dépôt.
 fn asset_under(base: &str, version: Version, asset: &manifest::Name) -> String {
     format!("{base}/releases/download/v{version}/{asset}")
+}
+
+/// L'adresse d'une image : `https://raw.githubusercontent.com/<dépôt>/<révision>/<dossier d'origine>/
+/// <fichier>`, **calculée depuis la liste des images** (`capri_core::images`), jamais lue ailleurs.
+/// C'est la forme que construit `tools/fetch-assets.sh`. Ce que la liste permet de caractères
+/// (lettres, chiffres, `.`, `_`, `-`, et `/` entre dossiers) passe la règle [`Route::images`] ;
+/// l'hôte est [`route::IMAGE_HOSTS`], écrit une fois.
+pub fn image_url(image: &Image<'_>) -> String {
+    image_under(&format!("https://{}", route::IMAGE_HOSTS[0]), image)
+}
+
+/// L'adresse d'une image, sous l'adresse `base` d'un serveur.
+fn image_under(base: &str, image: &Image<'_>) -> String {
+    let source = image.source();
+    format!("{base}/{}/{}/{}", source.repository(), source.revision(), image.origin_path())
 }
 
 /// La cible de ce programme dans le manifeste, s'il y en a une : Capri n'est publiée que pour
@@ -222,6 +242,30 @@ impl Source {
         }
     }
 
+    /// La règle des images : celle de `raw.githubusercontent.com` chez GitHub, sans redirection ;
+    /// chez le serveur d'essai, celle de cette machine et de son port, sans redirection non plus.
+    /// `None` si l'adresse du serveur d'essai n'a pas la forme `http://127.0.0.1:<port>/…`.
+    pub fn image_route(&self) -> Option<Route> {
+        match self {
+            Self::GitHub => Some(Route::images()),
+            Self::ThisMachine { url, .. } => {
+                local_port(url).and_then(|port| Route::images_this_machine(port).ok())
+            }
+        }
+    }
+
+    /// L'adresse d'une image, calculée depuis la liste, jamais lue ailleurs : chez GitHub,
+    /// [`image_url`] ; chez le serveur d'essai, la même forme sous `http://127.0.0.1:<port>`
+    /// (jamais `raw.githubusercontent.com` depuis un essai), si son adresse a cette forme.
+    pub fn image_url(&self, image: &Image<'_>) -> Option<String> {
+        match self {
+            Self::GitHub => Some(image_url(image)),
+            Self::ThisMachine { url, .. } => {
+                local_port(url).map(|port| image_under(&format!("http://127.0.0.1:{port}"), image))
+            }
+        }
+    }
+
     /// De qui parler dans un message.
     pub fn name(&self) -> &'static str {
         match self {
@@ -266,12 +310,19 @@ pub fn source(rehearsal: bool, test_url: Option<&str>) -> Result<Source, Offline
     }
 }
 
+/// Le port d'une adresse `http://127.0.0.1:<port>/…`, si elle a cette forme.
+fn local_port(url: &str) -> Option<u16> {
+    let rest = url.strip_prefix("http://127.0.0.1:")?;
+    rest.split(['/', '?', '#']).next().and_then(|port| port.parse::<u16>().ok())
+}
+
 /// Un faux serveur de cette machine : `http://127.0.0.1:<port>/…`, et la règle qui ne permet que
 /// lui.
 fn this_machine(url: &str) -> Result<Source, RouteError> {
-    let rest = url.strip_prefix("http://127.0.0.1:").ok_or(RouteError::Malformed)?;
-    let port = rest.split(['/', '?', '#']).next().and_then(|port| port.parse::<u16>().ok());
-    let route = port.and_then(|port| Route::this_machine(port).ok()).ok_or(RouteError::Port)?;
+    if !url.starts_with("http://127.0.0.1:") {
+        return Err(RouteError::Malformed);
+    }
+    let route = local_port(url).and_then(|port| Route::this_machine(port).ok()).ok_or(RouteError::Port)?;
     route.check(url)?;
     Ok(Source::ThisMachine { url: url.to_owned(), route })
 }
@@ -414,6 +465,114 @@ mod tests {
         // rangé autrement : il ne sert pas de fichiers
         let Ok(elsewhere) = source(true, Some("http://127.0.0.1:8123/x")) else { panic!("refusée") };
         assert_eq!(elsewhere.asset_url(version, &asset), None);
+    }
+
+    #[test]
+    fn an_image_s_address_is_computed_from_the_list_in_the_form_of_the_fetch_script() {
+        use capri_core::images::Catalog;
+        let catalog = Catalog::bundled().expect("la liste du dépôt");
+        let image =
+            catalog.images().find(|image| image.name() == "capri-cutout.png").expect("son dessin d'avant");
+        let source = image.source();
+        assert_eq!(source.repository(), "mochiiwuff/capri-desktop");
+        assert_eq!(
+            image_url(&image),
+            format!(
+                "https://raw.githubusercontent.com/mochiiwuff/capri-desktop/{}/assets/capri/capri-cutout.png",
+                source.revision()
+            )
+        );
+        // toutes celles de la liste (utilisées par l'app ou non) : une forme, un hôte, et la règle
+        // des images les permet, sans une redirection
+        let route = Route::images();
+        let mut seen = std::collections::HashSet::new();
+        for image in catalog.images() {
+            let url = image_url(&image);
+            let address = route.check(&url).unwrap_or_else(|why| panic!("{url} : {why}"));
+            assert_eq!(address.host(), "raw.githubusercontent.com");
+            assert_eq!(address.reveal_for_request(), url, "aucun fragment, aucune requête");
+            assert!(url.starts_with("https://raw.githubusercontent.com/"), "{url}");
+            assert!(!url.contains(['?', '#', '@', '%', ' ', '\\']), "{url}");
+            let parts = url.split('/').skip(3);
+            assert!(!parts.into_iter().any(|part| part.is_empty() || part == "." || part == ".."), "{url}");
+            assert!(url.ends_with(&format!("/{}", image.origin_path())), "{url}");
+            assert!(seen.insert(url.clone()), "deux images à la même adresse");
+            // aucun moyen d'obtenir un autre hôte : la règle de GitHub refuse celui-ci
+            assert!(Route::github().check(&url).is_err());
+        }
+        assert_eq!(seen.len(), catalog.len());
+    }
+
+    #[test]
+    fn a_rehearsal_s_image_address_never_leaves_this_machine() {
+        use capri_core::images::Catalog;
+        let catalog = Catalog::bundled().expect("la liste du dépôt");
+        let image = catalog.app_images().next().expect("une image");
+        // chez GitHub : la vraie, par la règle des images
+        assert_eq!(Source::GitHub.image_url(&image), Some(image_url(&image)));
+        assert_eq!(Source::GitHub.image_route(), Some(Route::images()));
+        // chez le serveur d'essai : la même forme sous son adresse, sa règle sans redirection
+        let Ok(local) = source(
+            true,
+            Some("http://127.0.0.1:8123/Thai-v4/capri-daemon/releases/latest/download/latest.json"),
+        ) else {
+            panic!("refusée")
+        };
+        let url = local.image_url(&image).expect("une adresse");
+        assert_eq!(
+            url,
+            format!(
+                "http://127.0.0.1:8123/{}/{}/{}",
+                image.source().repository(),
+                image.source().revision(),
+                image.origin_path()
+            )
+        );
+        let route = local.image_route().expect("sa règle");
+        assert_eq!(route, Route::images_this_machine(8123).expect("la règle"));
+        assert_eq!(route.max_redirects(), 0);
+        assert!(route.check(&url).is_ok());
+        // chaque image de la liste : permise par sa règle, jamais par celle de GitHub
+        for image in catalog.images() {
+            let url = local.image_url(&image).expect("une adresse");
+            assert!(url.starts_with("http://127.0.0.1:8123/"), "{url}");
+            assert!(route.check(&url).is_ok(), "{url}");
+            assert!(Route::images().check(&url).is_err(), "{url}");
+            assert!(!url.contains("githubusercontent"), "{url}");
+        }
+        // une adresse d'essai de cette forme seulement : jamais l'hôte de GitHub depuis un essai
+        for bad in ["https://github.com/x", "http://localhost:8123/x", "http://127.0.0.1/x", ""] {
+            let odd = Source::ThisMachine {
+                url: bad.to_owned(),
+                route: Route::this_machine(8123).expect("règle"),
+            };
+            assert_eq!(odd.image_url(&image), None, "{bad:?}");
+            assert_eq!(odd.image_route(), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn an_image_s_address_is_the_one_the_fetch_script_builds() {
+        // le script, lu comme du texte : la ligne du `curl` assemble son adresse de la même façon
+        let script = include_str!("../../../../tools/fetch-assets.sh");
+        let line = script
+            .lines()
+            .find(|line| line.contains("curl") && line.contains("raw.githubusercontent.com"))
+            .expect("la ligne qui télécharge");
+        assert!(line.contains(r#""https://raw.githubusercontent.com/$repo/$commit/$from/$file""#), "{line}");
+        // la même forme, avec les valeurs d'une image de la liste
+        let catalog = capri_core::images::Catalog::bundled().expect("la liste du dépôt");
+        let image = catalog.images().next().expect("une image");
+        let source = image.source();
+        let built = "https://raw.githubusercontent.com/$repo/$commit/$from/$file"
+            .replace("$repo", source.repository())
+            .replace("$commit", source.revision())
+            .replace("$from", source.origin())
+            .replace("$file", image.name());
+        assert_eq!(image_url(&image), built);
+        // et le script ne parle à aucun autre hôte
+        assert_eq!(script.matches("githubusercontent.com").count(), 1);
+        assert!(!script.contains("github.com/"));
     }
 
     #[test]

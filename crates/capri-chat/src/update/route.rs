@@ -19,6 +19,10 @@
 //! Une redirection relative (`/chemin…`) reste chez le même hôte ; toute autre forme relative est
 //! refusée.
 //!
+//! Une seconde règle, plus étroite, sert **les images** que l'installeur de Windows téléchargera
+//! ([`Route::images`]) : un seul hôte ([`IMAGE_HOSTS`]) et **zéro redirection** (une réponse qui
+//! redirige est refusée, jamais suivie). Mêmes exigences sinon.
+//!
 //! Une adresse permise ([`Address`]) peut être signée (celles des fichiers de GitHub le sont :
 //! leur requête porte une signature) : elle ne s'écrit jamais en entier dans un message, ni dans
 //! le journal. Son `Debug` et les refus de cette règle n'en montrent que l'hôte.
@@ -45,6 +49,29 @@ pub const MAX_URL_CHARS: usize = 8 * 1024;
 ///   `github-releases.githubusercontent.com`, mais « for runner version updates » : ils ne sont
 ///   pas dans la liste.
 pub const GITHUB_HOSTS: [&str; 2] = ["github.com", "release-assets.githubusercontent.com"];
+
+/// L'hôte qui sert les fichiers d'un dépôt à une révision, pour les images : `raw.githubusercontent.com`
+/// **seul**.
+///
+/// Ce que la documentation de GitHub en dit, et ne dit pas (les deux premières pages relues le
+/// 9 décembre 2026) :
+/// - la page *Self-hosted runners reference*, section « Accessible domains by function »
+///   (<https://docs.github.com/en/actions/reference/runners/self-hosted-runners>), ne le nomme
+///   pas : elle ne nomme que `release-assets.githubusercontent.com` pour « downloading release
+///   assets » ;
+/// - la page *Copilot allowlist reference*
+///   (<https://docs.github.com/en/copilot/reference/copilot-allowlist-reference>) le liste, sous
+///   « GitHub: Content & API », sans dire à quoi il sert ;
+/// - la page sur l'accès aux services de GitHub depuis un réseau restreint
+///   (<https://docs.github.com/en/get-started/using-github/allowing-access-to-githubs-services-from-a-restricted-network>)
+///   ne liste aucun domaine, d'après le cadrage de l'installeur : **non relue** ;
+/// - **aucune ne dit s'il redirige ou non** : d'où zéro redirection, et un refus sinon. Si GitHub
+///   en ajoute une un jour, le téléchargement échouera, jamais il ne suivra.
+///
+/// C'est aussi l'hôte que contactent déjà `tools/fetch-assets.sh` et `.ps1`, avec leur adresse
+/// `https://raw.githubusercontent.com/<dépôt>/<révision>/<dossier>/<fichier>`. Un essai réel, une
+/// seule fois et avec l'accord de l'utilisateur, tranchera.
+pub const IMAGE_HOSTS: [&str; 1] = ["raw.githubusercontent.com"];
 
 /// Pourquoi une adresse n'est pas suivie. Ne cite jamais que l'hôte, jamais le chemin ni la
 /// requête (celle d'une adresse signée).
@@ -118,6 +145,18 @@ impl Route {
     /// redirections au plus. Rien ne sort de la machine.
     pub fn this_machine(port: u16) -> Result<Self, RuleError> {
         Self::new(false, &["127.0.0.1"], port, MAX_REDIRECTS)
+    }
+
+    /// Celle des images : `raw.githubusercontent.com` seulement ([`IMAGE_HOSTS`]), en `https`, au
+    /// port 443, **aucune redirection** : une réponse qui redirige est refusée, jamais suivie.
+    pub fn images() -> Self {
+        Self::new(true, &IMAGE_HOSTS, 443, 0).expect("la règle des images est bien écrite")
+    }
+
+    /// Son pendant pour les essais et les répétitions : `http://127.0.0.1:<port>` seulement, et
+    /// aucune redirection non plus. Rien ne sort de la machine.
+    pub fn images_this_machine(port: u16) -> Result<Self, RuleError> {
+        Self::new(false, &["127.0.0.1"], port, 0)
     }
 
     /// `https` exigé ?
@@ -381,6 +420,68 @@ mod tests {
         assert_eq!(Route::new(true, &["GitHub.com"], 443, 3), Err(RuleError::Hosts));
         assert_eq!(Route::new(true, &["github.com"], 0, 3), Err(RuleError::Port));
         assert_eq!(Route::this_machine(0), Err(RuleError::Port));
+    }
+
+    #[test]
+    fn the_images_come_from_one_host_and_are_never_redirected() {
+        assert_eq!(IMAGE_HOSTS, ["raw.githubusercontent.com"]);
+        let route = Route::images();
+        assert!(route.is_secure());
+        assert_eq!(route.max_redirects(), 0);
+        let url = "https://raw.githubusercontent.com/owner/name/0123456789abcdef0123456789abcdef01234567/assets/capri/x.png";
+        let address = route.check(url).expect("permise");
+        assert_eq!(address.reveal_for_request(), url);
+        assert_eq!(address.host(), "raw.githubusercontent.com");
+        assert!(route.check("https://RAW.githubusercontent.com:443/o/n/r/x.png").is_ok());
+        // nul autre hôte : ni ceux de GitHub, ni un sous-domaine, ni une adresse en chiffres
+        let refusals = [
+            ("https://github.com/o/n/raw/r/x.png", RouteError::Host("github.com".to_owned())),
+            (
+                "https://release-assets.githubusercontent.com/x",
+                RouteError::Host("release-assets.githubusercontent.com".to_owned()),
+            ),
+            (
+                "https://objects.githubusercontent.com/x",
+                RouteError::Host("objects.githubusercontent.com".to_owned()),
+            ),
+            ("https://githubusercontent.com/x", RouteError::Host("githubusercontent.com".to_owned())),
+            (
+                "https://evil.raw.githubusercontent.com/x",
+                RouteError::Host("evil.raw.githubusercontent.com".to_owned()),
+            ),
+            (
+                "https://raw.githubusercontent.com.evil.example/x",
+                RouteError::Host("raw.githubusercontent.com.evil.example".to_owned()),
+            ),
+            ("https://raw.githubusercontent.com./x", RouteError::Malformed),
+            ("https://185.199.108.133/x", RouteError::Host("185.199.108.133".to_owned())),
+            ("http://raw.githubusercontent.com/x", RouteError::Scheme),
+            ("https://raw.githubusercontent.com:8443/x", RouteError::Port),
+            ("https://user@raw.githubusercontent.com/x", RouteError::Credentials),
+            ("https://raw.githubusercontent.com@evil.example/x", RouteError::Credentials),
+        ];
+        for (url, refusal) in refusals {
+            assert_eq!(route.check(url), Err(refusal), "{url:?}");
+        }
+        // et celle de GitHub ne permet pas cet hôte : les deux règles ne se mélangent pas
+        assert_eq!(Route::github().check(url), Err(RouteError::Host("raw.githubusercontent.com".to_owned())));
+        assert!(Route::images().check(START).is_err());
+        // une règle d'images ne peut pas permettre une redirection, et celle des essais non plus
+        assert_eq!(Route::images(), Route::new(true, &IMAGE_HOSTS, 443, 0).expect("la même"));
+        let local = Route::images_this_machine(8123).expect("cette machine");
+        assert!(!local.is_secure());
+        assert_eq!(local.max_redirects(), 0);
+        assert!(local.check("http://127.0.0.1:8123/o/n/r/x.png").is_ok());
+        assert_eq!(local.check("http://127.0.0.1:8124/x"), Err(RouteError::Port));
+        assert_eq!(local.check("http://localhost:8123/x"), Err(RouteError::Host("localhost".to_owned())));
+        assert_eq!(
+            local.check(url),
+            Err(RouteError::Malformed),
+            "le vrai hôte ne passe jamais la règle de cette machine"
+        );
+        assert_eq!(Route::images_this_machine(0), Err(RuleError::Port));
+        // la règle de GitHub n'a pas changé
+        assert_eq!(Route::github().max_redirects(), MAX_REDIRECTS);
     }
 
     #[test]

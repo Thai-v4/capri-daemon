@@ -634,6 +634,19 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   machine à états (`Installation` : la ligne choisie, les étapes, l'app prête, le redémarrage,
   et la ligne du menu qui en découle). L'adresse d'un fichier se calcule par la source
   (`Source::asset_url` : `asset_url` chez GitHub, la même forme sous le faux serveur d'essai).
+  Et **les images**, pour l'installeur de Windows (qui n'existe pas encore : seules la règle et
+  l'adresse sont écrites) : `route::IMAGE_HOSTS` (`raw.githubusercontent.com` **seul**, ce que la
+  documentation de GitHub en dit et ne dit pas est dans la doc de la constante : elle ne dit pas
+  s'il redirige), `Route::images()` (`https`, port 443, pas d'identifiants, **zéro redirection** :
+  une réponse qui redirige est refusée, jamais suivie) et `Route::images_this_machine(port)`, son
+  pendant des essais (`http://127.0.0.1:<port>` seulement, zéro redirection aussi) ;
+  `image_url` : l'adresse d'une image de `capri_core::images`,
+  `https://raw.githubusercontent.com/<dépôt>/<révision>/<dossier d'origine>/<fichier>`,
+  **calculée depuis la liste, jamais lue ailleurs** (un essai lit `tools/fetch-assets.sh` comme du
+  texte et vérifie que c'est la forme de son `curl`) ; `Source::image_url` et
+  `Source::image_route` : la même forme et la règle sans redirection sous le faux serveur de cette
+  machine (`None` si son adresse n'a pas la forme `http://127.0.0.1:<port>/…` : jamais
+  `raw.githubusercontent.com` depuis un essai).
 - `capri-net` : **le seul crate qui parle au réseau** (ureq). Il se connecte et rien d'autre :
   quoi envoyer et comment lire la réponse est décidé par `capri-chat` (`Wire`, `key_header`, qu'il
   pose tels quels). Et `knock` : quelque chose répond-il à une adresse **de cette machine
@@ -652,7 +665,13 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   la même règle et le même agent, écrit au fil de l'eau dans un fichier que l'appelant a créé,
   **exactement** à la taille du manifeste (refusé dès un `Content-Length` différent), son
   empreinte calculée pendant la lecture, borné en durée (connexion, silence à chaque lecture,
-  échange entier) et par un arrêt demandé ; refusé, le fichier est retiré.
+  échange entier) et par un arrêt demandé ; refusé, le fichier est retiré. `download` sert tel
+  quel aux **images** de l'installeur de Windows, avec `Route::images` (une redirection y donne
+  `Failure::TooManyRedirects`, la cible n'est jamais contactée, le fichier est retiré) et
+  `DownloadLimits::image()` (même connexion et même silence, 2 minutes l'échange au lieu des 15
+  d'un programme, qui restent `DownloadLimits::default()`) : seul ajout à `capri-net`, essayé
+  contre le faux serveur local (image reçue, redirections refusées de cinq sortes, taille et
+  empreinte, adresses refusées avant de se connecter).
 - `capri-render` : wgpu, et le tracé du texte du bandeau et de la bulle (cosmic-text, polices du
   système). Ses images sont confiées une fois (`Renderer::add_image`, qui compte ce qu'elles
   pèsent) ; chaque dessin en prend une part (`Crop` : une case de grille), lue à un demi-texel des
@@ -1440,6 +1459,52 @@ une fausse commande `security` placée en tête du `PATH`.
      identité, jamais la sortie de `codesign` ni de `security`.
   Limite connue : pendant le remplacement (quelques millisecondes), un hook de Claude Code qui
   appellerait `capri-hook` ne le trouverait pas.
+- **Installer Capri sous Windows : seulement quand on lance l'installeur et qu'on choisit
+  « Installer » ou « Mettre à jour ou réparer ».** Décidé par l'utilisateur le 9 décembre 2026.
+  **Écrit aujourd'hui** : la règle des hôtes des images (`Route::images`, `IMAGE_HOSTS`), l'adresse
+  d'une image (`capri_chat::update::image_url`) et leurs essais, y compris le téléchargement d'une
+  image par `capri_net::update::download` contre un faux serveur de cette machine. **Pas encore
+  écrit** : le programme `capri-setup` lui-même, son journal `setup.log`, le branchement du hook,
+  l'arrêt par Ctrl+C ; ce qui suit dit ce qu'il devra respecter, il n'existe pas encore.
+  Rien en arrière-plan, aucune vérification programmée, rien de réseau pour « Désinstaller ».
+  1. **Ce qui part** : un `GET` de `latest.json` (`manifest_url`, `Route::github`, inchangé) ;
+     les deux fichiers de la cible `windows-x86_64`, exactement `capri.exe` et `capri-hook.exe`,
+     par `asset_url` (jamais lue dans le manifeste) ; les images marquées `app` de
+     `tools/images.list` qui manquent ou ne correspondent pas, à
+     `https://raw.githubusercontent.com/<dépôt>/<révision>/<dossier>/<fichier>`, adresse
+     **calculée depuis la liste** (`image_url`), jamais lue ailleurs. Tout par `capri_net::update` :
+     ni `User-Agent`, ni `Accept`, ni cookie, ni clé, ni proxy, aucune connexion gardée ouverte.
+     **GitHub voit l'adresse IP** (et l'heure, et ce qui a été lu).
+  2. **Hôtes** : fichiers de version, `route::GITHUB_HOSTS`, trois redirections au plus, comme
+     aujourd'hui ; images, `raw.githubusercontent.com` **seul**, en `https`, port 443, sans
+     identifiants, **zéro redirection** (une réponse qui redirige est refusée, jamais suivie).
+     La documentation de GitHub ne dit pas si cet hôte redirige : si un jour il le fait, le
+     téléchargement échoue, et la règle ne s'élargit pas sans décision de l'utilisateur. Cet hôte
+     n'a jamais été contacté par le code Rust ; un essai réel, une seule fois, avec l'accord de
+     l'utilisateur, le tranchera.
+  3. **Bornes** : manifeste 64 Kio ; chaque fichier **exactement** à la taille du manifeste ou de
+     la liste et à son empreinte SHA-256, sinon il est retiré ; temps : connexion 10 s, silence
+     30 s, échange de 15 minutes pour un programme (`DownloadLimits::default`) et de 2 minutes
+     pour une image (`DownloadLimits::image`) ; l'arrêt par Ctrl+C viendra avec l'installeur.
+  4. **À venir avec l'installeur** : son journal, `%LOCALAPPDATA%\Capri\logs\setup.log`, seconde
+     exception à « seule l'app à fenêtre écrit un fichier » : borné comme celui de l'app, que des
+     étapes, des hôtes et des nombres, jamais une adresse signée ; et le `settings.json` de
+     Claude Code touché seulement par `capri hook install --if-plugged` (mise à jour) et
+     `capri hook uninstall` (désinstallation) de l'installation, jamais autrement. Ces deux
+     points ne sont pas écrits : le journal et le hook seront relus contre cette règle au lot
+     qui les écrira.
+  5. **Les essais ne contactent jamais GitHub ni `raw.githubusercontent.com`** : seulement un faux
+     serveur `127.0.0.1` (`Route::images_this_machine`, `Source::image_url`). En version de
+     débogage seulement, l'installeur aura une adresse d'essai de cette machine ; une autre est
+     refusée, jamais remplacée par GitHub.
+  6. **Publication** (décidé le 9 décembre 2026) : l'installeur sera joint à la version publiée
+     sur GitHub, **hors de `latest.json`**, de sorte qu'aucune app installée n'en soit gênée. Ce
+     sera fait au lot de publication ; **d'ici là, la règle du workflow de publication (« ne joint
+     que les deux binaires de chaque système, `Info.plist` et `latest.json` ») tient toujours.**
+  7. **Sans signature** (décidé le 9 décembre 2026) : l'installeur et les programmes Windows
+     restent **non signés** : ni certificat ni clé, nulle part (ni dépôt, ni CI, ni
+     publication). SmartScreen avertira (« Exécuter quand même »), et Smart App Control, s'il est
+     activé sur le PC, les bloquera sans recours.
 - Le chat : seules la personnalité et la conversation partent vers le modèle, et seulement vers
   l'adresse que l'utilisateur a choisie. Jamais l'activité de Claude Code, ni la ligne du miroir
   (`Chat::relay` ne l'ajoute pas à la conversation). Pas de proxy, aucune

@@ -35,6 +35,12 @@
 //! en durée (connexion, silence à chaque lecture, échange entier) et par un arrêt demandé ; son
 //! empreinte SHA-256 est calculée pendant la lecture. Refusé, le fichier est retiré.
 //!
+//! [`download`] sert aussi, tel quel, aux **images** que l'installeur de Windows téléchargera, avec
+//! la règle des images (`Route::images` : `raw.githubusercontent.com` seul, aucune redirection :
+//! une réponse qui redirige est refusée avec `Failure::TooManyRedirects`, sa cible jamais
+//! contactée) et les bornes de [`DownloadLimits::image`] (2 minutes l'échange). Rien d'autre n'y
+//! change.
+//!
 //! Sous Linux, pas de `https` : la règle de GitHub y est refusée avant toute connexion.
 
 use std::fs::File;
@@ -91,6 +97,15 @@ impl Default for DownloadLimits {
             per_read: Duration::from_secs(30),
             per_call: Duration::from_secs(15 * 60),
         }
+    }
+}
+
+impl DownloadLimits {
+    /// Celles d'une image de `tools/images.list` (quelques centaines de Ko à quelques Mo) : le
+    /// même temps de connexion et de silence, mais **2 minutes** pour l'échange entier au lieu de
+    /// 15. Pour [`download`] avec la règle des images (`capri_chat::update::Route::images`).
+    pub fn image() -> Self {
+        Self { per_call: Duration::from_secs(2 * 60), ..Self::default() }
     }
 }
 
@@ -834,5 +849,220 @@ mod tests {
         assert_eq!(done, Err(Failure::Cancelled));
         assert_eq!(requests.try_iter().count(), 0);
         assert!(!target.path.exists());
+    }
+
+    /// Les images : la règle `Route::images_this_machine`, sans redirection.
+    fn images_here(port: u16) -> Route {
+        Route::images_this_machine(port).expect("la règle des images de cette machine")
+    }
+
+    #[test]
+    fn an_image_is_downloaded_by_the_images_rule_and_checked_while_read() {
+        let (bytes, sha) = program(120_000);
+        let (address, requests) = serve(vec![ok_bytes(&bytes, Some(bytes.len()))]);
+        let target = Target::new("image");
+        let url =
+            format!("http://{address}/owner/name/0123456789abcdef0123456789abcdef01234567/assets/x.png");
+        let done = download(
+            &images_here(address.port()),
+            &url,
+            Expected { size: bytes.len() as u64, sha256: &sha },
+            target.create(),
+            &target.path,
+            DownloadLimits { connect: Duration::from_secs(1), ..DownloadLimits::image() },
+            &AtomicBool::new(false),
+        );
+        assert_eq!(done, Ok(()));
+        assert_eq!(std::fs::read(&target.path).expect("écrit"), bytes);
+        // la ligne de requête et l'hôte, rien d'autre : ni `User-Agent`, ni `Accept`, ni cookie, ni clé
+        let received: Vec<String> = requests.try_iter().collect();
+        assert_eq!(received.len(), 1);
+        assert!(received[0].starts_with(
+            "GET /owner/name/0123456789abcdef0123456789abcdef01234567/assets/x.png HTTP/1.1\r\n"
+        ));
+        let headers: Vec<String> = received[0]
+            .lines()
+            .skip(1)
+            .filter(|line| !line.is_empty())
+            .map(|line| line.split(':').next().unwrap_or_default().to_ascii_lowercase())
+            .collect();
+        assert_eq!(headers, ["host"], "{}", received[0]);
+        // une image qui n'est pas la bonne : refusée, retirée (la même vérification que les programmes)
+        let (_, other) = program(120_001);
+        for (index, (expected, refusal)) in [
+            (Expected { size: bytes.len() as u64 - 1, sha256: &sha }, Failure::WrongSize),
+            (Expected { size: bytes.len() as u64 + 1, sha256: &sha }, Failure::WrongSize),
+            (Expected { size: bytes.len() as u64, sha256: &other }, Failure::WrongDigest),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (address, _) = serve(vec![ok_bytes(&bytes, None)]);
+            let target = Target::new(&format!("image-refusee-{index}"));
+            let url = format!("http://{address}/x.png");
+            let done = download(
+                &images_here(address.port()),
+                &url,
+                expected,
+                target.create(),
+                &target.path,
+                quick_download(),
+                &AtomicBool::new(false),
+            );
+            assert_eq!(done, Err(refusal), "cas {index}");
+            assert!(!target.path.exists(), "cas {index} : le fichier refusé est retiré");
+        }
+    }
+
+    #[test]
+    fn a_redirection_of_an_image_is_refused_and_never_followed() {
+        let (bytes, sha) = program(1_000);
+        let expected = Expected { size: 1_000, sha256: &sha };
+        // chaque sorte de redirection, vers le même hôte et le même port (que la règle permettrait
+        // seule pour les programmes) : refusée, la cible n'est jamais demandée, le fichier est retiré
+        for (index, status) in [
+            "301 Moved Permanently",
+            "302 Found",
+            "303 See Other",
+            "307 Temporary Redirect",
+            "308 Permanent Redirect",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (address, requests) = serve_at(|address| {
+                vec![
+                    redirect(status, &format!("http://{address}/ailleurs.png")),
+                    ok_bytes(&bytes, Some(1_000)),
+                ]
+            });
+            let target = Target::new(&format!("image-redirigee-{index}"));
+            let url = format!("http://{address}/x.png");
+            let done = download(
+                &images_here(address.port()),
+                &url,
+                expected,
+                target.create(),
+                &target.path,
+                quick_download(),
+                &AtomicBool::new(false),
+            );
+            assert_eq!(done, Err(Failure::TooManyRedirects), "{status}");
+            let received: Vec<String> = requests.try_iter().collect();
+            assert_eq!(received.len(), 1, "seule la première adresse est demandée : {status}");
+            assert!(received[0].starts_with("GET /x.png HTTP/1.1\r\n"));
+            assert!(!target.path.exists(), "{status} : le fichier est retiré");
+        }
+        // une redirection relative, et une vers un autre hôte : refusées de même, sans que l'on
+        // s'y connecte (le second serveur n'entend rien)
+        let (elsewhere, heard) = serve(vec![ok_bytes(&bytes, Some(1_000))]);
+        let (address, requests) = serve_at(|_| {
+            vec![
+                redirect("302 Found", "/relative.png"),
+                redirect("302 Found", &format!("http://{elsewhere}/x.png")),
+            ]
+        });
+        for index in 0..2 {
+            let target = Target::new(&format!("image-redirigee-bis-{index}"));
+            let url = format!("http://{address}/x.png");
+            let done = download(
+                &images_here(address.port()),
+                &url,
+                expected,
+                target.create(),
+                &target.path,
+                quick_download(),
+                &AtomicBool::new(false),
+            );
+            assert_eq!(done, Err(Failure::TooManyRedirects));
+            assert!(!target.path.exists());
+        }
+        assert_eq!(requests.try_iter().count(), 2, "une demande par essai, aucune de plus");
+        assert_eq!(heard.try_iter().count(), 0, "la cible de la redirection n'est jamais contactée");
+        // une redirection sans adresse est refusée de même : aucune n'est lue
+        let (address, requests) = serve(vec![Reply::Send(
+            "HTTP/1.1 302 Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned(),
+        )]);
+        let target = Target::new("image-redirigee-sans-adresse");
+        let url = format!("http://{address}/x.png");
+        let done = download(
+            &images_here(address.port()),
+            &url,
+            expected,
+            target.create(),
+            &target.path,
+            quick_download(),
+            &AtomicBool::new(false),
+        );
+        assert_eq!(done, Err(Failure::TooManyRedirects));
+        assert_eq!(requests.try_iter().count(), 1);
+    }
+
+    #[test]
+    fn the_images_rule_refuses_every_other_address_before_connecting() {
+        let (_, sha) = program(10);
+        let expected = Expected { size: 10, sha256: &sha };
+        // jamais `raw.githubusercontent.com` ici : seules des adresses que la règle refuse, donc
+        // sans connexion
+        for (url, refusal) in [
+            ("http://127.0.0.1:1/x", Failure::NotAllowed(RouteError::Scheme)),
+            ("https://github.com/x", Failure::NotAllowed(RouteError::Host("github.com".to_owned()))),
+            (
+                "https://release-assets.githubusercontent.com/x",
+                Failure::NotAllowed(RouteError::Host("release-assets.githubusercontent.com".to_owned())),
+            ),
+            (
+                "https://raw.githubusercontent.com@evil.example/x",
+                Failure::NotAllowed(RouteError::Credentials),
+            ),
+            ("https://raw.githubusercontent.com:8443/x", Failure::NotAllowed(RouteError::Port)),
+        ] {
+            let target = Target::new("image-hors-regle");
+            let done = download(
+                &Route::images(),
+                url,
+                expected,
+                target.create(),
+                &target.path,
+                quick_download(),
+                &AtomicBool::new(false),
+            );
+            assert_eq!(done, Err(refusal), "{url}");
+            assert!(!target.path.exists());
+        }
+        // et la règle de cette machine pour les images refuse une autre machine, un autre port
+        let target = Target::new("image-autre-port");
+        let done = download(
+            &images_here(1),
+            "http://127.0.0.1:2/x",
+            expected,
+            target.create(),
+            &target.path,
+            quick_download(),
+            &AtomicBool::new(false),
+        );
+        assert_eq!(done, Err(Failure::NotAllowed(RouteError::Port)));
+    }
+
+    #[test]
+    fn an_image_has_two_minutes_and_a_program_still_fifteen() {
+        let image = DownloadLimits::image();
+        assert_eq!(image.per_call, Duration::from_secs(120));
+        assert_eq!(image.connect, DownloadLimits::default().connect);
+        assert_eq!(image.per_read, DownloadLimits::default().per_read);
+        // ce qui sert aux mises à jour n'a pas changé
+        let program = DownloadLimits::default();
+        assert_eq!(
+            (program.connect, program.per_read, program.per_call),
+            (Duration::from_secs(10), Duration::from_secs(30), Duration::from_secs(15 * 60))
+        );
+        // l'agent d'une image : sans proxy, aucune redirection, ni `User-Agent`, ni `Accept`
+        let agent = agent(&Route::images(), image.connect, image.per_call, Some(image.per_read));
+        let config = agent.config();
+        assert!(config.https_only() && config.proxy().is_none() && config.max_redirects() == 0);
+        assert!(matches!(config.user_agent(), AutoHeaderValue::None));
+        assert!(matches!(config.accept(), AutoHeaderValue::None));
+        assert_eq!(config.timeouts().per_call, Some(Duration::from_secs(120)));
+        assert_eq!(config.max_idle_connections(), 0);
     }
 }
