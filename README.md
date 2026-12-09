@@ -1712,6 +1712,10 @@ xcode-select --install        # si ce n'est pas déjà fait
 cargo run --release
 ```
 
+La liste des images (noms, tailles, empreintes, dépôts et révisions) est dans
+`tools/images.list` ; les scripts `fetch-assets` la recopient, et des essais gardent les trois
+d'accord.
+
 **macOS : une app installée, qui ne dépend plus du dépôt**
 
 Pour lui parler au micro et la lancer à l'ouverture de session, il lui faut d'être une app

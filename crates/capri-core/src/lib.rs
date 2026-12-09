@@ -35,6 +35,8 @@
 //! [`bundle`] dit ce qu'une mise à jour remplace dans son app, lit son `Info.plist` et nomme ce
 //! qu'elle fabrique à côté ; [`codesign`] lit ce que disent `codesign` et `security`, et choisit
 //! avec quoi signer la nouvelle app, comme l'installée : `capri-platform` les appelle.
+//! [`images`] lit la liste des images (`tools/images.list`) : d'où chacune vient, à quelle
+//! révision, sa taille et son empreinte, et laquelle l'app lit.
 
 pub mod anim;
 pub mod banner;
@@ -44,6 +46,7 @@ pub mod caress;
 pub mod codesign;
 pub mod form;
 pub mod geom;
+pub mod images;
 pub mod input;
 pub mod intro;
 pub mod journal;

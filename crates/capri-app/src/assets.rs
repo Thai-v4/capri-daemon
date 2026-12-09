@@ -1787,6 +1787,56 @@ mod tests {
         }
     }
 
+    /// Les images de la liste `IMAGES` de `tools/bundle-macos.sh` (relatives à `assets/`), triées.
+    fn bundle_script_images() -> Vec<String> {
+        images_of_the_bundle_script(include_str!("../../../tools/bundle-macos.sh"))
+    }
+
+    /// Celles du texte `script` (tel qu'il est extrait : `\n` ou `\r\n`, `trim` retire le `\r`).
+    fn images_of_the_bundle_script(script: &str) -> Vec<String> {
+        let mut listed: Vec<String> = script
+            .lines()
+            .map(str::trim)
+            .skip_while(|line| *line != "IMAGES=(")
+            .skip(1)
+            .take_while(|line| *line != ")")
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .map(str::to_owned)
+            .collect();
+        listed.sort_unstable();
+        listed
+    }
+
+    /// Les images que lit le code (relatives à `assets/`), triées, sans doublon : son dessin
+    /// d'avant, et les planches et le film que décrivent `capri_core` et les chargeurs d'ici.
+    fn images_the_code_reads() -> Vec<String> {
+        use capri_core::intro;
+        use capri_core::sheets::{self, Aspect, lie, life, stand};
+
+        let mut read = vec![super::SPRITE.to_owned()];
+        read.extend(sheets::Strip::ALL.iter().map(|strip| format!("{}/{}", sheets::DIR, strip.file())));
+        read.extend(stand::Strip::ALL.iter().map(|strip| format!("{}/{}", stand::DIR, strip.file())));
+        read.extend(life::Strip::ALL.iter().map(|strip| format!("{}/{}", life::DIR, strip.file())));
+        read.extend(lie::Strip::ALL.iter().map(|strip| format!("{}/{}", lie::DIR, strip.file())));
+        read.extend(intro::FILM.files.iter().map(|file| format!("{}/{}", intro::FILM.dir, file)));
+        // son côté tourné (le lot 7) : les planches `_flipped` de ses poses, chacune lue par
+        // `on_demand` (debout, sans bouche : il n'y en a pas de tournée)
+        use crate::on_demand::Kind;
+        let turned = Aspect::Turned;
+        for &strip in super::sides::Standing::strips() {
+            read.push(turned.file(&super::sides::Standing::file(strip)));
+        }
+        for &strip in super::sides::Perching::strips() {
+            read.push(turned.file(&super::sides::Perching::file(strip)));
+        }
+        for &strip in super::rest::Lying::strips() {
+            read.push(turned.file(&super::rest::Lying::file(strip)));
+        }
+        read.sort_unstable();
+        read.dedup();
+        read
+    }
+
     /// Où elle cherche ses images : l'ordre, puis de vrais dossiers.
     mod search {
         use std::ffi::OsString;
@@ -1870,40 +1920,8 @@ mod tests {
         /// seulement elles : sa liste `IMAGES` suit le code.
         #[test]
         fn the_app_bundle_carries_exactly_the_images_the_code_reads() {
-            use capri_core::intro;
-            use capri_core::sheets::{self, Aspect, lie, life, stand};
-
-            let script = include_str!("../../../tools/bundle-macos.sh");
-            let mut listed: Vec<&str> = script
-                .lines()
-                .map(str::trim)
-                .skip_while(|line| *line != "IMAGES=(")
-                .skip(1)
-                .take_while(|line| *line != ")")
-                .filter(|line| !line.is_empty() && !line.starts_with('#'))
-                .collect();
-            let mut read = vec![SPRITE.to_owned()];
-            read.extend(sheets::Strip::ALL.iter().map(|strip| format!("{}/{}", sheets::DIR, strip.file())));
-            read.extend(stand::Strip::ALL.iter().map(|strip| format!("{}/{}", stand::DIR, strip.file())));
-            read.extend(life::Strip::ALL.iter().map(|strip| format!("{}/{}", life::DIR, strip.file())));
-            read.extend(lie::Strip::ALL.iter().map(|strip| format!("{}/{}", lie::DIR, strip.file())));
-            read.extend(intro::FILM.files.iter().map(|file| format!("{}/{}", intro::FILM.dir, file)));
-            // son côté tourné (le lot 7) : les planches `_flipped` de ses poses, chacune lue par
-            // `on_demand` (debout, sans bouche : il n'y en a pas de tournée)
-            use crate::on_demand::Kind;
-            let turned = Aspect::Turned;
-            for &strip in super::super::sides::Standing::strips() {
-                read.push(turned.file(&super::super::sides::Standing::file(strip)));
-            }
-            for &strip in super::super::sides::Perching::strips() {
-                read.push(turned.file(&super::super::sides::Perching::file(strip)));
-            }
-            for &strip in super::super::rest::Lying::strips() {
-                read.push(turned.file(&super::super::rest::Lying::file(strip)));
-            }
-            listed.sort_unstable();
-            read.sort_unstable();
-            read.dedup();
+            let listed = super::bundle_script_images();
+            let read = super::images_the_code_reads();
             assert_eq!(listed, read);
         }
 
@@ -2102,6 +2120,298 @@ mod tests {
         assert!(workflow.contains("--draft"));
         assert!(workflow.contains("--prerelease=false"));
         assert!(!workflow.contains("--prerelease\n") && !workflow.contains("--prerelease "));
+    }
+
+    /// Les essais de la liste des images (`tools/images.list`, lue par `capri_core::images`),
+    /// qui est la seule source de vérité : les scripts de téléchargement en recopient les valeurs
+    /// à la main, et ces essais disent dès qu'ils s'en écartent. Ils lisent les scripts comme du
+    /// texte (jamais exécutés) : sous Windows aussi, où les fins de ligne peuvent être `\r\n`.
+    mod images_list {
+        use capri_core::images::Catalog;
+
+        /// Ce que dit un script de téléchargement d'un fichier : son dépôt, sa révision, le dossier
+        /// d'origine, le dossier local (relatif à `assets/`, comme dans la liste), l'empreinte et
+        /// le nom.
+        #[derive(Debug, PartialEq, Eq)]
+        struct Row {
+            repository: String,
+            revision: String,
+            origin: String,
+            local: String,
+            digest: String,
+            name: String,
+        }
+
+        /// Ce que dit la liste, dans son ordre.
+        fn rows_of_the_list() -> Vec<Row> {
+            Catalog::bundled()
+                .expect("tools/images.list se lit")
+                .images()
+                .map(|image| Row {
+                    repository: image.source().repository().to_owned(),
+                    revision: image.source().revision().to_owned(),
+                    origin: image.source().origin().to_owned(),
+                    local: image.source().local().to_owned(),
+                    digest: image.sha256().as_str().to_owned(),
+                    name: image.name().to_owned(),
+                })
+                .collect()
+        }
+
+        /// Ce que dit `tools/fetch-assets.sh` : chaque `fetch <dépôt> <révision> <dossier d'origine>
+        /// "$DEST[/dossier]" <<'LIST'`, puis ses lignes `<empreinte>  <nom>` jusqu'à `LIST`. Tout
+        /// appel ou toute ligne qui n'a pas cette forme fait échouer l'essai.
+        fn rows_of_the_shell_script(text: &str) -> Vec<Row> {
+            let mut rows = Vec::new();
+            let mut lines = text.lines();
+            while let Some(line) = lines.next() {
+                let Some(call) = line.strip_prefix("fetch ") else { continue };
+                let words: Vec<&str> = call.split(' ').collect();
+                assert_eq!(words.len(), 5, "appel de fetch inattendu : {line}");
+                assert_eq!(words[4], "<<'LIST'", "{line}");
+                let folder = words[3]
+                    .strip_prefix("\"$DEST")
+                    .and_then(|rest| rest.strip_suffix('"'))
+                    .unwrap_or_else(|| panic!("dossier local inattendu : {line}"));
+                let local = if folder.is_empty() {
+                    "capri".to_owned()
+                } else {
+                    assert!(folder.starts_with('/'), "{line}");
+                    format!("capri{folder}")
+                };
+                loop {
+                    let entry = lines.next().unwrap_or_else(|| panic!("`LIST` manquant après : {line}"));
+                    if entry == "LIST" {
+                        break;
+                    }
+                    if entry.is_empty() {
+                        continue;
+                    }
+                    let (digest, name) =
+                        entry.split_once("  ").unwrap_or_else(|| panic!("ligne inattendue : {entry}"));
+                    rows.push(Row {
+                        repository: words[0].to_owned(),
+                        revision: words[1].to_owned(),
+                        origin: words[2].to_owned(),
+                        local: local.clone(),
+                        digest: digest.to_owned(),
+                        name: name.to_owned(),
+                    });
+                }
+            }
+            rows
+        }
+
+        /// Le texte entre apostrophes au début de `text`, et ce qui suit l'apostrophe fermante.
+        fn quoted(text: &str) -> (&str, &str) {
+            let inside = text.strip_prefix('\'').unwrap_or_else(|| panic!("`'` attendue : {text}"));
+            inside.split_once('\'').unwrap_or_else(|| panic!("`'` de fin manquante : {text}"))
+        }
+
+        /// Ce que dit `tools/fetch-assets.ps1` : chaque `Fetch '<dépôt>' '<révision>' '<dossier
+        /// d'origine>' <dossier local> ([ordered]@{`, puis ses lignes `    '<nom>' = '<empreinte>'`
+        /// jusqu'à `})`. Le dossier local est `$Dest` ou `(Join-Path $Dest '<dossier>')`.
+        fn rows_of_the_powershell_script(text: &str) -> Vec<Row> {
+            let mut rows = Vec::new();
+            let mut lines = text.lines();
+            while let Some(line) = lines.next() {
+                let Some(call) = line.strip_prefix("Fetch ") else { continue };
+                let (repository, rest) = quoted(call);
+                let (revision, rest) = quoted(rest.strip_prefix(' ').expect(line));
+                let (origin, rest) = quoted(rest.strip_prefix(' ').expect(line));
+                let rest = rest.strip_prefix(' ').expect(line);
+                let (local, rest) = if let Some(rest) = rest.strip_prefix("$Dest ") {
+                    ("capri".to_owned(), rest)
+                } else {
+                    let rest = rest
+                        .strip_prefix("(Join-Path $Dest ")
+                        .unwrap_or_else(|| panic!("dossier local inattendu : {line}"));
+                    let (folder, rest) = quoted(rest);
+                    (format!("capri/{folder}"), rest.strip_prefix(") ").expect(line))
+                };
+                assert_eq!(rest, "([ordered]@{", "{line}");
+                loop {
+                    let entry = lines.next().unwrap_or_else(|| panic!("`}})` manquant après : {line}"));
+                    if entry == "})" {
+                        break;
+                    }
+                    let entry =
+                        entry.strip_prefix("    ").unwrap_or_else(|| panic!("ligne inattendue : {entry}"));
+                    let (name, rest) = quoted(entry);
+                    let rest =
+                        rest.strip_prefix(" = ").unwrap_or_else(|| panic!("ligne inattendue : {entry}"));
+                    let (digest, rest) = quoted(rest);
+                    assert_eq!(rest, "", "ligne inattendue : {entry}");
+                    rows.push(Row {
+                        repository: repository.to_owned(),
+                        revision: revision.to_owned(),
+                        origin: origin.to_owned(),
+                        local: local.clone(),
+                        digest: digest.to_owned(),
+                        name: name.to_owned(),
+                    });
+                }
+            }
+            rows
+        }
+
+        /// `script` dit exactement ce que dit la liste, ligne pour ligne et dans le même ordre.
+        fn assert_same(script: &str, found: Vec<Row>) {
+            let listed = rows_of_the_list();
+            for (index, (found, listed)) in found.iter().zip(&listed).enumerate() {
+                assert_eq!(found, listed, "{script} : le fichier {} de la liste diffère", index + 1);
+            }
+            assert_eq!(
+                found.len(),
+                listed.len(),
+                "{script} nomme {} fichiers, la liste {}",
+                found.len(),
+                listed.len()
+            );
+        }
+
+        /// Les deux listes de chemins (triées) sont les mêmes ; sinon, ce qui manque d'un côté ou de l'autre.
+        fn assert_same_paths(what: &str, listed: &[String], other: &[String]) {
+            let only_listed: Vec<&String> = listed.iter().filter(|path| !other.contains(path)).collect();
+            let only_other: Vec<&String> = other.iter().filter(|path| !listed.contains(path)).collect();
+            assert!(
+                only_listed.is_empty() && only_other.is_empty(),
+                "{what} : seulement dans la liste {only_listed:?}, seulement dans l'autre {only_other:?}"
+            );
+            assert_eq!(listed, other, "{what} : l'ordre");
+        }
+
+        #[test]
+        fn images_list_app_entries_are_exactly_the_images_the_code_reads_and_the_bundle_script_carries() {
+            let catalog = Catalog::bundled().expect("tools/images.list se lit");
+            let mut app: Vec<String> = catalog.app_images().map(|image| image.local_path()).collect();
+            app.sort_unstable();
+            assert_same_paths("la liste et ce que lit le code", &app, &super::images_the_code_reads());
+            assert_same_paths(
+                "la liste et `IMAGES` de bundle-macos.sh",
+                &app,
+                &super::bundle_script_images(),
+            );
+            // les autres, que l'app ne lit pas, ne sont pas non plus dans `IMAGES`
+            let script = super::bundle_script_images();
+            for image in catalog.images().filter(|image| !image.is_read_by_app()) {
+                assert!(!script.contains(&image.local_path()), "{} est `extra`", image.local_path());
+            }
+        }
+
+        #[test]
+        fn images_list_is_the_one_the_shell_script_downloads() {
+            let script = include_str!("../../../tools/fetch-assets.sh");
+            let rows = rows_of_the_shell_script(script);
+            assert!(!rows.is_empty());
+            assert_same("fetch-assets.sh", rows);
+        }
+
+        #[test]
+        fn images_list_is_the_one_the_powershell_script_downloads() {
+            let script = include_str!("../../../tools/fetch-assets.ps1");
+            let rows = rows_of_the_powershell_script(script);
+            assert!(!rows.is_empty());
+            assert_same("fetch-assets.ps1", rows);
+        }
+
+        /// Le texte d'un fichier du dépôt ramené à `\n`, comme à son extraction sous Unix.
+        fn unix(text: &str) -> String {
+            text.replace("\r\n", "\n")
+        }
+
+        /// Le même, converti en entier en `\r\n`, comme git peut l'extraire sous Windows (il n'y a
+        /// pas de `.gitattributes`). Toujours à partir de la version en `\n` : le texte d'origine peut
+        /// déjà être en `\r\n`, et un `replace('\n', "\r\n")` donnerait `\r\r\n`.
+        fn windows(text: &str) -> String {
+            unix(text).replace('\n', "\r\n")
+        }
+
+        /// Chaque lecteur, sur le vrai fichier converti en entier en `\r\n` : même résultat qu'en
+        /// `\n`, et c'est celui de la liste. Les fichiers du dépôt peuvent être extraits des deux
+        /// façons ; l'essai ne dépend pas de celle de cette machine.
+        #[test]
+        fn images_list_every_reader_gives_the_same_with_either_line_ending() {
+            let shell = include_str!("../../../tools/fetch-assets.sh");
+            let power = include_str!("../../../tools/fetch-assets.ps1");
+            let bundle = include_str!("../../../tools/bundle-macos.sh");
+            let list = capri_core::images::LIST;
+            for text in [shell, power, bundle, list] {
+                // la conversion fait bien ce qu'elle dit : plus un seul `\n` sans `\r`
+                let converted = windows(text);
+                assert!(!converted.is_empty() && !unix(text).contains('\r'));
+                assert_eq!(converted.matches('\n').count(), converted.matches("\r\n").count());
+                assert_eq!(unix(&converted), unix(text));
+            }
+            let listed = rows_of_the_list();
+            assert_same("fetch-assets.sh en \\n", rows_of_the_shell_script(&unix(shell)));
+            assert_same("fetch-assets.sh en \\r\\n", rows_of_the_shell_script(&windows(shell)));
+            assert_same("fetch-assets.ps1 en \\n", rows_of_the_powershell_script(&unix(power)));
+            assert_same("fetch-assets.ps1 en \\r\\n", rows_of_the_powershell_script(&windows(power)));
+            assert_eq!(rows_of_the_shell_script(&windows(shell)), listed);
+            assert_eq!(rows_of_the_powershell_script(&windows(power)), listed);
+            // la liste elle-même
+            let real = Catalog::bundled().unwrap();
+            assert_eq!(Catalog::parse(&unix(list)).unwrap(), real);
+            assert_eq!(Catalog::parse(&windows(list)).unwrap(), real);
+            // la liste `IMAGES` du script de l'app
+            let images = super::images_of_the_bundle_script(&unix(bundle));
+            assert!(!images.is_empty());
+            assert_eq!(super::images_of_the_bundle_script(&windows(bundle)), images);
+            assert_eq!(images, super::bundle_script_images());
+        }
+
+        /// Les lecteurs de scripts ne se laissent pas tromper : ce qui s'écarte de la liste se voit.
+        #[test]
+        fn images_list_script_readers_see_what_departs_from_the_list() {
+            let shell = unix(include_str!("../../../tools/fetch-assets.sh"));
+            let power = unix(include_str!("../../../tools/fetch-assets.ps1"));
+            let first = &rows_of_the_list()[0];
+            let spoiled = shell.replacen(&first.digest, &"0".repeat(64), 1);
+            assert_ne!(rows_of_the_shell_script(&spoiled), rows_of_the_list());
+            let spoiled = power.replacen(&first.digest, &"0".repeat(64), 1);
+            assert_ne!(rows_of_the_powershell_script(&spoiled), rows_of_the_list());
+            // un fichier de moins dans un script ne passe pas (et, en `\r\n`, pas davantage)
+            let fewer = shell.replacen(&format!("{}  {}\n", first.digest, first.name), "", 1);
+            assert_ne!(fewer, shell, "la ligne retirée est bien trouvée");
+            assert_eq!(rows_of_the_shell_script(&fewer).len() + 1, rows_of_the_list().len());
+            assert_eq!(rows_of_the_shell_script(&windows(&fewer)).len() + 1, rows_of_the_list().len());
+        }
+
+        /// Avec les vraies images (`CAPRI_ASSETS`, le dossier qui contient `capri/`) : chaque
+        /// fichier présent a la taille et l'empreinte de la liste. Se saute sans elles ; un fichier
+        /// absent, lui, n'est pas une faute (les images ne sont pas toutes obligatoires).
+        #[test]
+        fn images_list_sizes_and_digests_match_the_real_images_when_present() {
+            use capri_chat::update::digest;
+
+            let Some(dir) = super::super::assets_dir() else { return };
+            let catalog = Catalog::bundled().expect("tools/images.list se lit");
+            let mut checked = 0;
+            let mut wrong = Vec::new();
+            for image in catalog.images() {
+                let mut path = dir.clone();
+                path.extend(image.local_path().split('/'));
+                if !path.is_file() {
+                    continue;
+                }
+                let bytes =
+                    std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+                checked += 1;
+                if bytes.len() as u64 != image.size() {
+                    wrong.push(format!(
+                        "{} : {} octets au lieu de {}",
+                        image.local_path(),
+                        bytes.len(),
+                        image.size()
+                    ));
+                } else if digest::hex(&digest::sha256(&bytes)) != image.sha256().as_str() {
+                    wrong.push(format!("{} : empreinte différente", image.local_path()));
+                }
+            }
+            assert!(checked > 0, "son dessin indispensable au moins est là");
+            assert!(wrong.is_empty(), "{checked} fichiers vérifiés, écarts : {wrong:#?}");
+        }
     }
 
     mod standing {

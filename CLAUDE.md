@@ -551,6 +551,27 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   et « ad hoc », plusieurs et refus ; le trousseau n'est pas lu pour une app « ad hoc »), et les
   arguments de `codesign` (`sign_args`, toujours `--timestamp=none`). `IdentityName` et
   `IdentityHash` n'ont pas de `Display`, et leur `Debug` les masque.
+  Et `images` : **la liste des images**, seule source de vérité (`tools/images.list`, lue par
+  `include_str!`, `Catalog::bundled`). Elle dit, pour chaque fichier, son dépôt, sa révision
+  figée, son dossier d'origine et son dossier local (relatif à `assets/`), sa taille, son
+  empreinte SHA-256 et si l'app le lit (`Use::App`, les 66 de `IMAGES`) ou non (`Use::Extra`,
+  23) ; 89 fichiers, 12 215 463 octets pour ceux de l'app, mesurés le 9 décembre 2026 sur les
+  images de l'utilisateur, dont chaque empreinte était celle des scripts. Pure : aucune adresse
+  réseau (savoir où télécharger est un autre lot), aucun fichier lu. Lecture stricte (une espace
+  entre champs, révision de 40 chiffres hexadécimaux, empreinte de 64 minuscules, taille de 1 à
+  64 Mio, noms de `[A-Za-z0-9._-]` sans point final, aucun chemin local en double sans tenir
+  compte de la casse, aucun fichier qui soit aussi un dossier, caractères de contrôle refusés) ;
+  `\n` et `\r\n` se lisent pareil (le dépôt n'a pas de `.gitattributes`). **La liste fait
+  foi** ; `fetch-assets.sh` et `.ps1` en portent encore chacun une copie, écrite à la main, et
+  ce sont eux qui téléchargent et vérifient aujourd'hui (rien en Rust ne télécharge encore) ; des
+  essais de `capri-app` (`assets.rs`, `images_list_…`) vérifient que dépôts, révisions,
+  dossiers, empreintes et noms sont identiques dans la liste et dans les deux scripts, que les
+  entrées `app` sont exactement ce que lit le code et la liste `IMAGES` de `bundle-macos.sh`,
+  et, avec les vraies images (`CAPRI_ASSETS`, le dossier qui contient `capri/`), que la taille
+  et l'empreinte de chaque fichier présent sont celles de la liste (essai sauté sans elles).
+  Changer une image : la liste et les deux scripts ensemble, puis
+  `CAPRI_ASSETS=… cargo test -p capri-app images_list`. Pas vérifié : le `.ps1` n'a jamais été
+  exécuté depuis cette machine (lu comme du texte), ni la liste sous un vrai Windows.
 - `capri-claude` : tout ce que Capri sait de Claude Code, lui aussi **sans dépendance système** :
   lecture de l'entrée des hooks, protocole (et la forme pour le journal d'un message,
   `Message::for_log`), **une seule règle pour « la session principale »**, celle du miroir et
