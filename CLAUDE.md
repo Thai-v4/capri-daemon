@@ -218,8 +218,10 @@ réponse (notre choix) : vu et **refusé par lui** le même soir (« Restée, ma
 préfère qu'elle recommence à le suivre). Changé aussitôt : prise ou lancée, elle n'est plus
 écartée ; posée, c'est une arrivée (elle reste là au moins `FOLLOW_EVERY`, **délai choisi par
 nous**, puis le rejoint) ; cachée ou envoyée ailleurs par « Changer de place », elle reste
-écartée. Écrit et testé sans écran ; **pas encore regardé en mouvement** (au second essai du
-soir, il ne regardait pas et ne l'a pas prise). Le même soir, un défaut trouvé en lisant son
+écartée. Écrit et testé sans écran, puis **regardé par lui le soir même** : prise, posée
+ailleurs, le curseur éloigné, elle l'a rejoint, « Rejoint, c'est bien » (son journal : tenue,
+jamais écartée, et son arrivée près du curseur dix secondes après avoir été posée) ; le délai
+de `FOLLOW_EVERY` après le lâcher, choisi par nous, lui convient donc tel quel. Le même soir, un défaut trouvé en lisant son
 journal détaillé et corrigé : l'outil d'un sous-agent en arrière-plan mettait fin à l'attente
 (voir `capri-claude` plus bas). Notre
 interprétation, pas décidée par lui : `COME_EVERY` retirée (`FOLLOW_EVERY` est la seule règle
@@ -473,7 +475,8 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   musique ne la retient pas. **Prise ou lancée pendant qu'elle attend avec lui, elle n'est pas
   écartée** (décidé par l'utilisateur le 9 décembre 2026) : posée ou retombée, c'est une
   arrivée près du curseur (`arrived`, et `strayed` repart de là : elle reste là au moins
-  `FOLLOW_EVERY`, délai choisi par nous, puis le rejoint comme d'habitude) ; l'attente finie
+  `FOLLOW_EVERY`, délai choisi par nous et validé par lui en mouvement le soir même, puis le
+  rejoint comme d'habitude) ; l'attente finie
   avant qu'elle soit repartie, elle garde là ses `BY_HAND`, comptées de son lâcher
   (`Roamer::put`), et jamais moins qu'une attente ordinaire. Rien de
   l'événement n'y est lu : seulement qu'un appel est arrivé, et si une session attend encore ;
@@ -1798,8 +1801,8 @@ une fausse commande `security` placée en tête du `PATH`.
   revient pas et ne le suit pas tant qu'elle dure, `WAIT_LONGEST` au plus. **Prise et posée
   ailleurs à la main pendant l'attente, elle recommence à le suivre** (décidé par l'utilisateur
   le 9 décembre 2026, après l'avoir vue rester où il l'avait posée) : tenue ou en vol, elle ne
-  le suit pas ; posée, elle reste là au moins `FOLLOW_EVERY` (ce délai-là choisi par nous),
-  puis le rejoint dès que le curseur est loin d'elle depuis `FOLLOW_AFTER`, assise sur un bord
+  le suit pas ; posée, elle reste là au moins `FOLLOW_EVERY` (ce délai-là choisi par nous, vu
+  et validé par lui le soir même : « Rejoint, c'est bien »), puis le rejoint dès que le curseur est loin d'elle depuis `FOLLOW_AFTER`, assise sur un bord
   comprise ; l'attente finie avant qu'elle soit repartie, elle garde là ses `BY_HAND`. La
   musique et `BY_HAND` ne la retiennent pas.
   Endormie, elle se réveille tout de suite, comme avant, et vient si l'attente dure. Une

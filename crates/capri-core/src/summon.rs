@@ -60,7 +60,8 @@
 //! du curseur : elle reste là au moins [`FOLLOW_EVERY`], et le compte du curseur loin d'elle
 //! ([`FOLLOW_AFTER`]) part de là ; puis elle le rejoint comme d'habitude, assise sur un bord comprise
 //! (allongée ou endormie, non). Ce délai est **notre interprétation** de « qu'elle recommence à me
-//! suivre » : l'utilisateur n'en a pas donné. Un appel juste après qu'on l'a posée suit les règles
+//! suivre » : l'utilisateur n'en a pas donné ; il l'a vu en mouvement le soir même, et il lui
+//! convient. Un appel juste après qu'on l'a posée suit les règles
 //! d'une arrivée ([`Answer::Near`], [`Answer::Again`]).
 //!
 //! Rien de l'événement n'est lu ici : ni la question posée, ni l'outil, ni un message ; seulement

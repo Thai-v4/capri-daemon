@@ -795,7 +795,8 @@ lancée avec les vrais réglages : elle a rejoint le curseur 2 fois sur 2, puis 
 une arrivée toutes les dix secondes environ, et son rythme (trois secondes, dix secondes) a
 été jugé « bien comme ça ». Posée ailleurs à la souris, elle restait là jusqu'à la réponse :
 vu, et refusé ; elle recommence maintenant à suivre (écrit et testé sans écran le même soir,
-**pas encore regardé en mouvement**). Un premier essai, où elle n'a suivi qu'une fois puis
+puis **regardé et validé** : posée ailleurs, elle a rejoint le curseur dix secondes après).
+Un premier essai, où elle n'a suivi qu'une fois puis
 plus rien pendant 45 secondes, n'est pas expliqué : rien de Claude Code n'avait mis fin à
 l'attente ; elle avait peut-être été prise à la souris, ce qui l'écartait alors. Depuis, son
 journal détaillé (`RUST_LOG=debug`) dit où en est sa venue chaque fois que cela change
@@ -3028,7 +3029,7 @@ quelle » ; pas essayé : une demande de permission, et ce qu'elle fait après t
 
 **Elle suit le curseur : à regarder dans une vraie session** (le seizième lot, écrit et testé
 sans écran le 9 décembre 2026 ; vus le soir même : les points 1 et 3, son rythme jugé bien, et
-le début du point 4, dont la règle a été changée depuis). Pendant qu'une question de Claude
+le début du point 4, la prendre et la poser ailleurs, avec sa nouvelle règle). Pendant qu'une question de Claude
 Code attend, elle près du curseur :
 
 1. **emmener le curseur loin d'elle et l'y laisser** : trois secondes après, elle se défait
@@ -3040,8 +3041,8 @@ Code attend, elle près du curseur :
 3. **la promener d'un coin à l'autre de l'écran** : jamais deux arrivées à moins de dix
    secondes ; est-ce trop collant, ou pas assez ?
 4. **la prendre et la poser ailleurs** : tant qu'on la tient, elle ne suit pas ; posée, elle
-   reste là au moins dix secondes, puis rejoint le curseur s'il est loin d'elle (pas encore
-   vu en mouvement) ; **« Changer de place », la cacher puis la montrer** : elle ne suit plus
+   reste là au moins dix secondes, puis rejoint le curseur s'il est loin d'elle (vu et validé
+   le 9 décembre 2026) ; **« Changer de place », la cacher puis la montrer** : elle ne suit plus
    jusqu'à la fin de cette attente ;
 5. **lui parler pendant l'attente** : elle ne suit pas tant qu'on se parle, puis reprend ;
    **le curseur sur un second écran** : elle ne suit pas ;
