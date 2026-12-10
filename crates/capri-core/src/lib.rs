@@ -37,6 +37,8 @@
 //! avec quoi signer la nouvelle app, comme l'installée : `capri-platform` les appelle.
 //! [`images`] lit la liste des images (`tools/images.list`) : d'où chacune vient, à quelle
 //! révision, sa taille et son empreinte, et laquelle l'app lit.
+//! [`setup`] dit, pour l'installeur de Windows, où va chaque fichier de l'installation, sa marque,
+//! les noms de ce qu'il fabrique à côté et la reconnaissance d'un reste.
 
 pub mod anim;
 pub mod banner;
@@ -58,6 +60,7 @@ pub mod pace;
 pub mod perch;
 pub mod roam;
 pub mod scale;
+pub mod setup;
 pub mod sheets;
 pub mod sound;
 pub mod speech;

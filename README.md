@@ -3460,6 +3460,12 @@ Points à surveiller :
    jour, macOS seulement, répété de bout en bout dans un dossier temporaire, puis essayé pour de
    bon : la 0.1.0 installée s'est mise à jour vers la 0.2.0 depuis GitHub et est revenue seule ;
    ce qui se voit rapporté dans l'ensemble, pas étape par étape). Reste aussi : un installeur.
+   Celui de Windows est en cours, lot par lot : l'app prête à être lancée par un double-clic,
+   la liste unique des images, la règle de réseau des images, ce qu'il demande à Windows
+   (dossiers, raccourci, programme en cours d'utilisation ; passé dans la CI Windows), et, le 10
+   décembre 2026, son cœur pur : ce qu'il télécharge, l'ordre de l'installation, ses refus, ses
+   retours en arrière et ses phrases, écrit et testé sans Windows, relu à part deux fois puis
+   corrigé. **Rien n'installe encore** : le programme lui-même et sa publication restent à écrire.
    Pas de notarisation tant que l'app emporte ses images : elle les enverrait chez Apple.
 6. Lui donner vie, avant l'installeur (demandé le 23 novembre 2026), en cinq lots : ~~elle
    apparaît et s'efface~~ (écrit et testé sans écran le 23 novembre 2026, images fixes rendues et

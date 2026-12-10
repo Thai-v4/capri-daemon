@@ -22,7 +22,10 @@
 //!   l'installation et ses refus ;
 //! - [`image_url`], [`Source::image_url`] et [`Source::image_route`] : l'adresse d'une image de
 //!   `tools/images.list`, **calculée depuis la liste**, et la règle qui ne permet que son hôte, sans
-//!   redirection (pour l'installeur de Windows, qui n'existe pas encore).
+//!   redirection (pour l'installeur de Windows, qui n'existe pas encore) ;
+//! - [`setup`] : le cœur de l'installeur de Windows, tout ce qu'il décide sans rien faire (le plan,
+//!   le déroulé, ses refus et ses phrases), derrière deux traits que le programme de l'installeur
+//!   branchera.
 
 pub mod digest;
 pub mod install;
@@ -30,6 +33,7 @@ pub mod manifest;
 pub mod route;
 pub mod say;
 pub mod schedule;
+pub mod setup;
 mod version;
 
 pub use manifest::{Manifest, ManifestError};

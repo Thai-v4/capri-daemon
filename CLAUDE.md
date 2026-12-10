@@ -646,6 +646,24 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   Changer une image : la liste et les deux scripts ensemble, puis
   `CAPRI_ASSETS=… cargo test -p capri-app images_list`. Pas vérifié : le `.ps1` n'a jamais été
   exécuté depuis cette machine (lu comme du texte), ni la liste sous un vrai Windows.
+  Et `setup` : **les noms et les textes de l'installeur de Windows**, le pendant de `bundle`. Le
+  dossier d'installation (`FOLDER`, `Capri`, dans le dossier des programmes que le système donne)
+  contient exactement `capri.exe`, `capri-hook.exe`, `CREDITS.md`, la marque de l'installation
+  (`INSTALL_MARK`, texte de `install_mark` : `INSTALL_MARK_HEADER`, sa version, son numéro de
+  bundle ; relue strictement par `read_install_mark`, `\n` seulement, ses trois lignes connues
+  strictes, puis des lignes inconnues de la même forme stricte, `is_extra_line`, ignorées : un
+  installeur plus récent pourra y ajouter un champ sans que les anciens prennent notre dossier
+  pour un dossier étranger), et sous `assets` les images que l'app lit, à leur chemin local
+  (`image_path`, `folders`). À côté, seulement le dossier de préparation (`staging_name` :
+  `.Capri.capri-setup-<pid>`, **pas caché** sous Windows, aucun attribut posé : il ne vit que le
+  temps d'une installation ; sa marque `STAGING_MARK` au texte exact `STAGING_MARK_TEXT`,
+  `is_staging_mark`) et l'installation mise de côté (`previous_name`), chacun avec ses noms
+  d'essai (`staging_name_at`, `previous_name_at` : `…-<pid>-<n>`, `n` de 1 à `NAME_ATTEMPTS - 1`,
+  car Windows réutilise les numéros de processus) ; `leftover` ne reconnaît que ces noms, au
+  chiffre et à la casse près. Une réparation récrit la marque avec les seules lignes que son
+  installeur connaît : le jour où un champ y sera ajouté, un ancien installeur le perdra. Le verrou d'instance unique (`INSTANCE_LOCK`), le
+  raccourci (`SHORTCUT`, `SHORTCUT_DESCRIPTION`) et les arguments du hook (`HOOK_FOLLOW`,
+  `HOOK_UNINSTALL`) y sont nommés une fois. Une marque est toujours retirée en dernier.
 - `capri-claude` : tout ce que Capri sait de Claude Code, lui aussi **sans dépendance système** :
   lecture de l'entrée des hooks, protocole (et la forme pour le journal d'un message,
   `Message::for_log`), **une seule règle pour « la session principale »**, celle du miroir et
@@ -726,8 +744,8 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   machine à états (`Installation` : la ligne choisie, les étapes, l'app prête, le redémarrage,
   et la ligne du menu qui en découle). L'adresse d'un fichier se calcule par la source
   (`Source::asset_url` : `asset_url` chez GitHub, la même forme sous le faux serveur d'essai).
-  Et **les images**, pour l'installeur de Windows (qui n'existe pas encore : seules la règle et
-  l'adresse sont écrites) : `route::IMAGE_HOSTS` (`raw.githubusercontent.com` **seul**, ce que la
+  Et **les images**, pour l'installeur de Windows (qui n'existe pas encore : la règle, l'adresse
+  et son cœur, `update::setup`, sont écrits) : `route::IMAGE_HOSTS` (`raw.githubusercontent.com` **seul**, ce que la
   documentation de GitHub en dit et ne dit pas est dans la doc de la constante : elle ne dit pas
   s'il redirige), `Route::images()` (`https`, port 443, pas d'identifiants, **zéro redirection** :
   une réponse qui redirige est refusée, jamais suivie) et `Route::images_this_machine(port)`, son
@@ -739,6 +757,45 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   `Source::image_route` : la même forme et la règle sans redirection sous le faux serveur de cette
   machine (`None` si son adresse n'a pas la forme `http://127.0.0.1:<port>/…` : jamais
   `raw.githubusercontent.com` depuis un essai).
+  Et `update::setup` : **le cœur de l'installeur de Windows, tout ce qu'il décide sans rien
+  faire** (aucune entrée-sortie, aucun réseau, aucune horloge lue). Le programme de l'installeur
+  (pas encore écrit) branche deux traits et appelle `run(&Context, &mut dyn Front, &mut dyn
+  World) -> Outcome` : `Front`, la façade (`step`, `note`, `ask` une `Question` à `Choice`,
+  `progress` en octets sur un total connu d'avance, `conclude`) ; `World`, les exécutants, un
+  ordre par méthode, sans décision (`lock` et `unlock`, le verrou d'instance unique, premier et
+  dernier ordres ; `stop_requested`, `wait`, `log`, `usage`, `fetch`, `download`, `examine` qui
+  rend un `Seen` avec taille et empreinte, `read_mark`, `list`, `make_dir`, `write`, `copy`,
+  `rename` qui ne remplace jamais, `remove_file`, `remove_folder` sans suivre un lien et sa
+  marque en dernier, `write_shortcut`, `remove_shortcut`, `run_program` borné, `launch`). Le
+  verrou déjà pris : refus sans aucun autre ordre, pas même une ligne de journal ; c'est lui qui
+  permet de tenir pour abandonné un dossier de préparation trouvé au lancement. **Une
+  installation mise de côté n'est jamais retirée au simple vu de sa marque** : seulement après
+  une installation ou une réparation vérifiée fichier par fichier, ou par « Désinstaller » (et
+  on le dit) ; au lancement, remise en place si sa place est vide et qu'elle est la seule, sinon
+  gardée et dite avant la question (décidé le 10 décembre 2026, après une relecture : sinon une
+  mise à jour « en place mais pas vérifiée », relancée, perdait la seule installation bonne).
+  **Jamais de retour en arrière** : une version publiée plus ancienne que celle installée est
+  refusée (`Refusal::Older`), « Désinstaller » reste possible (décidé par le coordinateur du lot
+  le 10 décembre 2026). Une conclusion « je n'ai rien changé » dit à la place ce qui a été fait
+  au lancement (`Tidied`). Des traits plutôt qu'une machine
+  à états comme `Installation` : l'installeur fait une chose à la fois, chaque étape dépendant de
+  la précédente. Le plan est pur : `wanted` (dans l'ordre de `verdict`, sans lui : format,
+  bundle de l'installeur, cible `windows-x86_64` donnant **exactement** `capri.exe` et
+  `capri-hook.exe` ; les adresses par `Source::asset_url` et `Source::image_url`, jamais lues
+  ailleurs), puis `Wanted::plan` d'après ce qui est constaté dans l'installation en place (repris
+  s'il a la taille et l'empreinte attendues, programmes compris, sinon téléchargé ; un fichier en
+  trop part avec l'ancienne installation). `Places` calcule tous les chemins depuis les deux
+  dossiers du système et le numéro du processus ; les noms du dossier de préparation et de la
+  mise de côté sont ensuite les premiers libres, choisis avant de rien télécharger (un reste
+  gardé au nom de ce numéro ne bloque pas chaque relance). L'arrêt demandé : `on_stop(Phase)` (`Looking` :
+  rien à défaire ; `Building` : le dossier de préparation retiré ; `Swapping`, `Finishing`,
+  `Removing` : pas écouté) ; fermer la console tue le processus à tout moment, renommages
+  compris : la reprise au lancement suivant couvre ce cas. Les refus (`Refusal`, `Left` pour la
+  mise en place), la conclusion (`Outcome`) et les étapes (`say`) ont leur phrase et leur forme
+  pour le journal. **Écrit et testé sans Windows le 10 décembre 2026** (34 essais, de bout en
+  bout dans un faux monde en mémoire, dont un où `rename` remplace, pour prouver que les
+  garde-fous du cœur tiennent seuls ; une mutation de chaque garde-fou y a été rejouée) ;
+  **rien n'installe encore**.
 - `capri-net` : **le seul crate qui parle au réseau** (ureq). Il se connecte et rien d'autre :
   quoi envoyer et comment lire la réponse est décidé par `capri-chat` (`Wire`, `key_header`, qu'il
   pose tels quels). Et `knock` : quelque chose répond-il à une adresse **de cette machine
@@ -1626,9 +1683,27 @@ une fausse commande `security` placée en tête du `PATH`.
   « Installer » ou « Mettre à jour ou réparer ».** Décidé par l'utilisateur le 9 décembre 2026.
   **Écrit aujourd'hui** : la règle des hôtes des images (`Route::images`, `IMAGE_HOSTS`), l'adresse
   d'une image (`capri_chat::update::image_url`) et leurs essais, y compris le téléchargement d'une
-  image par `capri_net::update::download` contre un faux serveur de cette machine. **Pas encore
-  écrit** : le programme `capri-setup` lui-même, son journal `setup.log`, le branchement du hook,
-  l'arrêt par Ctrl+C ; ce qui suit dit ce qu'il devra respecter, il n'existe pas encore.
+  image par `capri_net::update::download` contre un faux serveur de cette machine ; et **le cœur
+  de l'installeur** (`capri_core::setup`, `capri_chat::update::setup`) : le plan, le déroulé
+  (installer, mettre à jour ou réparer, désinstaller, quitter), le verrou d'instance unique, le
+  dossier de préparation et sa marque,
+  les restes, l'ordre des renommages et leurs retours en arrière, l'attente d'une Capri qui
+  tourne, l'arrêt demandé, les phrases et les lignes du journal ; **écrit et testé sans Windows
+  le 10 décembre 2026 ; rien n'installe encore**. **Pas encore écrit** : le programme
+  `capri-setup` lui-même (la console, et les exécutants derrière les traits `Front` et `World`),
+  son journal `setup.log`, le gestionnaire de Ctrl+C. **Ce que ce programme devra fournir, et
+  essayer sur le Windows de la CI** (le cœur s'y fie ; ses essais ne le vérifient que dans un
+  faux monde) : renommer **sans jamais remplacer** (`MoveFileExW` sans
+  `MOVEFILE_REPLACE_EXISTING`, jamais `std::fs::rename`, qui remplace un fichier) ; retirer un
+  dossier **sans suivre un lien ni une jonction, sa marque en dernier** (`std::fs::remove_dir_all`
+  ne garantit pas l'ordre) ; le **verrou d'instance unique**, libéré par le système si le
+  processus meurt, rien d'écrit au journal avant de le tenir, et **qui ne dépend d'aucun dossier
+  que l'installeur crée ou peut trouver absent** (pas le dossier des programmes, absent sur un PC
+  neuf : le verrou y échouerait et l'installeur refuserait toujours ; sous Windows, un objet
+  nommé du système, un mutex `Local\capri-setup-instance` ; pour l'essayer ailleurs, un fichier
+  verrouillé dans un dossier qui existe toujours) ;
+  un **gestionnaire d'arrêt qui ne quitte jamais lui-même** (il lève le drapeau lu par
+  `World::stop_requested`) ; `run_program` borné. Ce qui suit dit ce qu'il devra respecter.
   Rien en arrière-plan, aucune vérification programmée, rien de réseau pour « Désinstaller ».
   1. **Ce qui part** : un `GET` de `latest.json` (`manifest_url`, `Route::github`, inchangé) ;
      les deux fichiers de la cible `windows-x86_64`, exactement `capri.exe` et `capri-hook.exe`,
@@ -1653,9 +1728,12 @@ une fausse commande `security` placée en tête du `PATH`.
      exception à « seule l'app à fenêtre écrit un fichier » : borné comme celui de l'app, que des
      étapes, des hôtes et des nombres, jamais une adresse signée ; et le `settings.json` de
      Claude Code touché seulement par `capri hook install --if-plugged` (mise à jour) et
-     `capri hook uninstall` (désinstallation) de l'installation, jamais autrement. Ces deux
-     points ne sont pas écrits : le journal et le hook seront relus contre cette règle au lot
-     qui les écrira.
+     `capri hook uninstall` (désinstallation) de l'installation, jamais autrement. Le cœur
+     ordonne déjà exactement ces deux-là (`HOOK_FOLLOW`, `HOOK_UNINSTALL`, par
+     `World::run_program`) et écrit les lignes du journal (`for_log` : des étapes, des hôtes, des
+     chemins relatifs à l'installation et des nombres ; un essai vérifie qu'aucun chemin de
+     l'utilisateur n'y paraît) ; le fichier du journal et l'exécution du hook ne sont pas écrits :
+     ils seront relus contre cette règle au lot qui les écrira.
   5. **Les essais ne contactent jamais GitHub ni `raw.githubusercontent.com`** : seulement un faux
      serveur `127.0.0.1` (`Route::images_this_machine`, `Source::image_url`). En version de
      débogage seulement, l'installeur aura une adresse d'essai de cette machine ; une autre est
