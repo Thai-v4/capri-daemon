@@ -547,13 +547,16 @@ mod tests {
         }
     }
 
-    /// Fait des pas jusqu'à ce que quelque chose change (cinq secondes au plus).
+    /// Fait des pas jusqu'à ce que quelque chose change (une minute au plus : un garde-fou contre
+    /// un blocage, pas une mesure. Les chargements de tous les essais du processus se suivent un à
+    /// un, par le verrou commun `LOADING`, et se font en version de débogage : sur un runner chargé
+    /// de la CI, cinq secondes n'ont pas suffi le 10 décembre 2026).
     fn until_change<K: Kind<Masks = Vec<AlphaMask>>>(
         demand: &mut OnDemand<K, u32>,
         gpu: &mut Fake,
         now: Instant,
     ) -> Change<Vec<AlphaMask>> {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             match demand.step(true, now, gpu) {
                 Change::Nothing => {}
