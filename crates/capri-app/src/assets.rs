@@ -804,7 +804,7 @@ pub mod intro {
     }
 }
 
-fn assets_dir() -> Option<PathBuf> {
+pub(crate) fn assets_dir() -> Option<PathBuf> {
     let executable = std::env::current_exe().ok();
     let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
     first_with_sprite(candidates(std::env::var_os("CAPRI_ASSETS"), executable.as_deref(), &repository))

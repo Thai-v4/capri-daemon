@@ -24,12 +24,12 @@ use capri_chat::settings::{
 };
 use capri_chat::{Place, persona};
 use capri_claude::mirror::MirrorSettings;
-use capri_core::form::{Form, FormEvent};
+use capri_core::form::{Form, FormEvent, Pixels};
 use capri_net::Client;
 use capri_platform::{SettingsWindow, SettingsWindowError, Voice};
 
 use crate::keys::{self, KeyStore};
-use crate::{brain_setup, hook_setup, style_setup, voice_setup};
+use crate::{brain_setup, hook_setup, settings_look, style_setup, voice_setup};
 
 /// Ce que l'app doit savoir de ce qui vient de changer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +65,8 @@ pub struct SettingsView {
     settings: Settings,
     /// Le formulaire affiché.
     shown: Form,
+    /// Son portrait, lu à l'ouverture (`settings_look`).
+    portrait: Option<Arc<Pixels>>,
     results: Receiver<Done>,
     effects: Effects,
 }
@@ -94,7 +96,8 @@ impl SettingsView {
         };
         let mut settings = Settings::new(&environment);
         let opening = settings.open();
-        let shown = settings.form();
+        let portrait = settings_look::portrait();
+        let shown = settings_look::dress(settings.form(), portrait.as_ref());
         let window = SettingsWindow::open(&shown)?;
         let (sender, results) = channel();
         let directory = brain_setup::config_dir().map_err(|err| format!("{err:#}"));
@@ -107,12 +110,17 @@ impl SettingsView {
             closing: Arc::new(AtomicBool::new(false)),
             claude: ClaudePlaces::of_this_user(),
         };
-        let mut view = Self { window, settings, shown, results, effects };
+        let mut view = Self { window, settings, shown, portrait, results, effects };
         for task in opening {
             let _ = view.effects.run(task);
         }
         view.pump();
         Ok(view)
+    }
+
+    /// Le formulaire du modèle, avec son portrait et sa couleur.
+    fn form(&self) -> Form {
+        settings_look::dress(self.settings.form(), self.portrait.as_ref())
     }
 
     /// La ramène devant.
@@ -160,7 +168,7 @@ impl SettingsView {
             }
         }
         if dirty && self.window.is_open() {
-            let form = self.settings.form();
+            let form = self.form();
             if form != self.shown {
                 self.window.update(&form);
                 self.shown = form;
@@ -184,7 +192,7 @@ impl SettingsView {
         for task in self.settings.event(event) {
             let _ = self.effects.run(task);
         }
-        let form = self.settings.form();
+        let form = self.form();
         self.window.update(&form);
         self.shown = form;
     }
@@ -192,7 +200,7 @@ impl SettingsView {
     /// Le nombre de lignes affichées, pour les essais.
     #[cfg(debug_assertions)]
     pub fn rows(&self) -> usize {
-        self.shown.sections.iter().map(|section| section.rows.len()).sum()
+        self.shown.rows().count()
     }
 
     /// Pour les essais : colle `text` dans ce champ, puis presse ce bouton, par la fenêtre elle-même.
@@ -214,6 +222,32 @@ impl SettingsView {
             capri_core::form::Control::Note { text, .. } => Some(text.clone()),
             _ => None,
         }
+    }
+
+    /// Pour les essais : chaque rubrique de la fenêtre telle qu'elle est à l'écran, rendue en PNG
+    /// dans `folder`, en clair et en sombre (`<rubrique>-clair.png`, `<rubrique>-sombre.png`).
+    /// Rend le nombre d'images écrites. Rien n'est écrit au journal. Un dossier dans le dépôt est
+    /// refusé, sur la sortie d'erreur, sans rien écrire.
+    #[cfg(debug_assertions)]
+    pub fn rehearse_shots(&self, folder: &Path) -> usize {
+        // jamais dans le dépôt : ces images montrent son portrait (`settings_shots`)
+        if let Err(refused) = crate::settings_shots::outside_repository(folder) {
+            eprintln!("{refused}");
+            return 0;
+        }
+        let _ = std::fs::create_dir_all(folder);
+        let mut written = 0;
+        for section in &self.shown.sections {
+            for dark in [false, true] {
+                let name = format!("{}-{}.png", section.id, if dark { "sombre" } else { "clair" });
+                if let Some(png) = self.window.shoot(&section.id, dark, false)
+                    && std::fs::write(folder.join(name), png).is_ok()
+                {
+                    written += 1;
+                }
+            }
+        }
+        written
     }
 
     /// La fenêtre a-t-elle le clavier ? Pour les essais.

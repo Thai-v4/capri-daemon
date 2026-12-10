@@ -42,7 +42,7 @@ branchée (sinon il n'écrit rien) : c'est ce que lance `tools/install-macos.sh`
 suive l'app installée.
 
 Le menu de Capri propose la même bascule (« Brancher / Débrancher Claude Code »), et sa fenêtre
-de réglages aussi (onglet « Claude Code »). Les sessions déjà ouvertes prennent le changement en
+de réglages aussi (rubrique « Claude Code »). Les sessions déjà ouvertes prennent le changement en
 compte toutes seules ; `/hooks` dans Claude Code liste les entrées `capri-hook`.
 
 - **Aucun modèle n'est appelé, aucune clé n'est nécessaire** : tout vient des
@@ -711,7 +711,7 @@ validation ».
 ### Elle vient te chercher, et elle encaisse les erreurs de Claude Code
 
 Le quatorzième lot, demandé le 30 novembre 2026 (deux idées de mochiiwuff/capri-desktop,
-réécrites). Il ne se voit qu'avec Claude Code branché sur elle (« Réglages… », onglet « Claude
+réécrites). Il ne se voit qu'avec Claude Code branché sur elle (« Réglages… », rubrique « Claude
 Code »).
 
 **Elle vient te chercher.** Quand Claude Code attend ta réponse (une permission, une question,
@@ -1190,7 +1190,7 @@ système, passée dans une chaîne de traitements, en mémoire. Rien n'est enreg
 ./target/release/capri voice test               # l'écouter, effet compris
 ```
 
-Ou, sans terminal, dans l'onglet « Voix » de sa fenêtre de réglages : quatre listes, et
+Ou, sans terminal, dans la rubrique « Voix » de sa fenêtre de réglages : quatre listes, et
 « Écouter ». Les deux écrivent le même `voice.json`, avec les mêmes noms et les mêmes règles.
 Choisi dans la fenêtre, le changement vaut dès sa phrase suivante, même au milieu d'une réponse ;
 en ligne de commande, dès sa réponse suivante.
@@ -1316,7 +1316,7 @@ sa voix est activée (le **miroir**).
 ```
 
 Puis, **dans Claude Code** : `/output-style Capri` (ou `/config`, puis *Output style*). Tout cela
-se fait aussi sans terminal, dans l'onglet « Claude Code » de sa fenêtre de réglages.
+se fait aussi sans terminal, dans la rubrique « Claude Code » de sa fenêtre de réglages.
 
 **Le style.** Ses consignes sont les nôtres, pas une citation de la série : Claude Code reste un
 outil de travail (`keep-coding-instructions: true` garde ses consignes de développement), tutoie,
@@ -1368,7 +1368,23 @@ ligne, le bandeau « Claude a fini » ne change pas.
 Sur macOS, **« Réglages… »** dans son menu (icône de la barre des menus, ou clic droit sur elle)
 ouvre la fenêtre « Réglages de Capri ». Elle prend le clavier, et le rend à la fenêtre où tu
 étais quand tu la fermes (bouton rouge, ⌘W ou Échap) ; Capri continue de flotter pendant ce
-temps. La rouvrir ramène la même fenêtre devant. ⌘V, ⌘C, ⌘X, ⌘A et ⌘Z marchent dans ses champs
+temps.
+
+Elle se présente comme Réglages Système : à gauche, une barre latérale avec son portrait (son
+visage, recadré dans un de ses dessins debout), le titre de la fenêtre, et ses trois rubriques
+(Cerveau, Voix, Claude Code), chacune avec son icône et, quand il y a de quoi, une pastille d'état
+(un cerveau choisi, sa voix activée, Claude Code branché : vert ; à reprendre : orange ; illisible :
+rouge) ; à droite, la rubrique choisie, en cartes arrondies : le libellé de chaque ligne à gauche,
+son contrôle à droite. Ce qui dit où on en est s'affiche avec une pastille de couleur (vert, orange,
+rouge, gris pendant une opération) ; les explications, en petit et en gris ; les cases à cocher
+sont des interrupteurs. La rubrique choisie et le bouton principal d'une carte (« Enregistrer la
+clé », « Utiliser ce cerveau », « Brancher », « Installer le style Capri ») sont de son violet,
+celui de ses doubles quand elle se matérialise. Claire ou sombre comme le système. Les réglages et
+les textes sont les mêmes qu'avant cette présentation, rien d'autre ne change (un seul mot : « la
+raison est affichée dans cette rubrique », et non plus « dans cet onglet »). Écrite et rendue en
+images le 9 décembre 2026, passée par la répétition de la vraie fenêtre, relue à part puis
+corrigée ; regardée et validée le 10 décembre 2026, dans l'ensemble, pas point par point. Avec un
+interrupteur, c'est lui qu'on clique : son titre ne le bascule pas. La rouvrir ramène la même fenêtre devant. ⌘V, ⌘C, ⌘X, ⌘A et ⌘Z marchent dans ses champs
 (et désormais dans le champ où on lui parle). ⌘Q et ⌘H, dans cette fenêtre comme dans le champ où
 on lui parle (⌃⌥P), ne ferment que celui-ci, comme ⌘W ou Échap : Capri ne se quitte que par
 « Quitter » dans son menu. Ce qu'elle dit dans sa bulle, et ce que dit la fenêtre, ne renvoie
@@ -1414,6 +1430,15 @@ arrive (le hook pas branché, le style pas installé). Le menu et la fenêtre re
 
 La fenêtre relit les fichiers et le trousseau chaque fois qu'elle s'ouvre : un changement fait
 en ligne de commande s'y voit à la réouverture.
+
+Pour la regarder sans l'ouvrir (binaire de débogage) : `capri settings shots <dossier>` construit
+la vraie fenêtre sans la montrer, la nourrit de faux réglages (aucun de tes fichiers, ni trousseau,
+ni réseau) et écrit une image PNG par rubrique et par état, en clair et en sombre. Le dossier doit
+être hors du dépôt : ces images montrent son portrait, et un dossier du dépôt est refusé sans rien
+écrire. Ce rendu ne
+montre ni le matériau translucide de la barre latérale (un aplat), ni l'ombre de la fenêtre, ni
+les couleurs d'une fenêtre active (ses boutons principaux et ses interrupteurs y sont gris) :
+cela se regarde à l'écran.
 
 Ce qui reste en ligne de commande : `capri ear status`, `capri chat status` (qui interroge aussi
 le serveur), et sa personnalité (`persona.md`). Sous Windows, il n'y a pas encore de fenêtre de
@@ -2009,7 +2034,8 @@ crates/
                      CADisplayLink qui réveille la boucle au rythme de l'écran quand il le faut
     macos/input.rs   le champ de saisie : un des deux panneaux qui prennent le clavier, sur demande
     settings_window.rs la fenêtre de réglages, qui affiche un formulaire de capri-core ;
-                     macos/settings_window.rs : un NSPanel à onglets (refus ailleurs)
+                     macos/settings_window.rs : un NSPanel à barre latérale et cartes
+                     (refus ailleurs)
     macos/edit_keys.rs ⌘X, ⌘C, ⌘V, ⌘A, ⌘Z dans les champs d'une app sans menu Édition
     voice.rs         sa voix ; macos/voice.rs : la synthèse vocale du système, chemin direct et
                      chemin traité dans une seule file, et le repli ;
@@ -2037,7 +2063,9 @@ crates/
                    miroir)
   capri-app/       l'application : boucle, souris, menus, raccourci, images, bandeau, bulle,
                    voix, écoute, clés, la fenêtre de réglages (settings_view.rs : le modèle, la
-                   fenêtre, et ses effets), le style de sortie (style_setup.rs), et les commandes
+                   fenêtre, et ses effets ; settings_look.rs : son portrait et sa couleur ; en
+                   version de débogage, settings_shots.rs : `capri settings shots`, la fenêtre
+                   rendue en images sans la montrer), le style de sortie (style_setup.rs), et les commandes
                    `capri hook` (branchement, miroir, style), `capri chat`, `capri voice`,
                    `capri ear` ; en version de débogage, `capri voice rehearse`
                    (voice_rehearsal.rs : la vraie voix exercée sans bruit, lancée par
@@ -2620,7 +2648,7 @@ une vraie session de Claude Code a été essayée dans l'ensemble (point 19), pa
 **L'API d'Anthropic : à vérifier à la main, avec ta propre clé** (rien n'a encore parlé au vrai
 service ; sur ton Mac, `Capri.app` reconstruite) :
 
-1. onglet « Cerveau », « Anthropic » : l'avertissement orange dit que la conversation part chez
+1. rubrique « Cerveau », « Anthropic » : l'avertissement orange dit que la conversation part chez
    Anthropic (api.anthropic.com:443) ; colle ta clé, « Enregistrer la clé » : « Une clé est rangée
    pour api.anthropic.com:443 » ;
 2. « Demander la liste » : les modèles que ta clé peut utiliser arrivent (aucun nom n'est écrit
@@ -2643,7 +2671,7 @@ service ; sur ton Mac, `Capri.app` reconstruite) :
 point 20 ; sa voix activée, depuis `Capri.app` ou `cargo run --release`) :
 
 1. « Naturelle » (le défaut) : elle sonne exactement comme avant ce changement ;
-2. dans l'onglet « Voix », chaque effet avec « Écouter » : Construct, un léger grain et une petite
+2. dans la rubrique « Voix », chaque effet avec « Écouter » : Construct, un léger grain et une petite
    salle, la voix restant claire ; Liaison radio, une voix serrée et un peu saturée, plus discrète ;
    Hologramme, un timbre métallique et une réverbération brillante, plus marqué. Aucun ne doit
    grésiller fort, saturer ni rendre les mots incompréhensibles ;
@@ -2694,8 +2722,8 @@ ne peut ouvrir le micro ; seule la logique de décision, sur une horloge factice
    ait parlé l'empêche de dire une ligne périmée ;
 2. pendant qu'elle répond à ce que tu lui as écrit (⌃⌥P), ou pendant que tu lui parles au micro (⌃⌥D), une
    fin de tour de Claude Code attend : elle dit sa ligne après, pas en même temps ;
-3. « Brancher » et « Débrancher » de l'onglet, comme ceux du menu : `/hooks` montre les entrées,
-   le menu et l'onglet restent d'accord, et `settings.json` redevient identique à l'octet près ;
+3. « Brancher » et « Débrancher » de la rubrique, comme ceux du menu : `/hooks` montre les entrées,
+   le menu et la rubrique restent d'accord, et `settings.json` redevient identique à l'octet près ;
 4. un `capri.md` à toi dans `output-styles/` n'est jamais touché.
 
 **Jalon 3 : à regarder à la main** (le 11 novembre 2026, sur le MacBook Pro à écran ProMotion :

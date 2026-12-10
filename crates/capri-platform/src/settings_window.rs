@@ -1,11 +1,12 @@
 //! La fenêtre de réglages : elle affiche un formulaire décrit par `capri_core::form` et rapporte
 //! ce que l'utilisateur y fait, sans rien savoir de ce qu'elle règle.
 //!
-//! macOS : un `NSPanel` à onglets, une rubrique par onglet, avec les contrôles et les couleurs du
-//! système (clair comme sombre). C'est, avec le champ de saisie, la seule fenêtre de Capri qui
-//! prend le clavier : quand on l'ouvre, et seulement parce qu'on l'a demandée. Elle ne fait pas
-//! passer Capri au premier plan (panneau non activant) : en se fermant, elle rend le clavier à la
-//! fenêtre d'avant. Aucune boucle modale : Capri continue de vivre pendant qu'elle est ouverte.
+//! macOS : un `NSPanel` à la manière de Réglages Système, une barre latérale (une entrée par
+//! rubrique) et la page de la rubrique choisie, en cartes, avec les contrôles et les couleurs du
+//! système (clair comme sombre), et la couleur d'accent que le formulaire donne. C'est, avec le
+//! champ de saisie, la seule fenêtre de Capri qui prend le clavier : quand on l'ouvre, et
+//! seulement parce qu'on l'a demandée. Elle ne fait pas passer Capri au premier plan (panneau non
+//! activant) : en se fermant, elle rend le clavier à la fenêtre d'avant. Aucune boucle modale : Capri continue de vivre pendant qu'elle est ouverte.
 //!
 //! Ailleurs, pas encore de fenêtre de réglages : [`SettingsWindow::open`] le dit
 //! ([`SettingsWindowError::Unavailable`]).
@@ -54,6 +55,21 @@ mod imp {
 
         #[cfg(debug_assertions)]
         pub fn rehearse_press(&self, _id: &str) {}
+
+        #[cfg(debug_assertions)]
+        pub fn for_shots(_form: &Form) -> Result<Self, SettingsWindowError> {
+            Err(SettingsWindowError::Unavailable)
+        }
+
+        #[cfg(debug_assertions)]
+        pub fn shoot(&self, _section: &str, _dark: bool, _end: bool) -> Option<Vec<u8>> {
+            None
+        }
+
+        #[cfg(debug_assertions)]
+        pub fn scrolls(&self, _section: &str) -> bool {
+            false
+        }
     }
 }
 
@@ -121,5 +137,27 @@ impl SettingsWindow {
     #[cfg(debug_assertions)]
     pub fn rehearse_press(&self, id: &str) {
         self.0.rehearse_press(id);
+    }
+
+    /// Pour la regarder en images, en version de débogage (`capri settings shots`) : la fenêtre
+    /// avec ce formulaire, **jamais montrée**, dans un processus qui ne doit rien faire d'autre
+    /// (il perd son icône du Dock et son menu). Ailleurs que sur macOS : refus.
+    #[cfg(debug_assertions)]
+    pub fn for_shots(form: &Form) -> Result<Self, SettingsWindowError> {
+        imp::SettingsWindow::for_shots(form).map(Self)
+    }
+
+    /// La rubrique `section` rendue en PNG, en clair ou en sombre (`dark`), sa page en haut ou
+    /// défilée jusqu'en bas (`end`), par le rendu de la vue elle-même : ni l'écran ni une
+    /// permission d'enregistrement de l'écran. `None` si elle n'existe pas ou si le rendu échoue.
+    #[cfg(debug_assertions)]
+    pub fn shoot(&self, section: &str, dark: bool, end: bool) -> Option<Vec<u8>> {
+        self.0.shoot(section, dark, end)
+    }
+
+    /// La page de cette rubrique dépasse-t-elle de la fenêtre (faut-il la faire défiler) ?
+    #[cfg(debug_assertions)]
+    pub fn scrolls(&self, section: &str) -> bool {
+        self.0.scrolls(section)
     }
 }

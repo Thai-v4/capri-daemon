@@ -55,13 +55,13 @@ impl Place {
     }
 
     /// Où trouver la raison d'un réglage illisible : « … : {…} ». Là où Capri ne sait pas encore
-    /// l'afficher, ce n'est pas promis : la fenêtre montre la raison dans son onglet, jamais
+    /// l'afficher, ce n'est pas promis : la fenêtre montre la raison dans sa rubrique, jamais
     /// ailleurs.
     pub fn where_to_see_why(self) -> &'static str {
         match self {
             Self::Terminal => "capri chat status te dira pourquoi.",
             Self::Bubble => "Réglages… dans mon menu te dira pourquoi.",
-            Self::Window => "la raison est affichée dans cet onglet.",
+            Self::Window => "la raison est affichée dans cette rubrique.",
         }
     }
 }

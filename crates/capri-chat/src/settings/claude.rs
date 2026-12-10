@@ -16,7 +16,7 @@
 use capri_claude::mirror;
 use capri_claude::settings::ALL_HOOKS_DISABLED;
 use capri_claude::style::{self, StyleState};
-use capri_core::form::{Button, Control, FormEvent, Row, Tone};
+use capri_core::form::{Button, Card, Control, FormEvent, Icon, Row, Tone};
 
 use super::{Effect, HookChange, HookState, Outcome, Rubric, StyleFile};
 
@@ -38,6 +38,11 @@ pub const STYLE_NOTE: &str = "claude.style.note";
 pub const MIRROR: &str = "claude.mirror";
 pub const MIRROR_ABOUT: &str = "claude.mirror.about";
 pub const MIRROR_NOTE: &str = "claude.mirror.note";
+
+// Ses cartes : le branchement, le style, le miroir.
+pub const CARD_HOOK: &str = "claude.card.hook";
+pub const CARD_STYLE: &str = "claude.card.style";
+pub const CARD_MIRROR: &str = "claude.card.mirror";
 
 /// Ce qu'on affiche en attendant une relecture.
 const READING: &str = "Lecture…";
@@ -166,7 +171,19 @@ impl Rubric for ClaudeRubric {
         "Claude Code"
     }
 
-    fn rows(&self) -> Vec<Row> {
+    fn icon(&self) -> Icon {
+        Icon::Terminal
+    }
+
+    /// Celle du branchement : branché (bon), à reprendre (attention), illisible (mauvais).
+    fn badge(&self) -> Option<Tone> {
+        match self.hook_line().0 {
+            tone @ (Tone::Good | Tone::Warning | Tone::Bad) => Some(tone),
+            Tone::Quiet | Tone::Busy => None,
+        }
+    }
+
+    fn cards(&self) -> Vec<Card> {
         let mut rows = Vec::new();
 
         // le branchement
@@ -182,11 +199,12 @@ impl Rubric for ClaudeRubric {
             HOOK_ACTIONS,
             "",
             Control::Buttons(vec![
-                Button::new(PLUG, "Brancher", idle && to_redo),
+                Button::new(PLUG, "Brancher", idle && to_redo).primary(),
                 Button::new(UNPLUG, "Débrancher", idle && installed),
             ]),
         ));
         rows.extend(note(HOOK_NOTE, self.hook_note.as_ref()));
+        let hook = Card::new(CARD_HOOK, std::mem::take(&mut rows));
 
         // le style
         rows.push(Row::new(STYLE_ABOUT, "Style « Capri »", Control::Text { text: style::ABOUT.to_owned() }));
@@ -202,7 +220,8 @@ impl Rubric for ClaudeRubric {
                     INSTALL_STYLE,
                     "Installer le style Capri",
                     idle && matches!(style, Some(StyleState::Absent | StyleState::Ours { current: false })),
-                ),
+                )
+                .primary(),
                 Button::new(REMOVE_STYLE, "Retirer", idle && matches!(style, Some(StyleState::Ours { .. }))),
             ]),
         ));
@@ -210,6 +229,7 @@ impl Rubric for ClaudeRubric {
             rows.push(Row::new(STYLE_HOW, "", Control::Text { text: style::HOW_TO_CHOOSE.to_owned() }));
         }
         rows.extend(note(STYLE_NOTE, self.style_note.as_ref()));
+        let styling = Card::new(CARD_STYLE, std::mem::take(&mut rows));
 
         // le miroir
         let idle = !matches!(self.mirror_note, Some((Tone::Busy, _)));
@@ -226,7 +246,7 @@ impl Rubric for ClaudeRubric {
         if let Some(line) = self.mirror_line() {
             rows.extend(note(MIRROR_NOTE, Some(&line)));
         }
-        rows
+        vec![hook, styling, Card::new(CARD_MIRROR, rows)]
     }
 
     fn open(&mut self) -> Vec<Effect> {
@@ -569,5 +589,37 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn its_cards_keep_its_rows_in_order_and_its_badge_is_the_plugging() {
+        let rubric = ClaudeRubric::new();
+        assert_eq!(rubric.badge(), None, "pas encore lu");
+        let rubric = opened(hook(false), false, StyleState::Absent);
+        assert_eq!(rubric.badge(), None, "débranché : pas de pastille");
+        let rubric = opened(hook(true), true, StyleState::Ours { current: true });
+        assert_eq!(rubric.badge(), Some(Tone::Good));
+        let cards = rubric.cards();
+        assert_eq!(
+            cards.iter().map(|card| card.id.as_str()).collect::<Vec<_>>(),
+            [CARD_HOOK, CARD_STYLE, CARD_MIRROR]
+        );
+        let ids: Vec<&str> = cards.iter().flat_map(|card| &card.rows).map(|row| row.id.as_str()).collect();
+        assert_eq!(ids.first(), Some(&HOOK));
+        // chaque ligne doit être là : comparer deux `Option` passerait à vide (`None < Some`)
+        let at = |wanted: &str| {
+            ids.iter().position(|id| *id == wanted).unwrap_or_else(|| panic!("pas de ligne {wanted}"))
+        };
+        assert!(at(STYLE_ABOUT) < at(MIRROR));
+        let primary = |id: &str| {
+            cards.iter().flat_map(|card| &card.rows).find_map(|row| match &row.control {
+                Control::Buttons(buttons) => buttons.iter().find(|button| button.id == id).map(|b| b.primary),
+                _ => None,
+            })
+        };
+        assert_eq!(primary(PLUG), Some(true));
+        assert_eq!(primary(INSTALL_STYLE), Some(true));
+        assert_eq!(primary(UNPLUG), Some(false));
+        assert_eq!(primary(REMOVE_STYLE), Some(false));
     }
 }

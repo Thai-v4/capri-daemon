@@ -81,6 +81,10 @@ mod perch_view;
 mod portraits;
 mod roam_setup;
 mod roam_view;
+#[cfg(any(target_os = "macos", windows, debug_assertions))]
+mod settings_look;
+#[cfg(debug_assertions)]
+mod settings_shots;
 #[cfg(any(target_os = "macos", windows))]
 mod settings_view;
 mod size_setup;
@@ -131,6 +135,9 @@ fn main() -> ExitCode {
         // en version de débogage : une annonce d'essai d'un lecteur, guettée comme Capri le fait
         #[cfg(debug_assertions)]
         Some("music") => std::process::exit(music_rehearsal::run_cli(&args[1..])),
+        // en version de débogage : la fenêtre de réglages rendue en images, sans la montrer
+        #[cfg(debug_assertions)]
+        Some("settings") => std::process::exit(settings_shots::run_cli(&args[1..])),
         Some(_) => {
             eprintln!(
                 "usage : capri                  lancer Capri\n\
@@ -902,6 +909,11 @@ impl App {
         rehearsal.next = Instant::now() + Duration::from_millis(700);
         if step == 0 {
             log::info!("répétition : la fenêtre a le clavier : {}", view.has_keyboard());
+            // la fenêtre à l'écran, rendue en images, si on le demande (rien au journal)
+            if let Some(folder) = std::env::var_os("CAPRI_SETTINGS_SHOTS").filter(|folder| !folder.is_empty())
+            {
+                view.rehearse_shots(std::path::Path::new(&folder));
+            }
         }
         let note =
             |view: &settings_view::SettingsView, id| view.note(id).unwrap_or_else(|| "(aucune)".to_owned());

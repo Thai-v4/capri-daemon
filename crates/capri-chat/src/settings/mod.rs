@@ -9,9 +9,10 @@
 //! textes de la fenêtre, à partir des mêmes règles et des mêmes phrases que la ligne de commande
 //! (`brain`, `key`, `phrases`, `voice`).
 //!
-//! La fenêtre est faite de rubriques ([`Rubric`]), une par onglet : [`brain`], [`voice`],
-//! [`claude`]. Ajouter une rubrique, c'est écrire un module comme eux et l'inscrire dans
-//! [`Settings::new`] ; si elle
+//! La fenêtre est faite de rubriques ([`Rubric`]), une par entrée de sa barre latérale :
+//! [`brain`], [`voice`], [`claude`]. Chacune range ses lignes en cartes ([`Card`]), a une icône et
+//! dit sa pastille d'état. Ajouter une rubrique, c'est écrire un module comme eux et l'inscrire
+//! dans [`Settings::new`] ; si elle
 //! demande au système quelque chose qu'aucun [`Effect`] ne sait encore faire, il faut aussi la
 //! variante et son exécution dans `capri-app` (`settings_view.rs`).
 //!
@@ -20,7 +21,7 @@
 
 use capri_claude::settings::Status;
 use capri_claude::style::{Installed, Removed, StyleState};
-use capri_core::form::{Form, FormEvent, Row, Section};
+use capri_core::form::{Card, Form, FormEvent, Icon, Row, Section, Tone};
 use capri_core::sound::Delivery;
 
 use crate::brain::{Brain, Provider};
@@ -208,13 +209,26 @@ pub struct Done {
     pub outcome: Outcome,
 }
 
-/// Une rubrique de la fenêtre : un onglet.
+/// Une rubrique de la fenêtre : une entrée de sa barre latérale, et sa page.
 pub trait Rubric {
-    /// Son identifiant, qui commence celui de chacune de ses lignes.
+    /// Son identifiant, qui commence celui de chacune de ses lignes et de ses cartes.
     fn id(&self) -> &'static str;
     fn title(&self) -> &'static str;
-    /// Ses lignes, telles qu'elles doivent s'afficher maintenant.
-    fn rows(&self) -> Vec<Row>;
+    /// Son icône dans la barre latérale.
+    fn icon(&self) -> Icon {
+        Icon::None
+    }
+    /// Sa pastille d'état dans la barre latérale, d'après ce qu'elle sait déjà ; `None` : aucune.
+    fn badge(&self) -> Option<Tone> {
+        None
+    }
+    /// Ses lignes, telles qu'elles doivent s'afficher maintenant, rangées en cartes. Une carte
+    /// sans ligne n'est pas montrée.
+    fn cards(&self) -> Vec<Card>;
+    /// Ses lignes, toutes cartes confondues, dans l'ordre.
+    fn rows(&self) -> Vec<Row> {
+        self.cards().into_iter().flat_map(|card| card.rows).collect()
+    }
     /// La fenêtre s'ouvre : ce qu'il faut relire.
     fn open(&mut self) -> Vec<Effect>;
     /// L'utilisateur a agi sur une de ses lignes.
@@ -223,7 +237,7 @@ pub trait Rubric {
     fn done(&mut self, outcome: Outcome) -> Vec<Effect>;
 }
 
-/// Toute la fenêtre : ses rubriques, dans l'ordre des onglets.
+/// Toute la fenêtre : ses rubriques, dans l'ordre de sa barre latérale.
 pub struct Settings {
     rubrics: Vec<Box<dyn Rubric>>,
 }
@@ -243,17 +257,25 @@ impl Settings {
         Self { rubrics }
     }
 
-    /// Le formulaire à afficher maintenant.
+    /// Le formulaire à afficher maintenant, sans portrait ni couleur d'accent (l'app les ajoute).
     pub fn form(&self) -> Form {
         Form {
             title: TITLE.to_owned(),
+            portrait: None,
+            accent: None,
             sections: self
                 .rubrics
                 .iter()
-                .map(|rubric| Section {
-                    id: rubric.id().to_owned(),
-                    title: rubric.title().to_owned(),
-                    rows: rubric.rows(),
+                .map(|rubric| {
+                    let mut cards = rubric.cards();
+                    cards.retain(|card| !card.rows.is_empty());
+                    Section {
+                        id: rubric.id().to_owned(),
+                        title: rubric.title().to_owned(),
+                        icon: rubric.icon(),
+                        badge: rubric.badge(),
+                        cards,
+                    }
                 })
                 .collect(),
         }
@@ -310,8 +332,19 @@ mod tests {
             "Sonde"
         }
 
-        fn rows(&self) -> Vec<Row> {
-            vec![Row::new(format!("{}.seen", self.id), "", Control::Text { text: self.events.join(",") })]
+        fn cards(&self) -> Vec<Card> {
+            vec![
+                Card::new(
+                    format!("{}.card", self.id),
+                    vec![Row::new(
+                        format!("{}.seen", self.id),
+                        "",
+                        Control::Text { text: self.events.join(",") },
+                    )],
+                ),
+                // une carte vide n'est pas montrée
+                Card::new(format!("{}.empty", self.id), Vec::new()),
+            ]
         }
 
         fn open(&mut self) -> Vec<Effect> {
@@ -365,6 +398,8 @@ mod tests {
             form.row("deux.seen").map(|row| &row.control),
             Some(&Control::Text { text: "deux.case".to_owned() })
         );
+        assert!(form.sections.iter().all(|section| section.cards.len() == 1), "pas de carte vide");
+        assert!(form.sections.iter().all(|section| section.icon == Icon::None && section.badge.is_none()));
     }
 
     #[test]
@@ -386,11 +421,21 @@ mod tests {
             form.sections.iter().map(|section| section.title.as_str()).collect::<Vec<_>>(),
             ["Cerveau", "Voix", "Claude Code"]
         );
+        assert_eq!(
+            form.sections.iter().map(|section| section.icon).collect::<Vec<_>>(),
+            [Icon::Brain, Icon::Waveform, Icon::Terminal]
+        );
         assert!(form.duplicate_ids().is_empty(), "{:?}", form.duplicate_ids());
         for section in &form.sections {
-            for row in &section.rows {
+            for card in &section.cards {
+                assert!(card.id.starts_with(&format!("{}.card.", section.id)), "{}", card.id);
+                assert!(!card.rows.is_empty(), "{}", card.id);
+            }
+            for row in section.rows() {
                 assert!(row.id.starts_with(&format!("{}.", section.id)), "{}", row.id);
             }
         }
+        // ni portrait ni couleur : c'est l'app qui les donne
+        assert!(form.portrait.is_none() && form.accent.is_none());
     }
 }

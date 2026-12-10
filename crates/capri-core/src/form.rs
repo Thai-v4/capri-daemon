@@ -13,22 +13,119 @@
 //! Un champ secret ([`Control::Secret`]) n'a jamais de valeur dans la description : on ne peut
 //! pas y remettre un secret. Ce qui y a été tapé n'en sort qu'une fois, dans un [`Secret`], quand
 //! on appuie sur le bouton qui le demande, et le champ est vidé aussitôt.
+//!
+//! Sa présentation aussi est décrite ici, et seulement par des choses neutres : les lignes d'une
+//! rubrique sont groupées en cartes ([`Card`]), une rubrique a une icône ([`Icon`], un nom que la
+//! fenêtre traduit en symbole du système) et une pastille d'état ([`Section::badge`]), un bouton
+//! peut être le bouton principal de sa carte ([`Button::primary`]), et le formulaire peut avoir un
+//! portrait en tête ([`Pixels`]) et une couleur d'accent ([`Rgb`]). La fenêtre ne sait pas plus
+//! qu'avant de qui est le portrait ni d'où vient la couleur.
 
 use std::fmt;
+use std::sync::Arc;
 
 /// Tout le formulaire : son titre et ses rubriques, dans l'ordre.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Form {
     pub title: String,
+    /// Une image en tête de la fenêtre, à côté du titre. `None` : pas d'image, et rien d'autre ne
+    /// change.
+    pub portrait: Option<Arc<Pixels>>,
+    /// La couleur de la rubrique choisie et des boutons principaux. `None` : celle du système.
+    pub accent: Option<Rgb>,
     pub sections: Vec<Section>,
 }
 
-/// Une rubrique : un onglet de la fenêtre.
+/// Une rubrique : une entrée de la barre latérale, et sa page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Section {
     pub id: String,
     pub title: String,
+    pub icon: Icon,
+    /// Une pastille d'état à côté de son titre, dans la barre latérale (ce qui est branché,
+    /// activé, ou en panne) ; `None` : aucune.
+    pub badge: Option<Tone>,
+    /// Ses lignes, groupées en cartes, dans l'ordre.
+    pub cards: Vec<Card>,
+}
+
+impl Section {
+    /// Ses lignes, toutes cartes confondues, dans l'ordre.
+    pub fn rows(&self) -> impl Iterator<Item = &Row> {
+        self.cards.iter().flat_map(|card| &card.rows)
+    }
+}
+
+/// Un groupe de lignes qui vont ensemble, présentées ensemble (une carte). Son identifiant
+/// commence par celui de sa rubrique, comme ceux des lignes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Card {
+    pub id: String,
     pub rows: Vec<Row>,
+}
+
+impl Card {
+    pub fn new(id: impl Into<String>, rows: Vec<Row>) -> Self {
+        Self { id: id.into(), rows }
+    }
+}
+
+/// L'icône d'une rubrique : ce qu'elle représente, que la fenêtre traduit en symbole du système.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Icon {
+    /// Aucune.
+    #[default]
+    None,
+    /// Une tête, un cerveau.
+    Brain,
+    /// Une onde sonore.
+    Waveform,
+    /// Un terminal.
+    Terminal,
+}
+
+/// Une couleur opaque, en sRGB 8 bits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rgb {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+/// Une image : RGBA 8 bits en sRGB, alpha non prémultiplié, ligne par ligne depuis le haut.
+/// Toujours de la bonne taille (voir [`Pixels::new`]).
+#[derive(Clone, PartialEq, Eq)]
+pub struct Pixels {
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+}
+
+impl Pixels {
+    /// `None` si l'image est vide ou si `rgba` n'a pas exactement `width × height × 4` octets.
+    pub fn new(width: u32, height: u32, rgba: Vec<u8>) -> Option<Self> {
+        let expected = (width as usize).checked_mul(height as usize)?.checked_mul(4)?;
+        (width > 0 && height > 0 && rgba.len() == expected).then_some(Self { width, height, rgba })
+    }
+
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    pub fn rgba(&self) -> &[u8] {
+        &self.rgba
+    }
+}
+
+/// Sa taille seulement : ses octets n'ont rien à faire dans une trace.
+impl fmt::Debug for Pixels {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Pixels({} × {})", self.width, self.height)
+    }
 }
 
 /// Une ligne : un libellé (vide s'il n'y en a pas) et ce qu'on y voit.
@@ -104,11 +201,19 @@ pub struct Button {
     /// Le champ secret dont ce bouton emporte le contenu, s'il y en a un : la fenêtre le lit au
     /// moment de l'appui, le vide, et le joint à [`FormEvent::Pressed`].
     pub secret: Option<String>,
+    /// Le bouton principal de sa carte : il prend la couleur d'accent. Rien d'autre ne change
+    /// (Entrée ne le presse pas pour autant).
+    pub primary: bool,
 }
 
 impl Button {
     pub fn new(id: impl Into<String>, title: impl Into<String>, enabled: bool) -> Self {
-        Self { id: id.into(), title: title.into(), enabled, secret: None }
+        Self { id: id.into(), title: title.into(), enabled, secret: None, primary: false }
+    }
+
+    /// Le même, bouton principal de sa carte.
+    pub fn primary(self) -> Self {
+        Self { primary: true, ..self }
     }
 }
 
@@ -196,25 +301,32 @@ impl fmt::Debug for Secret {
 }
 
 impl Form {
+    /// Toutes ses lignes, dans l'ordre.
+    pub fn rows(&self) -> impl Iterator<Item = &Row> {
+        self.sections.iter().flat_map(Section::rows)
+    }
+
     /// La ligne qui porte cet identifiant, dans n'importe quelle rubrique.
     pub fn row(&self, id: &str) -> Option<&Row> {
-        self.sections.iter().flat_map(|section| &section.rows).find(|row| row.id == id)
+        self.rows().find(|row| row.id == id)
     }
 
     /// Le bouton qui porte cet identifiant.
     pub fn button(&self, id: &str) -> Option<&Button> {
-        self.sections.iter().flat_map(|section| &section.rows).find_map(|row| match &row.control {
+        self.rows().find_map(|row| match &row.control {
             Control::Buttons(buttons) => buttons.iter().find(|button| button.id == id),
             _ => None,
         })
     }
 
-    /// Les identifiants qui reviennent deux fois : il ne doit y en avoir aucun.
+    /// Les identifiants (de rubrique, de carte, de ligne, de bouton) qui reviennent deux fois :
+    /// il ne doit y en avoir aucun.
     pub fn duplicate_ids(&self) -> Vec<String> {
         let mut seen = std::collections::HashSet::new();
         let mut twice = Vec::new();
-        let ids = self.sections.iter().map(|section| section.id.as_str()).chain(
-            self.sections.iter().flat_map(|section| &section.rows).flat_map(|row| {
+        let cards = self.sections.iter().flat_map(|section| &section.cards).map(|card| card.id.as_str());
+        let ids = self.sections.iter().map(|section| section.id.as_str()).chain(cards).chain(
+            self.rows().flat_map(|row| {
                 let buttons: Vec<&str> = match &row.control {
                     Control::Buttons(buttons) => buttons.iter().map(|button| button.id.as_str()).collect(),
                     _ => Vec::new(),
@@ -253,35 +365,56 @@ mod tests {
         save.secret = Some("a.key".to_owned());
         Form {
             title: "Réglages".to_owned(),
+            portrait: None,
+            accent: None,
             sections: vec![
                 Section {
                     id: "a".to_owned(),
                     title: "A".to_owned(),
-                    rows: vec![
-                        Row::new(
-                            "a.key",
-                            "Clé",
-                            Control::Secret {
-                                placeholder: String::new(),
-                                enabled: true,
-                                submit: Some("a.save".to_owned()),
-                            },
-                        ),
-                        Row::new(
-                            "a.actions",
-                            "",
-                            Control::Buttons(vec![save, Button::new("a.forget", "Retirer", false)]),
-                        ),
-                    ],
+                    icon: Icon::None,
+                    badge: None,
+                    cards: vec![Card::new(
+                        "a.card",
+                        vec![
+                            Row::new(
+                                "a.key",
+                                "Clé",
+                                Control::Secret {
+                                    placeholder: String::new(),
+                                    enabled: true,
+                                    submit: Some("a.save".to_owned()),
+                                },
+                            ),
+                            Row::new(
+                                "a.actions",
+                                "",
+                                Control::Buttons(vec![
+                                    save.primary(),
+                                    Button::new("a.forget", "Retirer", false),
+                                ]),
+                            ),
+                        ],
+                    )],
                 },
                 Section {
                     id: "b".to_owned(),
                     title: "B".to_owned(),
-                    rows: vec![Row::new(
-                        "b.on",
-                        "",
-                        Control::Check { title: "Oui".to_owned(), checked: true, enabled: true },
-                    )],
+                    icon: Icon::Terminal,
+                    badge: Some(Tone::Good),
+                    cards: vec![
+                        Card::new(
+                            "b.first",
+                            vec![Row::new(
+                                "b.on",
+                                "",
+                                Control::Check { title: "Oui".to_owned(), checked: true, enabled: true },
+                            )],
+                        ),
+                        Card::new(
+                            "b.second",
+                            vec![Row::new("b.about", "", Control::Text { text: "…".to_owned() })],
+                        ),
+                    ],
                 },
             ],
         }
@@ -293,13 +426,34 @@ mod tests {
         assert_eq!(form.row("b.on").map(|row| row.control.kind()), Some(Kind::Check));
         assert_eq!(form.row("a.actions").map(|row| row.control.kind()), Some(Kind::Buttons(2)));
         assert_eq!(form.button("a.save").and_then(|button| button.secret.as_deref()), Some("a.key"));
-        assert!(form.button("a.forget").is_some_and(|button| !button.enabled));
+        assert!(form.button("a.save").is_some_and(|button| button.primary));
+        assert!(form.button("a.forget").is_some_and(|button| !button.enabled && !button.primary));
         assert!(form.row("a.save").is_none() && form.button("a.key").is_none());
+        // les lignes de toutes les cartes, dans l'ordre
+        assert_eq!(
+            form.rows().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            ["a.key", "a.actions", "b.on", "b.about"]
+        );
+        assert!(form.row("b.about").is_some(), "une ligne d'une seconde carte");
         assert!(form.duplicate_ids().is_empty());
 
         let mut twice = form.clone();
-        twice.sections[1].rows.push(Row::new("a.key", "", Control::Text { text: String::new() }));
+        twice.sections[1].cards[1].rows.push(Row::new("a.key", "", Control::Text { text: String::new() }));
         assert_eq!(twice.duplicate_ids(), ["a.key"]);
+        let mut card_twice = form.clone();
+        card_twice.sections[1].cards[1].id = "b.first".to_owned();
+        assert_eq!(card_twice.duplicate_ids(), ["b.first"]);
+    }
+
+    #[test]
+    fn pixels_are_always_of_their_size_and_never_dumped() {
+        assert!(Pixels::new(2, 1, vec![0; 8]).is_some());
+        assert!(Pixels::new(2, 1, vec![0; 7]).is_none());
+        assert!(Pixels::new(0, 0, Vec::new()).is_none());
+        assert!(Pixels::new(u32::MAX, u32::MAX, Vec::new()).is_none());
+        let pixels = Pixels::new(2, 1, vec![7; 8]).expect("une image de 2 × 1");
+        assert_eq!((pixels.width(), pixels.height(), pixels.rgba().len()), (2, 1, 8));
+        assert_eq!(format!("{pixels:?}"), "Pixels(2 × 1)");
     }
 
     #[test]

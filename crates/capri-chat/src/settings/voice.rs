@@ -6,7 +6,7 @@
 //! [`crate::voice::VoiceEffect`], et tout est écrit dans `voice.json`. Rien n'est téléchargé ni
 //! envoyé. Un changement vaut dès sa phrase suivante.
 
-use capri_core::form::{Button, Control, FormEvent, Row, Tone};
+use capri_core::form::{Button, Card, Control, FormEvent, Icon, Row, Tone};
 
 use super::{Effect, Environment, Outcome, Rubric};
 use crate::voice::{
@@ -27,6 +27,11 @@ pub const EFFECT_NOTE: &str = "voice.effect.note";
 pub const ACTIONS: &str = "voice.actions";
 pub const LISTEN: &str = "voice.listen";
 pub const SAVED: &str = "voice.saved";
+
+// Ses cartes : la voix, sa façon de parler (effet, intensité, hauteur, débit), l'écouter.
+pub const CARD_VOICE: &str = "voice.card.voice";
+pub const CARD_STYLE: &str = "voice.card.style";
+pub const CARD_LISTEN: &str = "voice.card.listen";
 
 pub struct VoiceRubric {
     /// Capri a-t-elle une voix sur ce système ?
@@ -147,7 +152,20 @@ impl Rubric for VoiceRubric {
         "Voix"
     }
 
-    fn rows(&self) -> Vec<Row> {
+    fn icon(&self) -> Icon {
+        Icon::Waveform
+    }
+
+    /// Activée (bon), ses réglages illisibles (mauvais).
+    fn badge(&self) -> Option<Tone> {
+        match &self.settings {
+            Some(Ok(settings)) if settings.enabled && self.available => Some(Tone::Good),
+            Some(Err(_)) => Some(Tone::Bad),
+            _ => None,
+        }
+    }
+
+    fn cards(&self) -> Vec<Card> {
         let usable = self.available && self.current().is_some();
         let enabled = self.current().is_some_and(|settings| settings.enabled);
         let mut rows = vec![Row::new(
@@ -203,16 +221,19 @@ impl Rubric for VoiceRubric {
         if let Some((tone, text)) = note {
             rows.push(Row::new(NOTE, "", Control::Note { text, tone }));
         }
-        rows.extend(self.style_rows(usable));
-        rows.push(Row::new(
+        let mut listen = vec![Row::new(
             ACTIONS,
             "",
             Control::Buttons(vec![Button::new(LISTEN, "Écouter", self.available && self.settings.is_some())]),
-        ));
+        )];
         if let Some((tone, text)) = &self.saved {
-            rows.push(Row::new(SAVED, "", Control::Note { text: text.clone(), tone: *tone }));
+            listen.push(Row::new(SAVED, "", Control::Note { text: text.clone(), tone: *tone }));
         }
-        rows
+        vec![
+            Card::new(CARD_VOICE, rows),
+            Card::new(CARD_STYLE, self.style_rows(usable)),
+            Card::new(CARD_LISTEN, listen),
+        ]
     }
 
     fn open(&mut self) -> Vec<Effect> {
@@ -532,5 +553,27 @@ mod tests {
             });
         assert!(matches!(control(&rubric, NOTE), Some(Control::Note { tone: Tone::Bad, .. })));
         assert!(rubric.event(FormEvent::Toggled { id: ENABLED.to_owned(), checked: true }).is_empty());
+    }
+
+    #[test]
+    fn its_cards_keep_its_rows_in_order_and_its_badge_says_if_she_speaks() {
+        let rubric = opened(VoiceSettings::default(), voices());
+        assert_eq!(rubric.badge(), None, "désactivée : pas de pastille");
+        let cards = rubric.cards();
+        assert_eq!(
+            cards.iter().map(|card| card.id.as_str()).collect::<Vec<_>>(),
+            [CARD_VOICE, CARD_STYLE, CARD_LISTEN]
+        );
+        let ids: Vec<String> = cards.into_iter().flat_map(|card| card.rows).map(|row| row.id).collect();
+        assert_eq!(ids, rubric.rows().into_iter().map(|row| row.id).collect::<Vec<_>>());
+        assert_eq!(ids.first().map(String::as_str), Some(ENABLED));
+        // chaque ligne doit être là : comparer deux `Option` passerait à vide (`None < Some`)
+        let at = |wanted: &str| {
+            ids.iter().position(|id| id == wanted).unwrap_or_else(|| panic!("pas de ligne {wanted}"))
+        };
+        assert!(at(EFFECT_NOTE) < at(ACTIONS));
+
+        let rubric = opened(VoiceSettings { enabled: true, ..VoiceSettings::default() }, voices());
+        assert_eq!(rubric.badge(), Some(Tone::Good));
     }
 }

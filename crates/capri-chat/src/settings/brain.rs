@@ -14,7 +14,7 @@
 //!   bouton ;
 //! - le cerveau choisi est écrit dans `chat.json` : il vaut dès la phrase suivante.
 
-use capri_core::form::{Button, Control, FormEvent, Row, Tone};
+use capri_core::form::{Button, Card, Control, FormEvent, Icon, Row, Tone};
 
 use super::{Effect, Environment, Forgotten, LegacyKey, Outcome, Rubric};
 use crate::brain::{Brain, KeyNeed, MAX_LISTED_MODELS, Provider, has_model, search_models};
@@ -53,6 +53,14 @@ pub const USE_ACTIONS: &str = "brain.use.actions";
 pub const USE: &str = "brain.use";
 pub const DROP: &str = "brain.drop";
 pub const USE_NOTE: &str = "brain.use.note";
+
+// Ses cartes : ce qu'elle a et le fournisseur avec son adresse, la clé, le modèle, l'essai, et ce
+// qui le lui donne.
+pub const CARD_PROVIDER: &str = "brain.card.provider";
+pub const CARD_KEY: &str = "brain.card.key";
+pub const CARD_MODEL: &str = "brain.card.model";
+pub const CARD_TALK: &str = "brain.card.talk";
+pub const CARD_USE: &str = "brain.card.use";
 
 /// Ce que l'on sait de la clé de l'adresse affichée.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -393,7 +401,7 @@ impl BrainRubric {
                 submit: Some(KEY_SAVE.to_owned()),
             },
         ));
-        let mut save = Button::new(KEY_SAVE, "Enregistrer la clé", can_store);
+        let mut save = Button::new(KEY_SAVE, "Enregistrer la clé", can_store).primary();
         save.secret = Some(KEY.to_owned());
         let can_forget = self.keychain.is_some()
             && address.is_some()
@@ -533,7 +541,7 @@ impl BrainRubric {
             Some(_) => {
                 let candidate = self.candidate();
                 let changes = candidate.is_some() && candidate != self.chosen;
-                Button::new(USE, "Utiliser ce cerveau", changes && self.cannot_contact().is_none())
+                Button::new(USE, "Utiliser ce cerveau", changes && self.cannot_contact().is_none()).primary()
             }
         };
         rows.push(Row::new(USE_ACTIONS, "", Control::Buttons(vec![button])));
@@ -552,16 +560,40 @@ impl Rubric for BrainRubric {
         "Cerveau"
     }
 
-    fn rows(&self) -> Vec<Row> {
-        let mut rows = vec![self.now_row(), self.provider_row()];
-        if let Some(provider) = self.provider {
-            self.address_rows(provider, &mut rows);
-            self.key_rows(provider, &mut rows);
-            self.model_rows(provider, &mut rows);
-            self.trial_rows(&mut rows);
+    fn icon(&self) -> Icon {
+        Icon::Brain
+    }
+
+    /// Celle de ce qu'elle a maintenant : un cerveau (bon), ses réglages illisibles (mauvais).
+    fn badge(&self) -> Option<Tone> {
+        match self.now_row().control {
+            Control::Note { tone: tone @ (Tone::Good | Tone::Bad), .. } => Some(tone),
+            _ => None,
         }
-        self.use_rows(&mut rows);
-        rows
+    }
+
+    fn cards(&self) -> Vec<Card> {
+        let mut first = vec![self.now_row(), self.provider_row()];
+        let mut cards = Vec::new();
+        if let Some(provider) = self.provider {
+            self.address_rows(provider, &mut first);
+            cards.push(Card::new(CARD_PROVIDER, first));
+            let mut key = Vec::new();
+            self.key_rows(provider, &mut key);
+            cards.push(Card::new(CARD_KEY, key));
+            let mut model = Vec::new();
+            self.model_rows(provider, &mut model);
+            cards.push(Card::new(CARD_MODEL, model));
+            let mut talk = Vec::new();
+            self.trial_rows(&mut talk);
+            cards.push(Card::new(CARD_TALK, talk));
+        } else {
+            cards.push(Card::new(CARD_PROVIDER, first));
+        }
+        let mut using = Vec::new();
+        self.use_rows(&mut using);
+        cards.push(Card::new(CARD_USE, using));
+        cards
     }
 
     fn open(&mut self) -> Vec<Effect> {
@@ -1257,5 +1289,42 @@ mod tests {
             matches!(&form.row(WHERE).expect("dite").control, Control::Note { text, tone: Tone::Warning }
             if text.contains("Ollama en ligne (ollama.com:443)"))
         );
+    }
+
+    #[test]
+    fn its_cards_keep_its_rows_in_order_and_its_badge_says_what_she_has() {
+        let (rubric, _) = opened(None);
+        assert_eq!(rubric.badge(), None, "aucun cerveau : pas de pastille");
+        let cards = rubric.cards();
+        assert_eq!(cards.iter().map(|card| card.id.as_str()).collect::<Vec<_>>(), [CARD_PROVIDER, CARD_USE]);
+        assert!(button(&rubric, DROP).is_some_and(|button| !button.primary));
+
+        let chosen = Brain::new(Provider::OpenRouter, None, "labo/modele-001").expect("valable");
+        let (rubric, _) = opened(Some(chosen));
+        assert_eq!(rubric.badge(), Some(Tone::Good));
+        let cards = rubric.cards();
+        assert_eq!(
+            cards.iter().map(|card| card.id.as_str()).collect::<Vec<_>>(),
+            [CARD_PROVIDER, CARD_KEY, CARD_MODEL, CARD_TALK, CARD_USE]
+        );
+        // les lignes, dans l'ordre d'avant les cartes
+        let ids: Vec<String> = cards.into_iter().flat_map(|card| card.rows).map(|row| row.id).collect();
+        assert_eq!(ids.first().map(String::as_str), Some(NOW));
+        assert_eq!(ids.iter().position(|id| id == PROVIDER), Some(1));
+        // chaque ligne doit être là : comparer deux `Option` passerait à vide (`None < Some`)
+        let at = |wanted: &str| {
+            ids.iter().position(|id| id == wanted).unwrap_or_else(|| panic!("pas de ligne {wanted}"))
+        };
+        assert!(at(KEY_STATUS) < at(MODEL));
+        assert!(at(MODEL) < at(TALK_ACTIONS));
+        assert_eq!(ids.last().map(String::as_str), Some(USE_ACTIONS));
+        // les boutons principaux : ranger la clé, et le choisir
+        assert!(button(&rubric, KEY_SAVE).is_some_and(|button| button.primary));
+        assert!(button(&rubric, USE).is_some_and(|button| button.primary));
+        assert!(button(&rubric, KEY_FORGET).is_some_and(|button| !button.primary));
+
+        let mut rubric = BrainRubric::new(&environment());
+        let _ = rubric.done(Outcome::BrainLoaded(Err("illisible".to_owned())));
+        assert_eq!(rubric.badge(), Some(Tone::Bad));
     }
 }

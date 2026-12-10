@@ -17,7 +17,19 @@ que Claude écrit pour elle) en place, essayé dans une vraie session le 11 nove
 l'ensemble, pas cas par cas) ; elle détecte seule la fin de la phrase (un appui bref sur le
 raccourci suffit ; pas essayé avec une vraie voix) ; le mot d'éveil est écarté (il demanderait un
 micro ouvert en permanence). Sur macOS, une fenêtre de réglages
-(« Réglages… » dans son menu) règle son cerveau, sa voix et Claude Code sans terminal. Sur
+(« Réglages… » dans son menu) règle son cerveau, sa voix et Claude Code sans terminal ; sa
+présentation refaite à la manière de Réglages Système (barre latérale, cartes, son portrait, son
+violet), demandée par l'utilisateur le 9 décembre 2026 sur maquettes, les mêmes réglages et les
+mêmes textes : écrite et rendue en images le 9 décembre 2026 (`capri settings shots`), passée
+par la répétition de la vraie fenêtre, relue à part puis corrigée (rien de grave ; cinq défauts
+mineurs, dont le nom de ses interrupteurs pour VoiceOver et ses rendus refusés dans le dépôt).
+**Regardée par l'utilisateur le 10 décembre 2026**, la Capri du dépôt lancée avec ses vrais
+réglages : « Je valide », dans l'ensemble, pas point par point (ni le clair et le sombre, ni
+chaque rubrique ne sont dits). Un seul mot de ses textes a changé, avec son accord : « la raison
+est affichée dans cet onglet » dit maintenant « dans cette rubrique », puisqu'il n'y a plus
+d'onglets. Laissé tel quel : cliquer le titre d'un interrupteur ne le bascule pas (il faut
+cliquer l'interrupteur, comme dans Réglages Système ; avec l'ancienne case, le titre aussi
+basculait). Sur
 macOS toujours, « Se lancer à l'ouverture de session » (case de son menu, décochée par défaut)
 l'inscrit par un agent de lancement et, cochée, lui fait lancer Ollama à chaque lancement s'il est
 son cerveau sur cette machine et que rien n'y répond (écrit et testé sans ouverture de session ;
@@ -245,7 +257,14 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   sans écran va ici, avec des tests. Dont `form` : la description d'un formulaire de réglages
   (rubriques, lignes, événements, `Secret` au `Debug` masqué), que le modèle des réglages produit
   et que la fenêtre de `capri-platform` affiche ; elle est ici parce que les deux doivent la voir
-  et que `capri-chat` ne peut pas dépendre de `capri-platform`. Et `sound`, pour la même raison :
+  et que `capri-chat` ne peut pas dépendre de `capri-platform`. Sa présentation y est décrite par
+  des choses neutres seulement : les lignes d'une rubrique groupées en cartes (`Card`, un
+  identifiant qui commence par celui de la rubrique ; `Section::rows` les parcourt toutes), l'icône
+  d'une rubrique (`Icon`, un nom que la fenêtre traduit en symbole du système) et sa pastille d'état
+  (`Section::badge`, un `Tone`), le bouton principal d'une carte (`Button::primary`, qui ne change
+  que sa couleur), et, pour tout le formulaire, un portrait (`Pixels` : RGBA non prémultiplié,
+  toujours de sa taille, `Debug` sans ses octets) et une couleur d'accent (`Rgb`), que l'app donne
+  (`capri_chat::settings` n'en met pas). Et `sound`, pour la même raison :
   la **description neutre** de comment dire une phrase (`Delivery` : voix, hauteur, débit, et une
   chaîne de traitements `Effect` — réverbération, délai, distorsion, égaliseur — avec leurs
   paramètres), ramenée dans les bornes documentées par Apple (`Delivery::bounded`), et la remise
@@ -810,10 +829,38 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   les reconnaît dans `performKeyEquivalent:` et envoie l'action d'édition au premier répondeur.
   Toute nouvelle fenêtre avec des champs doit l'utiliser.
   La fenêtre de réglages affiche un `capri_core::form::Form` et ne sait rien de Capri ; elle
-  garde d'un formulaire à l'autre les contrôles de même identifiant et de même sorte, ne réécrit
-  jamais un champ en cours de saisie, valide la saisie en cours avant toute action, et ne lit un
-  champ secret qu'au moment de l'appui qui l'emporte, avant de le vider. Ailleurs que sur macOS :
-  refus explicite (`SettingsWindowError::Unavailable`).
+  garde d'un formulaire à l'autre les contrôles de même identifiant et de même sorte (où qu'ils
+  soient : ce sont tous des enfants de la page, les cartes ne sont que leur fond), ne réécrit
+  jamais un champ en cours de saisie, valide la saisie en cours avant toute action (et en changeant
+  de rubrique, comme un changement d'onglet), et ne lit un champ secret qu'au moment de l'appui qui
+  l'emporte, avant de le vider. Ailleurs que sur macOS : refus explicite
+  (`SettingsWindowError::Unavailable`). **Sa présentation** (depuis le 9 décembre 2026), à la
+  manière de Réglages Système : 780 × 560 points, barre de titre fondue dans le contenu
+  (`FullSizeContentView`, titre caché, toujours non activant) ; une barre latérale de 200 points
+  au matériau du système (`NSVisualEffectView`, `Sidebar`, `Active`) : le portrait (`PortraitView`,
+  découpé en rond **à l'affichage**, ses pixels jamais modifiés, sur un rond pâle de l'accent), le
+  titre du formulaire, puis une entrée par rubrique (symbole du système, macOS 11 et suivants,
+  sinon aucun ; titre ; pastille d'état ; l'entrée choisie sur un fond de la couleur d'accent ; un
+  bouton transparent par-dessus, titré de la rubrique pour l'accessibilité) ; à droite, le titre
+  de la rubrique, qui ne défile pas, et sa page, faite de cartes (`NSBox`, coins de 10 points,
+  filet fin ; leur fond, un voile choisi d'après l'apparence par
+  `colorWithName:dynamicProvider:`). Dans une carte : libellé à gauche, contrôle à droite, sur une
+  colonne mesurée sur les libellés de la page (90 à 170 points) ; des filets entre les lignes ;
+  une ligne sans libellé qui n'est qu'une note, un texte ou des boutons commente celle d'avant
+  (dessous, sans filet) ; une note est une pastille de la couleur de son ton suivie de son texte
+  (une note discrète, `Tone::Quiet`, et un texte sont des légendes, petites et secondaires, sans
+  pastille) ; une case à cocher est un interrupteur (`NSSwitch`) à droite de son titre (avec un
+  libellé : le libellé dessus, le titre en légende) ; les boutons sont alignés à droite, le bouton
+  principal dans la couleur d'accent (`bezelColor`) quand il est allumé. Les contrôles sont posés
+  d'après leur rectangle d'alignement (`frameForAlignmentRect:`), pas leur cadre. En version de
+  débogage, `SettingsWindow::for_shots` (la fenêtre construite, jamais montrée, dans un processus
+  sans icône du Dock) et `shoot` (une rubrique rendue en PNG par le cadre de la fenêtre lui-même,
+  `cacheDisplayInRect:toBitmapImageRep:`, en clair ou en sombre, en haut ou défilée jusqu'en bas ;
+  l'apparence et la rubrique montrée d'avant sont remises ensuite) : ni l'écran, ni la permission
+  d'enregistrer l'écran. Ce rendu ne montre pas fidèlement : le matériau de la barre latérale
+  (aplat, sans ce qu'il y a derrière la fenêtre), l'ombre de la fenêtre, et, fenêtre jamais clé,
+  les couleurs d'une fenêtre active (boutons principaux gris, interrupteurs gris, boutons de la
+  barre de titre éteints) ; rendue depuis la répétition (fenêtre à l'écran, clé), l'accent se voit.
   Sa voix vit ici aussi (`voice.rs`, `macos/voice.rs`, `macos/voice_stage.rs`) ; ce qu'elle dit,
   avec quelle voix et quels effets est décidé par `capri_chat::voice`, qui est pur, et reçu sous la
   forme neutre de `capri_core::sound::Delivery`. Deux chemins, une seule file qui garde l'ordre
@@ -949,6 +996,22 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   Les clés passent par `keys` (le trait `KeyStore` : le trousseau du système, ou un trousseau en
   mémoire pour les tests) ; les commandes `capri chat` par la structure `Cli` de `brain_setup`,
   qui reçoit son dossier, son trousseau, sa saisie et sa sortie : c'est ce qui les rend testables.
+  `settings_look` donne à la fenêtre de réglages son portrait et sa couleur (`dress`) : la
+  couleur, `ACCENT`, est `capri_core::intro::glitch::VIOLET` ; le portrait, un recadrage carré
+  (`crop`, `STAND_SQUARE`, centré sur `stand::EYES`) du premier dessin de son clignement debout
+  (`stand/idle_blink.png`, yeux ouverts), sinon de `capri-cutout.png` (`CUTOUT_SQUARE`), sinon
+  rien ; lu à l'ouverture de la fenêtre, jamais retourné, modifié, généré ni écrit, et aucune
+  image de plus dans la liste. `settings_shots` (version de débogage) est `capri settings shots
+  <dossier>` : la vraie fenêtre, jamais montrée, nourrie par le vrai modèle de faux réglages et de
+  faux résultats (aucun fichier lu hors ses images, aucun trousseau, aucun réseau, rien au
+  journal), chaque état rendu en clair et en sombre (`<état>-clair.png`, `-sombre.png`, et
+  `<état>-fin-…` défilé jusqu'en bas quand la page dépasse). **Jamais dans le dépôt** : ces
+  images montrent son portrait ; un dossier de destination dont le chemin résolu (liens compris,
+  le plus proche parent qui existe pour un dossier à créer) est sous la racine du dépôt connue à
+  la compilation est refusé, avec une phrase, sans rien écrire (`outside_repository`, essayé ; de
+  même pour `CAPRI_SETTINGS_SHOTS`). **À relancer après tout changement de
+  ce qui se voit dans la fenêtre de réglages**, et regarder les images :
+  `CAPRI_ASSETS=… cargo run -p capri-app -- settings shots <dossier>`.
   `settings_view` relie le modèle des réglages à la fenêtre et exécute ses effets avec les
   fonctions de la ligne de commande (`brain_setup::load`, `save`, `list_models`, `talk`,
   `keys::store`, `keys::forget`, `voice_setup`, `hook_setup::install`, `uninstall`,
@@ -1168,28 +1231,43 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
 
 Le modèle (`capri_chat::settings`) est pur et testé sans écran : à partir des réglages lus, des
 `FormEvent` de l'utilisateur et des `Outcome` des opérations lancées, il produit le `Form` à
-afficher et des `Effect` à exécuter. Chaque onglet est une rubrique, qui implémente le trait
-`Rubric` (`brain.rs` : « Cerveau », `voice.rs` : « Voix », `claude.rs` : « Claude Code »).
+afficher et des `Effect` à exécuter. Chaque entrée de la barre latérale est une rubrique, qui
+implémente le trait `Rubric` (`brain.rs` : « Cerveau », `voice.rs` : « Voix », `claude.rs` :
+« Claude Code »).
 
 Pour en ajouter une :
 
 1. un module pur dans `crates/capri-chat/src/settings/` qui implémente `Rubric` : son
-   identifiant (qui commence celui de chacune de ses lignes : `micro.status`), son titre, ses
-   lignes, ce qu'elle relit à l'ouverture (`open`), ce qu'elle fait d'un événement et d'un
-   résultat ; les règles et les textes vivent là, avec ses tests, et réutilisent les phrases et
-   les règles de la ligne de commande plutôt que de les réécrire ;
+   identifiant (qui commence celui de chacune de ses lignes et de ses cartes : `micro.status`,
+   `micro.card.ecoute`), son titre, son icône (`icon`, un `capri_core::form::Icon` ; un nouveau
+   symbole s'ajoute à l'énumération et à sa traduction dans `macos/settings_window.rs`), sa
+   pastille d'état (`badge`, d'après ce qu'elle sait déjà ; `None` par défaut), ses lignes rangées
+   en cartes (`cards` ; `rows`, toutes cartes confondues, en découle), son bouton principal par
+   carte s'il en a un (`Button::primary`), ce qu'elle relit à l'ouverture (`open`), ce qu'elle
+   fait d'un événement et d'un résultat ; les règles et les textes vivent là, avec ses tests, et
+   réutilisent les phrases et les règles de la ligne de commande plutôt que de les réécrire.
+   Pour la présentation : une ligne sans libellé faite d'une note, d'un texte ou de boutons se pose
+   sous la ligne d'avant, comme son commentaire ; une explication est un `Control::Text` ou une
+   note discrète (`Tone::Quiet`), une légende ;
 2. son inscription dans `Settings::new` ;
 3. seulement si elle demande au système quelque chose qu'aucun `Effect` ne sait faire : la
    variante d'`Effect` et son `Outcome`, et leur exécution dans `capri-app/src/settings_view.rs`
    (`Effects::run`), en passant par les mêmes fonctions que la commande correspondante.
 
 La fenêtre (`capri-platform`) n'a pas à changer tant que les contrôles de `capri_core::form`
-suffisent. Pour vérifier qu'elle s'ouvre sans planter, en version de débogage :
+suffisent. Pour la regarder : `capri settings shots <dossier>` (voir `settings_shots`), en y
+ajoutant un état de la nouvelle rubrique. Pour vérifier qu'elle s'ouvre sans planter, en version
+de débogage :
 `CAPRI_SETTINGS_REHEARSAL=1` (avec `CAPRI_CONFIG_DIR`, `CAPRI_KEYCHAIN_SERVICE` et `CAPRI_SOCKET`
 d'essai) l'ouvre au lancement, y choisit chaque fournisseur, range et retire une clé factice par
 le vrai champ secret, et quitte ; le journal dit ce qu'elle affiche, jamais la clé. Avec aussi
 `CLAUDE_CONFIG_DIR` d'essai (et seulement alors), elle installe et retire le style, branche et
 débranche Claude Code par les boutons de la vraie fenêtre, puis coche et décoche le miroir.
+Avec `CAPRI_SETTINGS_SHOTS=<dossier>` en plus, elle rend aussi, à sa première étape, chaque
+rubrique de la fenêtre à l'écran (clé, donc dans les couleurs d'une fenêtre active), en clair et
+en sombre (`<rubrique>-clair.png`, `-sombre.png`), jamais dans le dépôt (refusé comme pour
+`capri settings shots`), sans rien écrire au journal (la fenêtre
+à l'écran peut passer un instant en clair ou en sombre).
 
 Toute répétition de la vraie app (celle-ci, `CAPRI_PERCH_REHEARSAL`, `CAPRI_MUSIC_REHEARSAL`)
 pose les quatre lieux d'essai : `CAPRI_CONFIG_DIR` (ses réglages, son journal, et son dossier

@@ -89,18 +89,32 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSThread", # les rappels de la voix traitée arrivent-ils sur le thread principal ?
     "NSTimer",
     "NSUndoManager", # oublier ce qu'on pourrait annuler dans un champ secret vidé
+    "NSData", # la fenêtre de réglages rendue en PNG (version de débogage)
 ] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",
+    "block2", # la fenêtre de réglages : le fond d'une carte, choisi d'après l'apparence
+    "NSAccessibilityProtocols", # la fenêtre de réglages : le nom d'un interrupteur pour VoiceOver
+    "NSAppearance", # la fenêtre de réglages : clair ou sombre (le fond d'une carte, ses images)
     "NSApplication", # NSApplicationDidChangeScreenParametersNotification
+    "NSBezierPath", # la fenêtre de réglages : le portrait découpé en rond à l'affichage
+    "NSBitmapImageRep", # la fenêtre de réglages rendue en images (version de débogage), son portrait
+    "NSBox", # la fenêtre de réglages : cartes, filets, pastilles d'état, rubrique choisie
     "NSButton", # la fenêtre de réglages : boutons et cases à cocher
     "NSButtonCell",
     "NSCell",
     "NSColor",
+    "NSColorList", # avec block2 : une couleur qui suit l'apparence (colorWithName:dynamicProvider:)
+    "NSColorSpace", # la fenêtre de réglages : son portrait étiqueté en sRGB
     "NSControl",
     "NSEvent",
     "NSFont",
     "NSGraphics",
+    "NSGraphicsContext", # la fenêtre de réglages : le découpage du portrait, le temps de le dessiner
+    "NSImage", # la fenêtre de réglages : son portrait, les icônes des rubriques (symboles du système)
+    "NSImageRep", # avec NSBitmapImageRep
+    "NSImageView", # la fenêtre de réglages : les icônes des rubriques
+    "NSLayoutConstraint", # la taille naturelle d'un contrôle (intrinsicContentSize)
     "NSMenu", # les options d'une liste déroulante
     "NSMenuItem",
     "NSPanel",
@@ -114,12 +128,12 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSSearchField",
     "NSSearchFieldCell",
     "NSSecureTextField",
-    "NSTabView",
-    "NSTabViewItem",
+    "NSSwitch", # la fenêtre de réglages : une case à cocher, présentée en interrupteur
     "NSText", # l'éditeur d'un champ en cours de saisie
     "NSTextField",
     "NSTextFieldCell",
     "NSView",
+    "NSVisualEffectView", # la fenêtre de réglages : le matériau de sa barre latérale
     "NSWindow",
     "objc2-core-foundation", # CGFloat, pour backingScaleFactor
     "objc2-quartz-core", # NSView.displayLink : réveiller la boucle à chaque rafraîchissement
