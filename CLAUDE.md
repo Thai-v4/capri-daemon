@@ -1667,8 +1667,9 @@ une fausse commande `security` placée en tête du `PATH`.
   `bundle-macos`, ni `install-macos`, ni `codesign`, ni `assets/`, ne signe rien, ne reçoit ni
   certificat ni clé, et ne joint à la version que les deux binaires de chaque système,
   `Info.plist` et `latest.json`, **et l'installeur de Windows, `capri-setup-windows-x86_64.exe`,
-  hors de `latest.json`** (écrit le 11 décembre 2026 : sept fichiers ; **pas encore passé par une
-  vraie publication ni par une répétition du workflow**). Un essai de `assets.rs` le vérifie, sur
+  hors de `latest.json`** (écrit le 11 décembre 2026 : sept fichiers ; répété le même jour par
+  `workflow_dispatch`, voir la règle de l'installeur ; **pas encore passé par une vraie
+  publication**). Un essai de `assets.rs` le vérifie, sur
   lui et sur `ci.yml` : les sept noms dans la commande qui crée la version, l'installeur
   absent du script du manifeste, et le vrai script, essayé avec de faux fichiers, qui écrit le
   même manifeste avec ou sans lui. Sur son runner Windows, il vérifie aussi que les trois
@@ -1869,8 +1870,13 @@ une fausse commande `security` placée en tête du `PATH`.
      (jamais GitHub depuis un essai). Pendant une répétition, le programme installé n'est **jamais
      lancé** : le témoin (`CAPRI_SETUP_WITNESS`, `capri-setup temoin`) l'est à sa place, ou rien.
      **Aucun essai ne lance une vraie Capri** ni ne touche au vrai `~/.claude/settings.json`.
-  6. **Publication** (décidé le 9 décembre 2026, **écrite le 11 décembre 2026, pas encore passée
-     par une vraie publication ni par une répétition du workflow**) : l'installeur est joint à la
+  6. **Publication** (décidé le 9 décembre 2026, **écrite le 11 décembre 2026 et répétée le même
+     jour, pas encore passée par une vraie publication** ; la répétition, par `workflow_dispatch`
+     sur la branche, au commit `d13c70b` : verte, sept fichiers déposés, `latest.json` qui décrit
+     les cinq d'avant, tailles et empreintes contrôlées à part sur les fichiers déposés, et ne
+     nomme pas l'installeur ; `capri-setup-windows-x86_64.exe`, 1 325 056 octets, porte son
+     manifeste ; les étapes qui publient sautées, aucune version ni aucun tag créé) : l'installeur
+     est joint à la
      version publiée sur GitHub, **hors de `latest.json`**, de sorte qu'aucune app installée n'en
      soit gênée (elle ne télécharge que ce que liste le manifeste). Son nom dans la version :
      `capri-setup-windows-x86_64.exe`, sur le modèle des autres. `release.yml` le construit avec

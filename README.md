@@ -2160,8 +2160,13 @@ le manifeste fabriqué, mais aucune version n'est créée ; les sept fichiers so
 artefact du workflow et le manifeste est recopié dans le résumé du job. Répété ainsi le 8
 décembre 2026, après le passage des actions à leurs versions pour Node 24 (`checkout@v7`,
 `upload-artifact@v7`, `download-artifact@v8`) : vert, les fichiers déposés, les étapes qui
-publient sautées, aucune version créée. C'était avec six fichiers : **la répétition à sept fichiers
-(l'installeur compris) n'a pas encore été faite.**
+publient sautées, aucune version créée. C'était avec six fichiers. **Répété à sept fichiers,
+l'installeur compris, le 11 décembre 2026**, sur la branche de l'installeur (commit `d13c70b`) :
+vert ; les sept fichiers déposés ; `latest.json` décrit les cinq mêmes qu'avant, tailles et
+empreintes contrôlées à part sur les fichiers déposés, et ne nomme pas l'installeur ;
+`capri-setup-windows-x86_64.exe` pèse 1 325 056 octets et porte son manifeste `asInvoker` ; les
+étapes qui publient sautées, aucune version ni aucun tag créé. Une vraie publication à sept
+fichiers n'a pas encore eu lieu.
 
 **Avant le tag, la CI doit être verte sur le commit du numéro**, et elle compile avec la dernière
 version stable de Rust, pas avec celle de la machine où le code a été écrit. Le 7 décembre 2026,
@@ -3668,9 +3673,10 @@ Points à surveiller :
    corrigé le 11 décembre 2026 ; la série complète passe sur ce Mac ; son code Windows compilé par
    le Clippy croisé, puis passé dans la CI le 11 décembre 2026 sur les trois systèmes, jamais
    exécuté sur un vrai PC. Sa publication
-   (l'installeur joint à la version, hors de `latest.json`) est écrite le 11 décembre 2026, pas
-   encore passée par une vraie publication ni par une répétition du workflow ; la page pour qui
-   l'essaie est « Installer sous Windows ».
+   (l'installeur joint à la version, hors de `latest.json`) est écrite le 11 décembre 2026 et
+   répétée le même jour (le workflow lancé à la main : sept fichiers déposés, rien de publié),
+   pas encore passée par une vraie publication ; la page pour qui l'essaie est « Installer sous
+   Windows ».
    Pas de notarisation tant que l'app emporte ses images : elle les enverrait chez Apple.
 6. Lui donner vie, avant l'installeur (demandé le 23 novembre 2026), en cinq lots : ~~elle
    apparaît et s'efface~~ (écrit et testé sans écran le 23 novembre 2026, images fixes rendues et
