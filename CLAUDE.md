@@ -1522,17 +1522,18 @@ construction et macros procédurales le reçoivent aussi (documentation de Cargo
 conséquence tant qu'aucune dépendance ne compile de C (un tel code devrait l'être en `/MT`).
 `RUSTFLAGS` ou `CARGO_ENCODED_RUSTFLAGS`, posées, **remplaceraient** ce réglage : ni la CI ni la
 publication n'en posent (ni `dtolnay/rust-toolchain`, ni `Swatinem/rust-cache`, d'après leur
-documentation). La CI et la publication vérifient les deux `.exe` sur leur runner Windows après
+documentation). La CI et la publication vérifient les `.exe` sur leur runner Windows après
 `cargo build --release` : `tools/windows/no-vcruntime.ps1` (`DUMPBIN /DEPENDENTS`, trouvé par
 `vswhere` à sa place documentée ; Visual Studio 2022 et ses outils MSVC sont sur les runners,
 d'après leur README) refuse toute DLL `vcruntime*` ou `msvcp*`. Écrit le 9 décembre 2026, et
 passé dans la CI le même jour, sur son runner Windows : les deux `.exe` n'importent que des DLL
 du système (pour `capri.exe`, vingt, dont aucune `vcruntime*`, `msvcp*` ni `api-ms-win-crt-*`).
 Pas essayé sur un Windows neuf. La CI y vérifie aussi `capri-setup.exe` (le script prend une
-liste de programmes ; la publication garde les deux de toujours), affiche la taille de chacun en
-octets, et une étape à part vérifie le manifeste `asInvoker` de `target/release/capri-setup.exe` :
-ajoutés le 10 décembre 2026, passés dans la CI le 11 décembre 2026 (tailles de la version
-optimisée : 13 717 504, 569 344 et 1 325 056 octets). Un décodeur WebP en Rust pur (la fonction
+liste de programmes), affiche la taille de chacun en octets, et une étape à part vérifie le
+manifeste `asInvoker` de `target/release/capri-setup.exe` : ajoutés le 10 décembre 2026, passés
+dans la CI le 11 décembre 2026 (tailles de la version optimisée : 13 717 504, 569 344 et
+1 325 056 octets). La publication fait les mêmes deux vérifications sur les trois programmes
+(écrit le 11 décembre 2026, **pas encore passé**). Un décodeur WebP en Rust pur (la fonction
 `webp` du crate `image`) a servi
 quelques heures à l'intro du coucou, puis a été retiré avec elle le 24 novembre 2026 : le crate
 `image` ne décode que du PNG.
@@ -1665,13 +1666,23 @@ une fausse commande `security` placée en tête du `PATH`.
   obéit à la même règle et à celle de la signature : il ne nomme ni `fetch-assets`, ni
   `bundle-macos`, ni `install-macos`, ni `codesign`, ni `assets/`, ne signe rien, ne reçoit ni
   certificat ni clé, et ne joint à la version que les deux binaires de chaque système,
-  `Info.plist` et `latest.json`. Un essai de `assets.rs` le vérifie, sur lui et sur `ci.yml`.
-  Sur son runner Windows, il vérifie aussi que les deux `.exe` n'importent pas le runtime C de
-  Visual C++ (`tools/windows/no-vcruntime.ps1`, comme la CI).
+  `Info.plist` et `latest.json`, **et l'installeur de Windows, `capri-setup-windows-x86_64.exe`,
+  hors de `latest.json`** (écrit le 11 décembre 2026 : sept fichiers ; **pas encore passé par une
+  vraie publication ni par une répétition du workflow**). Un essai de `assets.rs` le vérifie, sur
+  lui et sur `ci.yml` : les sept noms dans la commande qui crée la version, l'installeur
+  absent du script du manifeste, et le vrai script, essayé avec de faux fichiers, qui écrit le
+  même manifeste avec ou sans lui. Sur son runner Windows, il vérifie aussi que les trois
+  `.exe` (`capri.exe`, `capri-hook.exe`, `capri-setup.exe`) n'importent pas le runtime C de
+  Visual C++ (`tools/windows/no-vcruntime.ps1`, comme la CI) et que `capri-setup.exe` porte son
+  manifeste `asInvoker`.
 - `tools/release-manifest.sh <dossier> <version> <format> <bundle>` écrit `latest.json` sur la
   sortie standard (bash 3.2 et Ubuntu, `shasum` ou `sha256sum`, pas de `jq`, aucun réseau) ; le
   contrat du manifeste (noms des fichiers de la version, champs) est celui que lit l'app, et le
-  workflow de publication l'appelle. `tools/macos/bundle-format` en donne le numéro de bundle.
+  workflow de publication l'appelle. `tools/macos/bundle-format` en donne le numéro de bundle. Il
+  ne lit **que** les cinq fichiers qu'il décrit, par leurs noms, jamais le dossier : un fichier de
+  plus dans le dossier de la version (l'installeur de Windows) n'y change rien, octet pour octet
+  (essayé le 11 décembre 2026 avec de faux fichiers, et par un essai de `assets.rs`) ; le
+  workflow refuse en plus un `latest.json` qui nommerait l'installeur.
 - **`tools/install-macos.sh`** ne quitte, ne tue ni ne signale **jamais** Capri ni aucun processus :
   il refuse et dit de la quitter par son menu. Il ne demande jamais `sudo`. Il ne touche au
   `settings.json` de Claude Code **que par `capri hook install --if-plugged`** de l'app installée,
@@ -1723,8 +1734,8 @@ une fausse commande `security` placée en tête du `PATH`.
      est `Installable` et que ce système sait l'installer ; ailleurs, la ligne dit pourquoi :
      Windows et Linux, une version qui change ce que contient l'app, avec alors, sur macOS
      seulement, le seul renvoi permis à une commande, `tools/install-macos.sh`, puisque l'app ne
-     sait pas faire cette installation-là ; sous Windows et Linux, aucun outil n'est nommé, ni
-     l'installeur de Windows, pas encore publié : « il faudra me réinstaller »,
+     sait pas faire cette installation-là ; sous Windows et Linux, aucun outil n'est nommé, pas
+     même l'installeur de Windows : « il faudra me réinstaller »,
      `Refusal::say_on`). Puis « Redémarrer pour passer à la … », le second geste.
   2. **Ce qui part** : les trois fichiers de la version (`capri`, `capri-hook`, `Info.plist` de
      la cible `macos-arm64`, exactement ceux-là), chacun par un `GET` à l'adresse que calcule
@@ -1817,7 +1828,8 @@ une fausse commande `security` placée en tête du `PATH`.
   `World::stop_requested` et passé au téléchargement) ; `run_program` borné (`RUN_LIMIT`,
   30 s), **jamais tué**, et lancé sans être attaché à la console de l'installeur
   (`CREATE_NO_WINDOW` : un Ctrl+C ne le tue pas) ; un manifeste `asInvoker` embarqué (contre
-  « Installer Detection », voir l'architecture). **Reste à faire** : sa publication (le lot suivant), et le vrai PC. Ce
+  « Installer Detection », voir l'architecture). **Sa publication est écrite** (point 6, le 11
+  décembre 2026, pas encore passée par une vraie publication). **Reste à faire** : le vrai PC. Ce
   qui suit dit ce qu'il respecte.
   Rien en arrière-plan, aucune vérification programmée, rien de réseau pour « Désinstaller ».
   1. **Ce qui part** : un `GET` de `latest.json` (`manifest_url`, `Route::github`, inchangé) ;
@@ -1857,10 +1869,20 @@ une fausse commande `security` placée en tête du `PATH`.
      (jamais GitHub depuis un essai). Pendant une répétition, le programme installé n'est **jamais
      lancé** : le témoin (`CAPRI_SETUP_WITNESS`, `capri-setup temoin`) l'est à sa place, ou rien.
      **Aucun essai ne lance une vraie Capri** ni ne touche au vrai `~/.claude/settings.json`.
-  6. **Publication** (décidé le 9 décembre 2026) : l'installeur sera joint à la version publiée
-     sur GitHub, **hors de `latest.json`**, de sorte qu'aucune app installée n'en soit gênée. Ce
-     sera fait au lot de publication ; **d'ici là, la règle du workflow de publication (« ne joint
-     que les deux binaires de chaque système, `Info.plist` et `latest.json` ») tient toujours.**
+  6. **Publication** (décidé le 9 décembre 2026, **écrite le 11 décembre 2026, pas encore passée
+     par une vraie publication ni par une répétition du workflow**) : l'installeur est joint à la
+     version publiée sur GitHub, **hors de `latest.json`**, de sorte qu'aucune app installée n'en
+     soit gênée (elle ne télécharge que ce que liste le manifeste). Son nom dans la version :
+     `capri-setup-windows-x86_64.exe`, sur le modèle des autres. `release.yml` le construit avec
+     les deux autres programmes (`--locked`), vérifie sur les trois qu'aucun n'importe le runtime
+     C de Visual C++ et que celui-ci porte son manifeste `asInvoker`, le joint à la version (sept
+     fichiers) et le dépose avec les autres dans la répétition ; il n'a ni signature, ni
+     certificat, ni secret, ni permission de plus. `latest.json` ne le nomme pas : le script du
+     manifeste ne lit que les cinq fichiers qu'il décrit, et le workflow refuse un manifeste qui
+     le nommerait. **La règle du workflow de publication** (« ne joint que les deux binaires de
+     chaque système, `Info.plist` et `latest.json` ») **est donc élargie à ce seul fichier de
+     plus.** Ce que l'app dit sous Windows d'une version qui change ce que contient l'app (« il
+     faudra me réinstaller ») ne nomme pas l'installeur : pas décidé de le faire.
   7. **Sans signature** (décidé le 9 décembre 2026) : l'installeur et les programmes Windows
      restent **non signés** : ni certificat ni clé, nulle part (ni dépôt, ni CI, ni
      publication). SmartScreen avertira (« Exécuter quand même »), et Smart App Control, s'il est

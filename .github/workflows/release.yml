@@ -1,9 +1,12 @@
 name: Release
 
 # Publie une version : les deux programmes (macOS arm64, Windows x86_64), l'Info.plist et le
-# manifeste `latest.json` que l'app lira. Un tag `vMAJEUR.MINEUR.CORRECTIF` égal à `version` de
-# Cargo.toml. Jamais Capri.app, jamais d'images ni d'icône (elles ne se distribuent pas, voir
-# CREDITS.md), et rien n'est signé : aucun certificat ni aucune clé ne passe par ici.
+# manifeste `latest.json` que l'app lira, plus l'installeur de Windows (`capri-setup`), joint à la
+# version **hors de `latest.json`** : le manifeste ne le nomme pas, et aucune app installée ne le
+# voit (elle ne télécharge que ce que le manifeste liste). Un tag `vMAJEUR.MINEUR.CORRECTIF` égal
+# à `version` de Cargo.toml. Jamais Capri.app, jamais d'images ni d'icône (elles ne se distribuent
+# pas, voir CREDITS.md), et rien n'est signé, l'installeur compris : aucun certificat ni aucune
+# clé ne passe par ici.
 #
 # `workflow_dispatch` est une répétition : tout est construit et le manifeste fabriqué, mais aucune
 # version n'est créée ; les fichiers sont déposés comme artefact et le manifeste est recopié dans
@@ -58,18 +61,27 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - name: Build release
-        run: cargo build --release --locked -p capri-app -p capri-hook
-      # Le runtime C de Visual C++ lié dans les deux programmes (.cargo/config.toml) : un Windows
-      # neuf n'a pas VCRUNTIME140.dll. DUMPBIN, des outils MSVC du runner, le vérifie.
+        run: cargo build --release --locked -p capri-app -p capri-hook -p capri-setup
+      # Le runtime C de Visual C++ lié dans les trois programmes (.cargo/config.toml) : un Windows
+      # neuf n'a pas VCRUNTIME140.dll. DUMPBIN, des outils MSVC du runner, le vérifie (comme la CI).
       - name: Vérifier le runtime C
         shell: pwsh
-        run: pwsh -NoProfile -ExecutionPolicy Bypass -File tools/windows/no-vcruntime.ps1 target/release
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File tools/windows/no-vcruntime.ps1 target/release 'capri.exe,capri-hook.exe,capri-setup.exe'
+      # Le manifeste asInvoker de l'installeur (crates/capri-setup/build.rs), contre « Installer
+      # Detection » : sur celui qui sera publié, le manifeste se lit en texte dans le programme.
+      - name: Manifeste de l'installeur
+        shell: pwsh
+        run: |
+          $text = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes('target/release/capri-setup.exe'))
+          if (-not ($text.Contains('requestedExecutionLevel') -and $text.Contains('asInvoker'))) { throw "capri-setup.exe n'a pas de manifeste asInvoker" }
+          'capri-setup.exe porte un manifeste asInvoker'
       - name: Nommer les fichiers
         shell: bash
         run: |
           mkdir dist
           cp target/release/capri.exe dist/capri-windows-x86_64.exe
           cp target/release/capri-hook.exe dist/capri-hook-windows-x86_64.exe
+          cp target/release/capri-setup.exe dist/capri-setup-windows-x86_64.exe
       - uses: actions/upload-artifact@v7
         with:
           name: build-windows
@@ -98,6 +110,14 @@ jobs:
         run: |
           mkdir release
           cp parts/build-macos/* parts/build-windows/* release/
+          # cinq fichiers, pas un de plus : deux programmes macOS, trois sous Windows
+          # (dont l'installeur, que le manifeste ne nomme pas)
+          if [ "$(ls release | wc -l | tr -d ' ')" != "5" ]; then
+            echo "il devrait y avoir cinq fichiers avant Info.plist et latest.json :" >&2
+            ls release >&2
+            exit 1
+          fi
+          test -s release/capri-setup-windows-x86_64.exe
       - name: Lire la version
         id: version
         run: |
@@ -136,6 +156,12 @@ jobs:
             echo "latest.json dépasse 64 Kio" >&2
             exit 1
           fi
+          # l'installeur est joint à la version hors du manifeste : aucune app installée ne doit
+          # en être gênée
+          if grep -q 'capri-setup' latest.json; then
+            echo "latest.json ne doit pas nommer l'installeur" >&2
+            exit 1
+          fi
           cp latest.json release/latest.json
           {
             echo '### latest.json'
@@ -150,7 +176,7 @@ jobs:
           name: release-files
           path: release/
           if-no-files-found: error
-      # Créée en brouillon avec ses six fichiers, puis publiée : « latest » de GitHub ne la voit
+      # Créée en brouillon avec ses sept fichiers, puis publiée : « latest » de GitHub ne la voit
       # qu'entière. En cas d'échec, le brouillon est retiré (jamais le tag, jamais une version
       # déjà publiée).
       - name: Créer la version
@@ -160,6 +186,7 @@ jobs:
             --title "$GITHUB_REF_NAME" --generate-notes \
             release/capri-macos-arm64 release/capri-hook-macos-arm64 \
             release/capri-windows-x86_64.exe release/capri-hook-windows-x86_64.exe \
+            release/capri-setup-windows-x86_64.exe \
             release/Info.plist release/latest.json
           gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease=false --latest
       - name: Retirer le brouillon en cas d'échec

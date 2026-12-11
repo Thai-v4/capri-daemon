@@ -3,10 +3,13 @@
 #
 #   tools/release-manifest.sh <dossier> <version> <format> <bundle>
 #
-# <dossier> contient les cinq fichiers de la version (pas `latest.json`) :
+# <dossier> contient les cinq fichiers que décrit le manifeste (pas `latest.json`) :
 # capri-macos-arm64, capri-hook-macos-arm64, capri-windows-x86_64.exe,
-# capri-hook-windows-x86_64.exe et Info.plist. Le script ne touche à rien : il lit, mesure,
-# calcule les empreintes SHA-256 et imprime. Aucun réseau, pas de jq.
+# capri-hook-windows-x86_64.exe et Info.plist. Il peut contenir d'autres fichiers de la version,
+# comme l'installeur de Windows (capri-setup-windows-x86_64.exe) : le script ne lit **que** les
+# cinq noms ci-dessous, jamais le dossier entier, et le manifeste ne nomme donc jamais ce qu'il
+# ne décrit pas. Il ne touche à rien : il lit, mesure, calcule les empreintes SHA-256 et imprime.
+# Aucun réseau, pas de jq.
 # Compatible bash 3.2 (celui de macOS) et le bash d'Ubuntu.
 set -eu
 

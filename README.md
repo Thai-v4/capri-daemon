@@ -5,6 +5,9 @@ Capri, la construct de *Cyberpunk: Edgerunners* saison 2, vit sur ton bureau. É
 
 > Projet de fan non commercial. Voir [CREDITS.md](CREDITS.md) pour le personnage et les images.
 
+Sur un PC Windows et sans rien compiler : [Installer sous Windows](#installer-sous-windows)
+(l'installeur n'est pas encore publié).
+
 ## Jalon 1 : ce qu'elle fait
 
 - Elle flotte en bas à droite de l'écran, animée façon anime : la boucle dessinée par l'artiste du
@@ -1776,6 +1779,109 @@ plus dans le trousseau ; **sous Windows**, la ligne n'y est qu'une information, 
 dans la CI. Pendant un essai, le programme de fin saute toujours la relance : `open` ne lui
 passerait pas ses lieux d'essai, et pourrait réveiller ta Capri, du même identifiant.
 
+## Installer sous Windows
+
+Cette page est pour toi si tu veux essayer Capri sur un PC Windows sans rien compiler. Les
+développeurs trouveront la voie par le code plus bas, dans « Installer et lancer ».
+
+**Où on en est, honnêtement.** L'installeur (`capri-setup`) n'est pas encore publié : il sera joint
+à la prochaine version, sur la page des versions. Et il n'a jamais tourné sur un vrai PC : il a
+seulement passé ses essais sur le Windows de la CI de GitHub, qui est un Windows Server, pas un
+Windows de tous les jours. Capri elle-même n'y a jamais été lancée non plus. Tu serais l'une des
+premières personnes à l'essayer : ce qui suit dit ce qu'on attend, et ce qu'on aimerait que tu
+regardes.
+
+**Avant tout**
+
+- Windows 10 ou 11, 64 bits.
+- Regarde **Smart App Control** : Sécurité Windows, puis « Contrôle des applications et du
+  navigateur » (le libellé exact n'est pas vérifié). S'il est **activé**, Windows bloquera Capri
+  sans recours, parce que ses programmes ne sont pas signés (ni certificat ni clé, exprès). Nous
+  ne te demandons pas de le désactiver : dis-nous seulement s'il était activé, et arrête-toi là.
+
+**Télécharger.** Sur la page de la dernière version,
+<https://github.com/Thai-v4/capri-daemon/releases/latest>, le fichier
+`capri-setup-windows-x86_64.exe` (1,3 Mo). Ignore les autres fichiers de la page : ce sont ceux
+que l'installeur télécharge lui-même, ou ceux de macOS.
+
+**Le lancer.** Double-clique dessus. Comme il n'est pas signé, Windows affichera sans doute
+« Windows a protégé votre ordinateur » (SmartScreen). Les libellés exacts en français ne sont pas
+vérifiés ; la forme probable : « Informations complémentaires », puis « Exécuter quand même ». Ton
+navigateur peut aussi râler au téléchargement même (garde le fichier). **Windows ne doit pas te
+demander les droits d'administrateur** : si une fenêtre te le demande (le bouclier jaune et bleu),
+arrête-toi, ne valide pas, et dis-le-nous.
+
+**Ce qu'il fait.** Une fenêtre de console s'ouvre, en français, avec des choix numérotés : tu tapes
+le numéro, puis Entrée. « Installer » :
+
+- il lit sur GitHub quelle est la dernière version, puis télécharge environ 26 Mo : les deux
+  programmes (`capri.exe` et `capri-hook.exe`) depuis GitHub, et 66 images depuis
+  `raw.githubusercontent.com`, chacune vérifiée par sa taille et son empreinte. Les images ne sont
+  pas à ce projet (voir [CREDITS.md](CREDITS.md)) : c'est pourquoi tu les reçois de leurs dépôts
+  d'origine, pas de nous. **GitHub voit ton adresse IP**, et ce que tu lui demandes ; rien d'autre
+  n'est envoyé ;
+- il installe dans `%LOCALAPPDATA%\Programs\Capri` (donc **sans droits d'administrateur**, pour
+  toi seul) et ajoute « Capri » au menu Démarrer ;
+- il te propose de lancer Capri à la fin, et garde sa fenêtre ouverte jusqu'à ce que tu appuies sur
+  Entrée.
+
+**Mettre à jour, réparer, désinstaller.** Relance le même installeur (un récent, téléchargé de la
+page des versions) : il reconnaît l'installation et propose « Mettre à jour ou réparer »,
+« Désinstaller » ou « Quitter ». **Quitte d'abord Capri par son menu** (clic droit sur elle, ou son
+icône dans la zone de notification, puis « Quitter ») : tant qu'elle tourne, il refuse de toucher
+à ses fichiers. Il ne revient jamais à une version plus ancienne que la tienne. « Désinstaller »
+retire le dossier et le raccourci, et **garde tes réglages, son journal et tes clés** (celles du
+Gestionnaire d'identification de Windows, si tu en as rangé) : ils sont là si tu la réinstalles.
+Capri ne s'installe, ne se met à jour et ne se retire que quand tu lances cet installeur.
+
+**Ce qui marche, et ce qui ne marche pas encore, sous Windows.** Tout ce qui suit est écrit et
+testé sans Windows, ou dans la CI, mais jamais vu sur un vrai PC.
+
+- Prévu : elle flotte sur un fond transparent, on l'attrape et on la lance, et les clics passent à
+  côté d'elle ; son icône dans la zone de notification et son menu (clic droit sur elle) ; Ctrl+Alt+C
+  la cache ou la ramène ; elle s'assoit sur tes fenêtres, vit sa vie, joue son intro au lancement,
+  change de taille (menu « Plus grande », « Plus petite », ou Ctrl + molette sur elle) ; le
+  bandeau qui dit ce que fait Claude Code (« Brancher Claude Code » dans son menu) ; elle regarde
+  une fois par jour s'il existe une version plus récente (case décochable), mais ne s'installe
+  jamais seule sous Windows : pour une mise à jour, relance l'installeur.
+- Pas encore écrit : **lui parler** (« Parler à Capri » et « Lui parler au micro » te disent
+  qu'elle ne sait pas encore t'écouter), **sa voix**, **sa fenêtre de réglages** (« Réglages… » te
+  dit qu'il n'y en a pas encore), **se balancer sur la musique** et **se lancer à l'ouverture de
+  session** (cases grisées), et « Montrer le journal » (grisé : voir plus bas pour le trouver). Le
+  chat avec un modèle n'existe sous Windows que par la ligne de commande, jamais lancé là : cette
+  page ne te le demande pas.
+
+**Ce qu'on aimerait que tu vérifies**, dans l'ordre, en nous disant pour chaque point oui, non, ou
+« pas pu voir » :
+
+1. **Smart App Control** : était-il activé ? Capri a-t-elle été bloquée ?
+2. **L'avertissement de SmartScreen** : est-ce bien « Windows a protégé votre ordinateur », et
+   quels sont les libellés exacts des boutons ?
+3. **Aucune demande d'élévation** : Windows ne t'a demandé aucun mot de passe ni confirmation
+   d'administrateur, ni pour l'installeur, ni pour Capri.
+4. **La console est lisible**, accents compris (pas de « Ã© » ni de carrés) ; l'installation va
+   jusqu'au bout (les images viennent d'un serveur que notre code n'a jamais contacté pour de
+   vrai : s'il refuse, l'installeur le dit et n'installe rien).
+5. **Capri apparaît sur un fond transparent**, et **aucune console noire ne reste** derrière elle
+   (lancée par le menu Démarrer, une console peut apparaître une seconde : c'est connu).
+6. **Les clics passent à côté d'elle**, et on peut l'attraper et la lâcher.
+7. **L'icône** dans la zone de notification (parfois cachée derrière la flèche « ^ ») et son menu.
+8. **Le menu Démarrer** : « Capri » y est, et la lance.
+9. **Relancer l'installeur pendant que Capri tourne** : il doit refuser, et te dire de la quitter.
+10. **« Mettre à jour ou réparer » une fois Capri quittée** : il doit finir sans erreur, et
+    proposer de la relancer.
+11. **« Désinstaller »** : le dossier et le raccourci disparaissent, tes réglages restent.
+
+**Si quelque chose ne va pas.** Appuie sur Win+R, colle `%LOCALAPPDATA%\Capri\logs`, puis Entrée :
+le dossier de ses journaux s'ouvre. Envoie-nous `capri.log`, `capri.old.log` (s'il existe) et
+`setup.log`, avec une capture d'écran de ce que tu voyais. Ce qu'ils contiennent : des étapes, des
+dates en heure universelle et des nombres ; jamais ce qu'on dit à Capri, ni une clé, ni le titre
+d'une de tes fenêtres. Mais **`capri.log` écrit des chemins**, à commencer par la place de son
+propre fichier à la première ligne, et ils portent ton nom d'utilisateur Windows (par exemple
+`C:\Users\<ton nom>\AppData\Local\Capri\logs`) : remplace-le avant de l'envoyer si cela te gêne.
+`setup.log`, lui, n'écrit aucun chemin de ton compte (des étapes, des hôtes, des chemins relatifs
+à l'installation, des nombres, des codes d'erreur du système).
+
 ## Installer et lancer
 
 Il faut [Rust](https://rustup.rs) 1.90 ou plus récent (`rustup update`).
@@ -1886,7 +1992,8 @@ essayé avec une identité expirée).
   s'installe depuis son menu (voir « Installer une version, sur un geste »), sauf si elle change
   ce que contient l'app : alors, relance `./tools/install-macos.sh`.
 
-**Windows** (avec les outils de compilation C++ de Visual Studio, demandés par rustup)
+**Windows** (avec les outils de compilation C++ de Visual Studio, demandés par rustup ; pour
+installer sans compiler, voir [Installer sous Windows](#installer-sous-windows))
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\fetch-assets.ps1
@@ -1968,8 +2075,10 @@ même instant par un autre fil en gardait une copie jusqu'à son `exec` (rendu e
 `File::unlock` ; mesuré sur un Mac : 11 échecs sur 60 passages sans la correction, aucun sur 60
 avec) ; les essais écrivaient leurs réponses sur l'entrée d'un installeur refusé d'emblée, déjà
 sorti (« tube rompu », vu sur Ubuntu : l'écriture n'est plus exigée). **Jamais exécuté sur un
-vrai PC** ; `ERROR_ACCESS_DENIED` au verrou (un installeur lancé élevé) n'a pas d'essai. Il n'est
-pas encore publié (c'est le lot suivant) : rien ne le joint à une version.
+vrai PC** ; `ERROR_ACCESS_DENIED` au verrou (un installeur lancé élevé) n'a pas d'essai. Sa
+publication est écrite le 11 décembre 2026 (voir « Publier une version ») et **pas encore passée
+par une vraie publication** : aucune version publiée ne le joint encore. La page pour qui
+l'essaie, sans être développeur, est « Installer sous Windows ».
 
 - **une console en français** : il dit ses étapes, pose ses questions par des choix numérotés
   (« Installer », « Mettre à jour ou réparer », « Désinstaller », « Quitter », puis « Lancer Capri
@@ -2014,8 +2123,9 @@ pas encore publié (c'est le lot suivant) : rien ne le joint à une version.
   vrai PC** : que Windows
   Famille ne demande plus rien.
 
-À regarder sur un vrai PC : tout (la console et ses accents, le double-clic, Ctrl+C pendant une
-question et pendant un téléchargement, le raccourci, une mise à jour pendant que Capri tourne).
+À regarder sur un vrai PC : tout. La liste pour qui l'essaie est dans « Installer sous Windows » ;
+en plus, pour qui lit le code : Ctrl+C pendant une question et pendant un téléchargement, une
+mise à jour pendant que Capri tourne.
 
 ## Publier une version
 
@@ -2025,13 +2135,19 @@ Une version est un tag `vMAJEUR.MINEUR.CORRECTIF` (chiffres seulement) égal à 
 (`git push origin v0.2.0`).
 
 Le workflow construit les deux programmes sur macOS (arm64) et sous Windows (x86_64), puis un job
-séparé, le seul à pouvoir écrire dans le dépôt, crée la version GitHub avec six fichiers :
+séparé, le seul à pouvoir écrire dans le dépôt, crée la version GitHub avec sept fichiers :
 `capri-macos-arm64`, `capri-hook-macos-arm64`, `capri-windows-x86_64.exe`,
-`capri-hook-windows-x86_64.exe`, `Info.plist` (celui de `tools/macos/`, `@VERSION@` remplacé) et
-`latest.json`, le manifeste que l'app lira à
+`capri-hook-windows-x86_64.exe`, `Info.plist` (celui de `tools/macos/`, `@VERSION@` remplacé),
+`latest.json` et, depuis le 11 décembre 2026, l'installeur de Windows,
+`capri-setup-windows-x86_64.exe` (non signé, comme les programmes ; le workflow le construit avec
+`--locked` et vérifie, comme la CI, qu'il n'importe pas le runtime C de Visual C++ et porte son
+manifeste `asInvoker`). Le manifeste `latest.json`, que l'app lira à
 `https://github.com/<propriétaire>/<dépôt>/releases/latest/download/latest.json` (format, version,
-numéro de bundle, et pour chaque fichier son nom, sa taille et son empreinte SHA-256). Il est
-fabriqué par `tools/release-manifest.sh`. La version est créée en brouillon puis publiée, et le
+numéro de bundle, et pour chaque fichier son nom, sa taille et son empreinte SHA-256), **ne nomme
+pas l'installeur** : aucune app installée ne le télécharge ni n'en est gênée. Il est fabriqué par
+`tools/release-manifest.sh`, qui ne lit que les cinq fichiers qu'il décrit (le même manifeste,
+octet pour octet, avec ou sans l'installeur dans le dossier : essayé avec de faux fichiers), et le
+workflow refuse un manifeste qui le nommerait. La version est créée en brouillon puis publiée, et le
 brouillon est retiré si quelque chose échoue en route ; un tag qui n'est pas en chiffres seulement
 (`v1.0.0-rc1`) est refusé, jamais publié comme préversion.
 
@@ -2040,11 +2156,12 @@ aucune clé n'y entre) : les images ne se distribuent pas.
 
 Pour tout essayer sans rien publier : lancer le workflow à la main (« Run workflow » sur
 l'onglet Actions, ou `gh workflow run release.yml`). C'est une répétition : tout est construit et
-le manifeste fabriqué, mais aucune version n'est créée ; les six fichiers sont déposés comme
+le manifeste fabriqué, mais aucune version n'est créée ; les sept fichiers sont déposés comme
 artefact du workflow et le manifeste est recopié dans le résumé du job. Répété ainsi le 8
 décembre 2026, après le passage des actions à leurs versions pour Node 24 (`checkout@v7`,
 `upload-artifact@v7`, `download-artifact@v8`) : vert, les fichiers déposés, les étapes qui
-publient sautées, aucune version créée.
+publient sautées, aucune version créée. C'était avec six fichiers : **la répétition à sept fichiers
+(l'installeur compris) n'a pas encore été faite.**
 
 **Avant le tag, la CI doit être verte sur le commit du numéro**, et elle compile avec la dernière
 version stable de Rust, pas avec celle de la machine où le code a été écrit. Le 7 décembre 2026,
@@ -3475,7 +3592,8 @@ pour les points 1 à 4) :
 (477 réussis le 12 novembre 2026 au commit `81e348b`, dont ceux du tube nommé et du hook ; au
 commit `807ab78`, quatre essais de l'ouverture de session y ont échoué, écrits pour des chemins
 d'Unix, puis corrigés par `6f8b876`, où la CI est verte sur les trois systèmes : 507 réussis sous
-Windows, 512 sous Linux, 524 sous macOS), mais personne n'y a encore lancé Capri. Il n'y a pas
+Windows, 512 sous Linux, 524 sous macOS), mais personne n'y a encore lancé Capri (la page pour qui
+veut l'essayer : « Installer sous Windows »). Il n'y a pas
 encore de fenêtre de réglages. Le tube nommé de `capri-ipc` n'y a
 tourné que dans ces tests, le champ de saisie et la voix n'y existent pas encore,
 et le chat n'y a jamais été lancé : ni le https (SChannel), ni le Gestionnaire d'identification,
@@ -3549,8 +3667,10 @@ Points à surveiller :
    son journal, et ce qu'il demande de plus à Windows), écrit le même jour, relu à part puis
    corrigé le 11 décembre 2026 ; la série complète passe sur ce Mac ; son code Windows compilé par
    le Clippy croisé, puis passé dans la CI le 11 décembre 2026 sur les trois systèmes, jamais
-   exécuté sur un vrai PC. Reste sa
-   publication.
+   exécuté sur un vrai PC. Sa publication
+   (l'installeur joint à la version, hors de `latest.json`) est écrite le 11 décembre 2026, pas
+   encore passée par une vraie publication ni par une répétition du workflow ; la page pour qui
+   l'essaie est « Installer sous Windows ».
    Pas de notarisation tant que l'app emporte ses images : elle les enverrait chez Apple.
 6. Lui donner vie, avant l'installeur (demandé le 23 novembre 2026), en cinq lots : ~~elle
    apparaît et s'efface~~ (écrit et testé sans écran le 23 novembre 2026, images fixes rendues et

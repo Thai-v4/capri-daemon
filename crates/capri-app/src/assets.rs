@@ -2069,8 +2069,14 @@ mod tests {
         assert!(code_lines(ci).iter().all(|line| !line.contains("write")), "ci.yml n'écrit nulle part");
     }
 
-    /// Le contrat de la publication : les noms de fichiers de la version sont ceux du workflow
-    /// et ceux du script du manifeste, qui écrit aussi les champs que l'app lira.
+    /// Le fichier de l'installeur de Windows dans la version : joint à elle, **hors de
+    /// `latest.json`** (décidé le 9 décembre 2026), pour qu'aucune app installée n'en soit gênée.
+    const SETUP_ASSET: &str = "capri-setup-windows-x86_64.exe";
+
+    /// Le contrat de la publication : la version reçoit les six fichiers d'avant (cinq décrits par
+    /// le manifeste, plus `latest.json`) et l'installeur de Windows, que le manifeste ne nomme pas.
+    /// Les noms de fichiers sont ceux du workflow et ceux du script du manifeste, qui écrit aussi
+    /// les champs que l'app lira.
     #[test]
     fn the_release_files_are_named_alike_by_the_workflow_and_the_manifest_script() {
         let release = include_str!("../../../.github/workflows/release.yml");
@@ -2085,10 +2091,37 @@ mod tests {
             "Info.plist",
             "latest.json",
         ];
-        for asset in assets {
+        for asset in assets.into_iter().chain([SETUP_ASSET]) {
             assert!(workflow.contains(asset), "release.yml ne nomme pas {asset}");
         }
-        // le manifeste décrit les cinq fichiers, sous leur nom installé
+        // la version est créée avec exactement ces sept fichiers : le nom de l'installeur se
+        // retrouve aussi à d'autres endroits du workflow (sa construction), donc c'est la
+        // commande qui crée la version qui est lue, et elle seule
+        let create = workflow
+            .split("gh release create")
+            .nth(1)
+            .and_then(|rest| rest.split("gh release edit").next())
+            .expect("le workflow crée la version avant de la publier");
+        for asset in assets.into_iter().chain([SETUP_ASSET]) {
+            assert!(create.contains(&format!("release/{asset}")), "la version ne reçoit pas {asset}");
+        }
+        assert_eq!(create.matches("release/").count(), 7, "{create}");
+        // la répétition dépose tout le dossier, installeur compris
+        assert!(workflow.contains("path: release/"));
+        // l'installeur est construit avec le reste, et vérifié comme les deux autres programmes
+        assert!(
+            workflow.contains("cargo build --release --locked -p capri-app -p capri-hook -p capri-setup")
+        );
+        assert!(
+            workflow.contains("no-vcruntime.ps1 target/release 'capri.exe,capri-hook.exe,capri-setup.exe'")
+        );
+        assert!(workflow.contains("requestedExecutionLevel") && workflow.contains("asInvoker"));
+        assert!(workflow.contains("cp target/release/capri-setup.exe dist/capri-setup-windows-x86_64.exe"));
+        // le manifeste ne le nomme pas : ni le script, ni ce qu'il imprime (le workflow le refuse)
+        assert!(!manifest.contains("capri-setup"), "le script du manifeste nomme l'installeur");
+        assert!(workflow.contains("if grep -q 'capri-setup' latest.json"));
+        // le manifeste décrit les cinq fichiers, sous leur nom installé, et pas un de plus
+        assert_eq!(manifest.matches("file_entry ").count(), 5, "le manifeste décrit cinq fichiers");
         for (name, asset) in [
             ("capri", "capri-macos-arm64"),
             ("capri-hook", "capri-hook-macos-arm64"),
@@ -2120,6 +2153,53 @@ mod tests {
         assert!(workflow.contains("--draft"));
         assert!(workflow.contains("--prerelease=false"));
         assert!(!workflow.contains("--prerelease\n") && !workflow.contains("--prerelease "));
+    }
+
+    /// Le manifeste que fabrique le vrai script est **le même** avec ou sans l'installeur dans le
+    /// dossier de la version : il ne lit que les cinq fichiers qu'il décrit, jamais le dossier
+    /// entier. Essayé avec de faux fichiers, jamais de vrais programmes ni de réseau.
+    #[cfg(unix)]
+    #[test]
+    fn the_manifest_is_the_same_with_or_without_the_installer_in_the_release_folder() {
+        use std::process::Command;
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/release-manifest.sh");
+        let base = std::env::temp_dir().join(format!("capri-test-manifeste-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (without, with) = (base.join("sans"), base.join("avec"));
+        for dir in [&without, &with] {
+            std::fs::create_dir_all(dir).unwrap();
+            for name in [
+                "capri-macos-arm64",
+                "capri-hook-macos-arm64",
+                "capri-windows-x86_64.exe",
+                "capri-hook-windows-x86_64.exe",
+                "Info.plist",
+            ] {
+                std::fs::write(dir.join(name), format!("faux {name}")).unwrap();
+            }
+        }
+        std::fs::write(with.join(SETUP_ASSET), "faux installeur").unwrap();
+        let manifest = |dir: &Path| {
+            let output = Command::new("bash")
+                .arg(&script)
+                .args([dir.to_str().unwrap(), "9.8.7", "1", "3"])
+                .output()
+                .expect("bash");
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            String::from_utf8(output.stdout).unwrap()
+        };
+        let (plain, joined) = (manifest(&without), manifest(&with));
+        assert_eq!(plain, joined, "l'installeur change le manifeste");
+        assert!(!joined.contains("setup") && joined.contains("\"version\": \"9.8.7\""), "{joined}");
+        // sans l'un des cinq, le script refuse toujours : l'installeur ne le remplace pas
+        std::fs::remove_file(with.join("Info.plist")).unwrap();
+        let refused = Command::new("bash")
+            .arg(&script)
+            .args([with.to_str().unwrap(), "9.8.7", "1", "3"])
+            .output()
+            .expect("bash");
+        assert!(!refused.status.success() && refused.stdout.is_empty());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// Les essais de la liste des images (`tools/images.list`, lue par `capri_core::images`),
