@@ -352,7 +352,7 @@ dependencies = [
 
 [[package]]
 name = "capri-app"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "capri-chat",
@@ -374,7 +374,7 @@ dependencies = [
 
 [[package]]
 name = "capri-chat"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "capri-claude",
  "capri-core",
@@ -384,7 +384,7 @@ dependencies = [
 
 [[package]]
 name = "capri-claude"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -393,11 +393,11 @@ dependencies = [
 
 [[package]]
 name = "capri-core"
-version = "0.3.0"
+version = "0.3.1"
 
 [[package]]
 name = "capri-hook"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "capri-claude",
  "capri-ipc",
@@ -405,7 +405,7 @@ dependencies = [
 
 [[package]]
 name = "capri-ipc"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "libc",
  "thiserror 2.0.21",
@@ -414,7 +414,7 @@ dependencies = [
 
 [[package]]
 name = "capri-net"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "capri-chat",
  "log",
@@ -424,7 +424,7 @@ dependencies = [
 
 [[package]]
 name = "capri-platform"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "block2 0.6.2",
  "capri-core",
@@ -448,7 +448,7 @@ dependencies = [
 
 [[package]]
 name = "capri-render"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "bytemuck",
  "cosmic-text",
@@ -462,7 +462,7 @@ dependencies = [
 
 [[package]]
 name = "capri-setup"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "capri-chat",
  "capri-claude",
