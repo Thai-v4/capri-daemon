@@ -213,7 +213,8 @@ mod tests {
     }
 
     /// Le dossier vidé ne part pas (sous Unix, son dossier parent sans droit d'écriture ; sous
-    /// Windows, une poignée ouverte sur lui sans partage) : sa marque est récrite, au texte exact.
+    /// Windows, une poignée ouverte sur lui sans partage de suppression) : sa marque est récrite,
+    /// au texte exact.
     #[test]
     fn a_folder_that_stays_keeps_its_mark() {
         let base = scratch("reste");
@@ -236,10 +237,16 @@ mod tests {
             let _held = {
                 use std::os::windows::fs::OpenOptionsExt;
                 // FILE_FLAG_BACKUP_SEMANTICS, pour ouvrir un dossier (« CreateFileW »)
+                const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+                // FILE_SHARE_READ (0x1) et FILE_SHARE_WRITE (0x2), d'après windows-sys : le dossier
+                // se lit et ses enfants se retirent, mais, sans FILE_SHARE_DELETE, seul le retrait
+                // du dossier lui-même est refusé (violation de partage). Avec `share_mode(0)`, même
+                // sa lecture l'aurait été : rien n'aurait été retiré, donc aucune marque à remettre.
+                const SHARE_READ_WRITE: u32 = 0x1 | 0x2;
                 std::fs::OpenOptions::new()
                     .read(true)
-                    .share_mode(0)
-                    .custom_flags(0x0200_0000)
+                    .share_mode(SHARE_READ_WRITE)
+                    .custom_flags(BACKUP_SEMANTICS)
                     .open(&folder)
                     .unwrap()
             };

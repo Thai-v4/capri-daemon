@@ -199,6 +199,15 @@ impl<'a> Executor<'a> {
     }
 }
 
+impl Drop for Executor<'_> {
+    /// Une sortie sans `unlock` (une panique, un retour anticipé) rend le verrou de la même façon.
+    fn drop(&mut self) {
+        if let Some(held) = self.held.take() {
+            here::release(&held);
+        }
+    }
+}
+
 impl World for Executor<'_> {
     fn lock(&mut self, name: &str) -> Lock {
         let name = match &self.lock_tag {
@@ -217,7 +226,9 @@ impl World for Executor<'_> {
     }
 
     fn unlock(&mut self) {
-        self.held = None;
+        if let Some(held) = self.held.take() {
+            here::release(&held);
+        }
     }
 
     fn stop_requested(&mut self) -> bool {
@@ -509,6 +520,9 @@ mod system {
         platform::lock_instance(name).map_err(|_| super::LockFailed)
     }
 
+    /// Rien à rendre : le mutex est lâché par `Drop`.
+    pub fn release(_held: &Held) {}
+
     pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
         platform::rename_no_replace(from, to).map_err(to_io)
     }
@@ -614,6 +628,16 @@ pub mod elsewhere {
             Err(TryLockError::WouldBlock) => Ok(None),
             Err(TryLockError::Error(_)) => Err(super::LockFailed),
         }
+    }
+
+    /// Rend le verrou, puis (par l'appelant) lâche le fichier. Lâcher le fichier ne suffit pas : un
+    /// verrou `flock` appartient à la description de fichier ouverte, pas au descripteur. Si un
+    /// autre fil du processus lance un programme au même moment, l'enfant tout juste créé tient une
+    /// copie du descripteur jusqu'à son `exec`, et le verrou survit à la fermeture par le parent :
+    /// le lancement suivant le trouverait pris. `File::unlock` (`flock(LOCK_UN)`) le libère pour
+    /// toutes les copies. Erreur ignorée : le fichier va être lâché de toute façon.
+    pub fn release(held: &Held) {
+        let _ = held.unlock();
     }
 
     pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
