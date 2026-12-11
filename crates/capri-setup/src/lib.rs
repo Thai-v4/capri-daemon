@@ -34,8 +34,8 @@
 //! l'installation irait **dans les dossiers de ce compte-là**. D'où le manifeste `asInvoker`
 //! embarqué par l'éditeur de liens (`build.rs`, sans compilateur de ressources ni crate), sans
 //! changer le nom. Qu'il soit dans le programme construit, un essai et une étape de la CI le
-//! vérifient sous Windows (pas encore passés). **Reste à voir sur un vrai PC** : que Windows Famille
-//! ne demande plus rien.
+//! vérifient sous Windows (passés dans la CI le 11 décembre 2026). **Reste à voir sur un vrai
+//! PC** : que Windows Famille ne demande plus rien.
 
 #![forbid(unsafe_code)]
 

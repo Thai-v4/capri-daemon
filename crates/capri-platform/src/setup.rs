@@ -30,7 +30,8 @@
 //!
 //! **Écrit et compilé depuis un Mac, jamais exécuté sur un vrai PC.** Ses essais Windows tournent
 //! dans la CI (windows-latest) : les douze premiers y sont passés le 9 décembre 2026 ; ceux du
-//! renommage, du verrou et de l'arrêt (écrits le 10 décembre 2026) n'y sont pas encore passés.
+//! renommage, du verrou et de l'arrêt (écrits le 10 décembre 2026) y sont passés le 11 décembre
+//! 2026, sur les trois systèmes.
 //! Ce qui reste supposé est écrit « supposé » à sa place ; ce que la documentation ne dit pas et
 //! que ces essais vérifient est dit « vérifié dans la CI ».
 //!

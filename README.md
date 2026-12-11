@@ -1946,9 +1946,30 @@ dit pas si la fenêtre est cachée. Il n'a pas été changé.
 tenu ; corrigés : un Ctrl+C pendant l'étape du hook qui tuait `capri.exe hook …`, « la marque en
 dernier » qu'aucun essai ne protégeait hors de Windows, les refus passagers de Windows, des lignes
 tapées d'avance, une panique sans trace, un dossier laissé vide sans sa marque) ; la série
-complète passe sur ce Mac ; le code Windows compilé par le Clippy croisé, **pas encore passé dans
-la CI** ; **jamais exécuté sur un vrai PC**. Il n'est pas encore publié (c'est le lot suivant) :
-rien ne le joint à une version.
+complète passe sur ce Mac ; **passé dans la CI le 11 décembre 2026, sur les trois systèmes**
+(commit `398658e`), dont son runner Windows, qui est un Windows Server, pas un Windows Famille.
+Y ont passé sous Windows : dans `capri-platform`, renommer sans jamais remplacer, le verrou
+d'instance pris une fois et rendu, le gestionnaire de Ctrl+C qui ne fait que lever le drapeau ;
+dans `capri-setup`, une jonction retirée sans toucher à ce qu'elle désigne, la marque retirée en
+dernier, un dossier qui ne part pas garde sa marque, un programme en cours d'utilisation qui fait
+attendre puis refuser, un refus passager retenté, le déroulé complet par les vrais exécutants de
+Windows (installer, réparer, désinstaller), le vrai programme de bout en bout, un second
+installeur refusé pendant que le premier attend, et le manifeste `asInvoker` présent dans le
+programme et dans son programme d'essais ; et, dans les étapes de la CI, aucun des trois
+programmes n'importe le runtime C de Visual C++, et le `capri-setup.exe` optimisé porte son
+manifeste. Tailles affichées par la CI (version optimisée, Windows) : `capri.exe` 13 717 504
+octets, `capri-hook.exe` 569 344, `capri-setup.exe` 1 325 056. Au premier passage (`4fcba71`),
+tout le code Windows de l'installeur a passé sauf un essai ; **trois défauts d'essais ont été
+corrigés en route, aucun dans l'installeur** : sous Windows, l'essai « un dossier qui ne part pas
+garde sa marque » ouvrait le dossier sans aucun partage, ce qui empêchait même de le lire (il
+partage maintenant la lecture et l'écriture, pas la suppression) ; hors de Windows, le verrou
+d'instance de repli (un fichier verrouillé) était lâché sans être rendu, et un programme lancé au
+même instant par un autre fil en gardait une copie jusqu'à son `exec` (rendu explicitement par
+`File::unlock` ; mesuré sur un Mac : 11 échecs sur 60 passages sans la correction, aucun sur 60
+avec) ; les essais écrivaient leurs réponses sur l'entrée d'un installeur refusé d'emblée, déjà
+sorti (« tube rompu », vu sur Ubuntu : l'écriture n'est plus exigée). **Jamais exécuté sur un
+vrai PC** ; `ERROR_ACCESS_DENIED` au verrou (un installeur lancé élevé) n'a pas d'essai. Il n'est
+pas encore publié (c'est le lot suivant) : rien ne le joint à une version.
 
 - **une console en français** : il dit ses étapes, pose ses questions par des choix numérotés
   (« Installer », « Mettre à jour ou réparer », « Désinstaller », « Quitter », puis « Lancer Capri
@@ -1989,7 +2010,8 @@ rien ne le joint à une version.
   changer son nom). Sans lui, un administrateur aurait tout lancé élevé, Capri comprise ; un
   utilisateur ordinaire aurait dû donner les identifiants d'un autre compte, et Capri se serait
   installée dans les dossiers de ce compte-là. Un essai et une étape de la CI vérifient que le
-  programme construit le porte (pas encore passés). **Reste à voir sur un vrai PC** : que Windows
+  programme construit le porte (passés dans la CI le 11 décembre 2026). **Reste à voir sur un
+  vrai PC** : que Windows
   Famille ne demande plus rien.
 
 À regarder sur un vrai PC : tout (la console et ses accents, le double-clic, Ctrl+C pendant une
@@ -3526,7 +3548,8 @@ Points à surveiller :
    corrigé ; et, le même jour, le programme `capri-setup` lui-même (sa console, ses exécutants,
    son journal, et ce qu'il demande de plus à Windows), écrit le même jour, relu à part puis
    corrigé le 11 décembre 2026 ; la série complète passe sur ce Mac ; son code Windows compilé par
-   le Clippy croisé, pas encore passé dans la CI, jamais exécuté sur un vrai PC. Reste sa
+   le Clippy croisé, puis passé dans la CI le 11 décembre 2026 sur les trois systèmes, jamais
+   exécuté sur un vrai PC. Reste sa
    publication.
    Pas de notarisation tant que l'app emporte ses images : elle les enverrait chez Apple.
 6. Lui donner vie, avant l'installeur (demandé le 23 novembre 2026), en cinq lots : ~~elle

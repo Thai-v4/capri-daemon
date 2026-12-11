@@ -935,8 +935,30 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   `World` tenu ; corrigés : un Ctrl+C pendant l'étape du hook qui tuait `capri.exe hook …`, « la
   marque en dernier » qu'aucun essai ne protégeait hors de Windows, les refus passagers de
   Windows, des lignes tapées d'avance, une panique sans trace, un dossier laissé vide sans sa
-  marque) ; la série complète passe sur ce Mac ; le code Windows compilé par le Clippy croisé,
-  **pas encore passé dans la CI** ; **jamais exécuté sur un vrai PC**.
+  marque) ; la série complète passe sur ce Mac ; **passé dans la CI le 11 décembre 2026, sur les
+  trois systèmes** (commit `398658e`), dont son runner Windows, qui est un Windows Server, pas un
+  Windows Famille. Y ont passé sous Windows : dans `capri-platform`, renommer sans jamais
+  remplacer, le verrou d'instance pris une fois et rendu, le gestionnaire de Ctrl+C qui ne fait
+  que lever le drapeau ; dans `capri-setup`, une jonction retirée sans toucher à ce qu'elle
+  désigne, la marque retirée en dernier, un dossier qui ne part pas garde sa marque, un programme
+  en cours d'utilisation qui fait attendre puis refuser, un refus passager retenté, le déroulé
+  complet par les vrais exécutants de Windows (installer, réparer, désinstaller), le vrai
+  programme de bout en bout, un second installeur refusé pendant que le premier attend, et le
+  manifeste `asInvoker` présent dans le programme et dans son programme d'essais ; et, dans les
+  étapes de la CI, aucun des trois programmes n'importe le runtime C de Visual C++, et le
+  `capri-setup.exe` optimisé porte son manifeste. Tailles affichées par la CI (version optimisée,
+  Windows) : `capri.exe` 13 717 504 octets, `capri-hook.exe` 569 344, `capri-setup.exe` 1 325 056.
+  Au premier passage (`4fcba71`), tout le code Windows de l'installeur a passé sauf un essai ;
+  **trois défauts d'essais ont été corrigés en route, aucun dans l'installeur** : sous Windows,
+  l'essai « un dossier qui ne part pas garde sa marque » ouvrait le dossier sans aucun partage, ce
+  qui empêchait même de le lire (il partage maintenant la lecture et l'écriture, pas la
+  suppression) ; hors de Windows, le verrou d'instance de repli (un fichier verrouillé) était
+  lâché sans être rendu, et un programme lancé au même instant par un autre fil en gardait une
+  copie jusqu'à son `exec` (rendu explicitement par `File::unlock` ; mesuré sur un Mac : 11 échecs
+  sur 60 passages sans la correction, aucun sur 60 avec) ; les essais écrivaient leurs réponses
+  sur l'entrée d'un installeur refusé d'emblée, déjà sorti (« tube rompu », vu sur Ubuntu :
+  l'écriture n'est plus exigée). **Jamais exécuté sur un vrai PC** ; `ERROR_ACCESS_DENIED` au
+  verrou (un installeur lancé élevé) n'a pas d'essai.
 - `capri-platform` : la fenêtre et son `unsafe`.
   L'API publique est dans `lib.rs` (le type `Overlay` et ses événements), avec une
   implémentation par plateforme : `macos.rs` (un `NSPanel` non activant, sans fenêtre winit :
@@ -1117,7 +1139,8 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   supposé : `ShellLink` depuis un thread où COM est d'un autre modèle, et qu'un programme qui
   tourne se laisse renommer.
   Et, pour le programme `capri-setup` (écrits le 10 décembre 2026, **compilés par le Clippy
-  croisé, pas encore passés dans la CI**) : `rename_no_replace` (`MoveFileExW` sans drapeau :
+  croisé, puis passés dans la CI le 11 décembre 2026, sur son runner Windows**) :
+  `rename_no_replace` (`MoveFileExW` sans drapeau :
   rien n'est jamais remplacé ; que cela vaille pour un fichier n'est dit qu'en creux par sa page,
   vérifié par l'essai `renaming_never_replaces_anything`) ; `lock_instance` et `InstanceLock` (un
   mutex `Local\<nom>` créé sans propriété ni héritage, `ERROR_ALREADY_EXISTS` vaut « pris », et
@@ -1508,7 +1531,9 @@ du système (pour `capri.exe`, vingt, dont aucune `vcruntime*`, `msvcp*` ni `api
 Pas essayé sur un Windows neuf. La CI y vérifie aussi `capri-setup.exe` (le script prend une
 liste de programmes ; la publication garde les deux de toujours), affiche la taille de chacun en
 octets, et une étape à part vérifie le manifeste `asInvoker` de `target/release/capri-setup.exe` :
-ajoutés le 10 décembre 2026, pas encore passés dans la CI. Un décodeur WebP en Rust pur (la fonction `webp` du crate `image`) a servi
+ajoutés le 10 décembre 2026, passés dans la CI le 11 décembre 2026 (tailles de la version
+optimisée : 13 717 504, 569 344 et 1 325 056 octets). Un décodeur WebP en Rust pur (la fonction
+`webp` du crate `image`) a servi
 quelques heures à l'intro du coucou, puis a été retiré avec elle le 24 novembre 2026 : le crate
 `image` ne décode que du PNG.
 Tout comportement visible (transparence, clics, animation) se vérifie à la main : dire
@@ -1775,9 +1800,9 @@ une fausse commande `security` placée en tête du `PATH`.
   du même nom, voir l'architecture) : la console, les exécutants derrière `Front` et `World`, son
   journal `setup.log`, le gestionnaire de Ctrl+C, et, dans `capri-platform`, ce qu'il demande à
   Windows (voir son état dans l'architecture : écrit le 10 décembre 2026, relu à part puis corrigé
-  le 11 ; son code Windows **compilé par le Clippy croisé, pas encore passé dans la CI** ;
-  **jamais exécuté sur un vrai PC**). Ce que le
-  cœur exige de lui, et comment c'est tenu : renommer **sans jamais remplacer**
+  le 11 ; son code Windows **passé dans la CI le 11 décembre 2026, sur les trois systèmes**,
+  dont son runner Windows, détail dans l'architecture ; **jamais exécuté sur un vrai PC**). Ce
+  que le cœur exige de lui, et comment c'est tenu : renommer **sans jamais remplacer**
   (`capri_platform::setup::rename_no_replace` : `MoveFileExW` sans `MOVEFILE_REPLACE_EXISTING` ;
   jamais `std::fs::rename`) ; retirer un dossier **sans suivre un lien ni une jonction, sa marque en
   dernier** (`capri_setup::tree`, en std sûr : `is_symlink` de std est vrai pour une jonction,
