@@ -1940,6 +1940,61 @@ chaque événement : une console clignote-t-elle ? Lancé par un Claude Code ouv
 il en partage la console ; lancé autrement (une extension d'éditeur, une app), sa documentation ne
 dit pas si la fenêtre est cachée. Il n'a pas été changé.
 
+### L'installeur de Windows (`capri-setup`)
+
+Écrit le 10 décembre 2026 ; relu à part puis corrigé le 11 décembre 2026 (le contrat de `World`
+tenu ; corrigés : un Ctrl+C pendant l'étape du hook qui tuait `capri.exe hook …`, « la marque en
+dernier » qu'aucun essai ne protégeait hors de Windows, les refus passagers de Windows, des lignes
+tapées d'avance, une panique sans trace, un dossier laissé vide sans sa marque) ; la série
+complète passe sur ce Mac ; le code Windows compilé par le Clippy croisé, **pas encore passé dans
+la CI** ; **jamais exécuté sur un vrai PC**. Il n'est pas encore publié (c'est le lot suivant) :
+rien ne le joint à une version.
+
+- **une console en français** : il dit ses étapes, pose ses questions par des choix numérotés
+  (« Installer », « Mettre à jour ou réparer », « Désinstaller », « Quitter », puis « Lancer Capri
+  maintenant ? »), montre ce qu'il a reçu (le compteur n'avance qu'à la fin de chaque fichier, et
+  il le dit) et conclut. Lancé par un double-clic, il attend Entrée avant de laisser sa fenêtre se
+  fermer ;
+- **il exécute, il ne décide rien** : tout ce qui se décide est dans le cœur
+  (`capri_chat::update::setup`) ; il installe dans `%LOCALAPPDATA%\Programs\Capri`, ajoute
+  `Capri` au menu Démarrer, garde Claude Code branché après une mise à jour
+  (`capri.exe hook install --if-plugged`), le débranche avant de désinstaller ;
+- **renommer sans jamais remplacer**, **un seul installeur à la fois** (un mutex nommé du
+  système), **Ctrl+C** qui ne fait que demander l'arrêt (le dossier de préparation est alors
+  retiré), un dossier retiré **sans suivre un lien ni une jonction, sa marque en dernier** ;
+- **son journal** : `%LOCALAPPDATA%\Capri\logs\setup.log`, à côté de `capri.log`, borné, des
+  étapes, des hôtes et des nombres seulement ;
+- **ses répétitions** (version de débogage seulement) : un faux serveur de cette machine
+  (`CAPRI_SETUP_URL`), des dossiers d'essai (`CAPRI_SETUP_PROGRAMS`, `CAPRI_SETUP_START_MENU`) et
+  `CAPRI_CONFIG_DIR`, tous ensemble ; le programme installé n'y est jamais lancé (un programme
+  témoin l'est à sa place). `cargo test -p capri-setup` les fait tourner, sur les trois systèmes ;
+  ailleurs que sous Windows, avec des exécutants de repli qui ne sont pas le produit.
+
+- **un Ctrl+C ne tue pas le hook** : `capri.exe hook …` est lancé sans être attaché à sa console
+  (`CREATE_NO_WINDOW`), pour qu'une désinstallation ne laisse pas Claude Code branché sur un
+  programme retiré ;
+- **un refus passager** de Windows au renommage ou au retrait (un antivirus qui ouvre le
+  programme tout juste téléchargé) est retenté, deux secondes au plus ;
+- **ce qui est tapé d'avance** dans la console (une Entrée pendant un téléchargement) est jeté
+  avant chaque question et avant l'attente de fermeture ; aucune question n'a de réponse par
+  défaut (« Désinstaller » se tape) ;
+- **une panique** : son emplacement et son fil dans `setup.log` (jamais son message), une phrase à
+  l'écran, et l'attente d'Entrée au double-clic ;
+- **« Installer Detection »** : le réglage de Windows qui peut demander une élévation pour un
+  programme d'installation est activé par défaut sur l'édition Famille seulement, et Microsoft ne
+  documente plus à quels programmes il s'applique ; un cas public (un programme Rust 64 bits sans
+  manifeste nommé `…-setup.exe`, refusé par l'erreur 740, réparé par un manifeste `asInvoker` ; la
+  cause « nom du fichier » y est une hypothèse de son auteur) l'a fait trancher : `capri-setup.exe`
+  embarque un manifeste `asInvoker` (`crates/capri-setup/build.rs`, par l'éditeur de liens, sans
+  changer son nom). Sans lui, un administrateur aurait tout lancé élevé, Capri comprise ; un
+  utilisateur ordinaire aurait dû donner les identifiants d'un autre compte, et Capri se serait
+  installée dans les dossiers de ce compte-là. Un essai et une étape de la CI vérifient que le
+  programme construit le porte (pas encore passés). **Reste à voir sur un vrai PC** : que Windows
+  Famille ne demande plus rien.
+
+À regarder sur un vrai PC : tout (la console et ses accents, le double-clic, Ctrl+C pendant une
+question et pendant un téléchargement, le raccourci, une mise à jour pendant que Capri tourne).
+
 ## Publier une version
 
 Une version est un tag `vMAJEUR.MINEUR.CORRECTIF` (chiffres seulement) égal à `version` de
@@ -2061,6 +2116,9 @@ crates/
     windows.rs       tube nommé au nom aléatoire
   capri-hook/      le binaire appelé par les hooks de Claude Code (et qui relit le réglage du
                    miroir)
+  capri-setup/     l'installeur de Windows : une console (front.rs), ses exécutants (world.rs ;
+                   tree.rs, retirer un dossier sans suivre un lien), son journal (journal.rs),
+                   d'où il part (setting.rs) ; le cœur qui décide est dans capri-chat
   capri-app/       l'application : boucle, souris, menus, raccourci, images, bandeau, bulle,
                    voix, écoute, clés, la fenêtre de réglages (settings_view.rs : le modèle, la
                    fenêtre, et ses effets ; settings_look.rs : son portrait et sa couleur ; en
@@ -3465,7 +3523,11 @@ Points à surveiller :
    (dossiers, raccourci, programme en cours d'utilisation ; passé dans la CI Windows), et, le 10
    décembre 2026, son cœur pur : ce qu'il télécharge, l'ordre de l'installation, ses refus, ses
    retours en arrière et ses phrases, écrit et testé sans Windows, relu à part deux fois puis
-   corrigé. **Rien n'installe encore** : le programme lui-même et sa publication restent à écrire.
+   corrigé ; et, le même jour, le programme `capri-setup` lui-même (sa console, ses exécutants,
+   son journal, et ce qu'il demande de plus à Windows), écrit le même jour, relu à part puis
+   corrigé le 11 décembre 2026 ; la série complète passe sur ce Mac ; son code Windows compilé par
+   le Clippy croisé, pas encore passé dans la CI, jamais exécuté sur un vrai PC. Reste sa
+   publication.
    Pas de notarisation tant que l'app emporte ses images : elle les enverrait chez Apple.
 6. Lui donner vie, avant l'installeur (demandé le 23 novembre 2026), en cinq lots : ~~elle
    apparaît et s'efface~~ (écrit et testé sans écran le 23 novembre 2026, images fixes rendues et

@@ -700,7 +700,8 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   ligne arrivée pendant qu'elle parle), et où vivent les réglages (`places` : le dossier de Capri
   et celui de Claude Code, calculés une seule fois pour le hook et pour l'app, l'environnement
   passé par l'appelant ; et le fichier du journal de l'app, `log_file`, à côté de `capri_dir`
-  parce qu'il suit la même règle de `CAPRI_CONFIG_DIR` : le hook ne s'en sert pas ; de même le
+  parce qu'il suit la même règle de `CAPRI_CONFIG_DIR` : le hook ne s'en sert pas ; de même celui
+  de l'installeur de Windows, `setup_log_file` (`<dossier de Capri>/logs/setup.log`) ; de même le
   dossier où elle s'inscrit à l'ouverture de session, `login_agents` : le vrai, ou
   `<CAPRI_CONFIG_DIR>/LaunchAgents` dès que la variable est posée). Les phrases
   que disent à la fois `capri hook` et la fenêtre de réglages
@@ -744,8 +745,8 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   machine à états (`Installation` : la ligne choisie, les étapes, l'app prête, le redémarrage,
   et la ligne du menu qui en découle). L'adresse d'un fichier se calcule par la source
   (`Source::asset_url` : `asset_url` chez GitHub, la même forme sous le faux serveur d'essai).
-  Et **les images**, pour l'installeur de Windows (qui n'existe pas encore : la règle, l'adresse
-  et son cœur, `update::setup`, sont écrits) : `route::IMAGE_HOSTS` (`raw.githubusercontent.com` **seul**, ce que la
+  Et **les images**, pour l'installeur de Windows (`capri-setup`, écrit, jamais exécuté sur un
+  vrai PC) : `route::IMAGE_HOSTS` (`raw.githubusercontent.com` **seul**, ce que la
   documentation de GitHub en dit et ne dit pas est dans la doc de la constante : elle ne dit pas
   s'il redirige), `Route::images()` (`https`, port 443, pas d'identifiants, **zéro redirection** :
   une réponse qui redirige est refusée, jamais suivie) et `Route::images_this_machine(port)`, son
@@ -759,7 +760,7 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   `raw.githubusercontent.com` depuis un essai).
   Et `update::setup` : **le cœur de l'installeur de Windows, tout ce qu'il décide sans rien
   faire** (aucune entrée-sortie, aucun réseau, aucune horloge lue). Le programme de l'installeur
-  (pas encore écrit) branche deux traits et appelle `run(&Context, &mut dyn Front, &mut dyn
+  (`capri-setup`) branche deux traits et appelle `run(&Context, &mut dyn Front, &mut dyn
   World) -> Outcome` : `Front`, la façade (`step`, `note`, `ask` une `Question` à `Choice`,
   `progress` en octets sur un total connu d'avance, `conclude`) ; `World`, les exécutants, un
   ordre par méthode, sans décision (`lock` et `unlock`, le verrou d'instance unique, premier et
@@ -794,8 +795,8 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   mise en place), la conclusion (`Outcome`) et les étapes (`say`) ont leur phrase et leur forme
   pour le journal. **Écrit et testé sans Windows le 10 décembre 2026** (34 essais, de bout en
   bout dans un faux monde en mémoire, dont un où `rename` remplace, pour prouver que les
-  garde-fous du cœur tiennent seuls ; une mutation de chaque garde-fou y a été rejouée) ;
-  **rien n'installe encore**.
+  garde-fous du cœur tiennent seuls ; une mutation de chaque garde-fou y a été rejouée) ; ses
+  exécutants réels sont ceux de `capri-setup` (aucun changement du cœur pour les brancher).
 - `capri-net` : **le seul crate qui parle au réseau** (ureq). Il se connecte et rien d'autre :
   quoi envoyer et comment lire la réponse est décidé par `capri-chat` (`Wire`, `key_header`, qu'il
   pose tels quels). Et `knock` : quelque chose répond-il à une adresse **de cette machine
@@ -869,6 +870,73 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   `capri-ipc`), rien d'autre. À chaque appel, il relit le réglage du miroir dans le dossier de
   Capri (`capri_claude::places`, le même que l'app) ; désactivé ou douteux, il ne lit pas la
   réponse de Claude.
+- `capri-setup` : **l'installeur de Windows**, une bibliothèque mince et son binaire. **Il exécute,
+  il ne décide rien** : le cœur (`capri_chat::update::setup::run`) décide, lui branche derrière
+  ses deux traits `front::Console` (`Front` : une console en français, choix numérotés ; lecture
+  et écriture injectables ; les lignes lues par un fil « capri-saisie », parce que la bibliothèque
+  standard relance `ReadConsoleW` interrompu par un Ctrl+C, lu dans ses sources : une question
+  attend sa ligne **et** le compteur `capri_platform::setup::interruptions`, et un Ctrl+C tapé
+  pendant elle rend « pas de réponse » ; la progression n'avance qu'à la fin de chaque fichier,
+  et le dit) et `world::Executor` (`World` : le disque par std, jamais `std::fs::rename` ni
+  `remove_dir_all` ; le réseau par `capri_net::update` ; le système par `capri_platform::setup` ;
+  `tree::remove_folder` ; `run_program` borné par `RUN_LIMIT`, jamais tué ; ses lignes de journal
+  ne disent qu'un ordre et un code). `journal` : `setup.log` (voir la règle du journal).
+  `setting::resolve` : d'où il part (en vrai : GitHub et les deux dossiers connus de Windows ;
+  ailleurs que sous Windows, il le dit et s'arrête ; en version de débogage, une **répétition**,
+  `CAPRI_SETUP_URL`, `CAPRI_SETUP_PROGRAMS`, `CAPRI_SETUP_START_MENU` et `CAPRI_CONFIG_DIR`
+  ensemble ou refusée, plus `CAPRI_SETUP_WITNESS` et `CAPRI_SETUP_CATALOG`, facultatifs ; son
+  verrou porte un nom tiré de `CAPRI_CONFIG_DIR`). `witness` : le programme témoin
+  (`capri-setup temoin <fichier> …`, version de débogage seulement), lancé à la place du
+  programme installé pendant une répétition : **aucun essai ne lance une vraie Capri**. Lancé
+  par un double-clic (`capri_platform::console::is_alone`), il attend Entrée avant de laisser sa
+  fenêtre se fermer. **Aucun `unsafe`** (`#![forbid(unsafe_code)]`). Ailleurs que sous Windows,
+  `world::elsewhere`, des exécutants de repli en std sûr (verrou par `File::try_lock` dans le
+  dossier d'essai, renommage regardé puis fait, raccourci en fichier texte) font tourner ses
+  essais : **pas le produit**. Ses essais (`tests/deroule.rs`, dans ce processus par les vrais
+  exécutants ; `tests/programme.rs`, le vrai binaire, entrée par un tube) tournent contre un faux
+  serveur `127.0.0.1` qui compte ce qu'on lui demande, vers des dossiers temporaires : installer,
+  relancer (intacte, rien retéléchargé, le hook suit), réparer en ne retéléchargeant que l'image
+  abîmée, désinstaller sans réseau, un fichier abîmé, une redirection d'image refusée et sa cible
+  jamais jointe, un dossier `Capri` étranger jamais touché, l'arrêt demandé pendant un
+  téléchargement, une version d'un autre bundle, un second installeur refusé pendant que le
+  premier attend à sa question, une répétition à moitié posée ; sous Windows seulement, un
+  programme en cours d'utilisation (attente puis refus), une jonction et un fichier tenu ouvert
+  (`tree`), un refus passager retenté, le manifeste. En version de débogage seulement (le témoin
+  n'existe que là). Ses lieux d'essai (le fichier de verrou de repli compris, rangé sous
+  `CAPRI_CONFIG_DIR`) partent avec l'essai. Ajoutés après une relecture à part, le 11 décembre
+  2026 : **`run_program` lance le hook avec `CREATE_NO_WINDOW`** (pas attaché à la console de
+  l'installeur : d'après « CTRL+C and CTRL+BREAK Signals », un Ctrl+C va à tous les processus de
+  la console, et `capri.exe` n'a pas de gestionnaire ; tué, il laissait en désinstallation
+  `settings.json` branché sur un programme retiré) ; **les refus passagers de Windows**
+  (`ERROR_ACCESS_DENIED`, `ERROR_SHARING_VIOLATION`) au renommage et au retrait, retentés
+  (`RETRIES`, `RETRY_EVERY` : deux secondes en tout), une ligne au journal quand il a fallu s'y
+  reprendre ; **ce qui est tapé d'avance** dans une vraie console (`IsTerminal`, jamais par un
+  tube) jeté avant chaque question et avant l'attente de fermeture, et **aucune réponse par
+  défaut** (une ligne vide repose la question : « Désinstaller » se tape) ; **une panique** :
+  `journal::watch_panics` (son emplacement et son fil, jamais son message, sans jamais attendre le
+  verrou du journal, seulement s'il est déjà ouvert), une phrase à l'écran (`catch_unwind` dans
+  `main`), l'attente d'Entrée au double-clic ; **une variable de répétition posée, même vide**,
+  en fait une répétition (refusée si elle est vide), jamais le vrai. **« Installer Detection »**
+  (tranché par le coordinateur du lot le 11 décembre 2026) : d'après « UAC settings and
+  configuration », le réglage « Detect application installations and prompt for elevation » est
+  activé par défaut sur l'édition Famille seulement, et Microsoft ne documente plus à quels
+  programmes il s'applique ; un cas rapporté (openai/codex, rapport 24050 : un programme Rust 64
+  bits sans manifeste nommé `…-setup.exe`, refusé par l'erreur 740, réparé par un manifeste
+  `asInvoker` ; la cause « nom du fichier » y est une hypothèse de son auteur). Sans manifeste,
+  un administrateur aurait tout lancé élevé, Capri comprise ; un utilisateur ordinaire aurait dû
+  donner les identifiants d'un autre compte, et l'installation serait allée dans ses dossiers.
+  D'où `build.rs` : sous Windows avec l'éditeur de liens de Microsoft seulement,
+  `cargo::rustc-link-arg=/MANIFEST:EMBED` et `/MANIFESTUAC:level='asInvoker'` (pages `/MANIFEST`
+  et `/MANIFESTUAC` de Microsoft ; comme `compiler/rustc/build.rs`) ; `rustc-link-arg` et non
+  `-bins`, pour que ses programmes d'essais, « setup » dans leur nom eux aussi, le portent. Le nom
+  ne change pas. Un essai (Windows) et une étape de `ci.yml` vérifient que le programme construit
+  le porte ; **reste à voir sur un vrai PC** : que Windows Famille ne demande plus rien. **État** :
+  écrit le 10 décembre 2026 ; relu à part puis corrigé le 11 décembre 2026 (le contrat de
+  `World` tenu ; corrigés : un Ctrl+C pendant l'étape du hook qui tuait `capri.exe hook …`, « la
+  marque en dernier » qu'aucun essai ne protégeait hors de Windows, les refus passagers de
+  Windows, des lignes tapées d'avance, une panique sans trace, un dossier laissé vide sans sa
+  marque) ; la série complète passe sur ce Mac ; le code Windows compilé par le Clippy croisé,
+  **pas encore passé dans la CI** ; **jamais exécuté sur un vrai PC**.
 - `capri-platform` : la fenêtre et son `unsafe`.
   L'API publique est dans `lib.rs` (le type `Overlay` et ses événements), avec une
   implémentation par plateforme : `macos.rs` (un `NSPanel` non activant, sans fenêtre winit :
@@ -1048,6 +1116,18 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   essais, dont les huit qui touchent au système). **Jamais exécuté sur un vrai PC.** Reste
   supposé : `ShellLink` depuis un thread où COM est d'un autre modèle, et qu'un programme qui
   tourne se laisse renommer.
+  Et, pour le programme `capri-setup` (écrits le 10 décembre 2026, **compilés par le Clippy
+  croisé, pas encore passés dans la CI**) : `rename_no_replace` (`MoveFileExW` sans drapeau :
+  rien n'est jamais remplacé ; que cela vaille pour un fichier n'est dit qu'en creux par sa page,
+  vérifié par l'essai `renaming_never_replaces_anything`) ; `lock_instance` et `InstanceLock` (un
+  mutex `Local\<nom>` créé sans propriété ni héritage, `ERROR_ALREADY_EXISTS` vaut « pris », et
+  `ERROR_ACCESS_DENIED` aussi (le nom tenu par un installeur lancé élevé) ; la
+  page de `CreateMutexW` prévient qu'un autre programme de la session peut prendre le nom avant
+  nous : l'installeur refuse alors sans rien toucher) ; `watch_interrupts`, `interrupted`,
+  `interruptions` (le gestionnaire, `on_control`, ne touche qu'à deux atomiques et rend `TRUE`
+  pour Ctrl+C et Ctrl+Pause seulement ; l'essai l'appelle directement, jamais
+  `GenerateConsoleCtrlEvent`) ; et `console::is_alone` (`GetConsoleProcessList`, sans rien
+  changer). Ailleurs : `SetupError::Unavailable`, `None` pour `is_alone`.
 - `capri-app` : assemble le tout. Pas d'appel système direct ici (sauf menus via `tray-icon`).
   La fenêtre passe toujours par `capri_platform::Overlay`, jamais par `winit::window::Window`.
   Les clés passent par `keys` (le trait `KeyStore` : le trousseau du système, ou un trousseau en
@@ -1425,7 +1505,10 @@ documentation). La CI et la publication vérifient les deux `.exe` sur leur runn
 d'après leur README) refuse toute DLL `vcruntime*` ou `msvcp*`. Écrit le 9 décembre 2026, et
 passé dans la CI le même jour, sur son runner Windows : les deux `.exe` n'importent que des DLL
 du système (pour `capri.exe`, vingt, dont aucune `vcruntime*`, `msvcp*` ni `api-ms-win-crt-*`).
-Pas essayé sur un Windows neuf. Un décodeur WebP en Rust pur (la fonction `webp` du crate `image`) a servi
+Pas essayé sur un Windows neuf. La CI y vérifie aussi `capri-setup.exe` (le script prend une
+liste de programmes ; la publication garde les deux de toujours), affiche la taille de chacun en
+octets, et une étape à part vérifie le manifeste `asInvoker` de `target/release/capri-setup.exe` :
+ajoutés le 10 décembre 2026, pas encore passés dans la CI. Un décodeur WebP en Rust pur (la fonction `webp` du crate `image`) a servi
 quelques heures à l'intro du coucou, puis a été retiré avec elle le 24 novembre 2026 : le crate
 `image` ne décode que du PNG.
 Tout comportement visible (transparence, clics, animation) se vérifie à la main : dire
@@ -1616,7 +1699,7 @@ une fausse commande `security` placée en tête du `PATH`.
      Windows et Linux, une version qui change ce que contient l'app, avec alors, sur macOS
      seulement, le seul renvoi permis à une commande, `tools/install-macos.sh`, puisque l'app ne
      sait pas faire cette installation-là ; sous Windows et Linux, aucun outil n'est nommé, ni
-     l'installeur de Windows qui n'existe pas encore : « il faudra me réinstaller »,
+     l'installeur de Windows, pas encore publié : « il faudra me réinstaller »,
      `Refusal::say_on`). Puis « Redémarrer pour passer à la … », le second geste.
   2. **Ce qui part** : les trois fichiers de la version (`capri`, `capri-hook`, `Info.plist` de
      la cible `macos-arm64`, exactement ceux-là), chacun par un `GET` à l'adresse que calcule
@@ -1681,29 +1764,36 @@ une fausse commande `security` placée en tête du `PATH`.
   appellerait `capri-hook` ne le trouverait pas.
 - **Installer Capri sous Windows : seulement quand on lance l'installeur et qu'on choisit
   « Installer » ou « Mettre à jour ou réparer ».** Décidé par l'utilisateur le 9 décembre 2026.
-  **Écrit aujourd'hui** : la règle des hôtes des images (`Route::images`, `IMAGE_HOSTS`), l'adresse
-  d'une image (`capri_chat::update::image_url`) et leurs essais, y compris le téléchargement d'une
-  image par `capri_net::update::download` contre un faux serveur de cette machine ; et **le cœur
-  de l'installeur** (`capri_core::setup`, `capri_chat::update::setup`) : le plan, le déroulé
+  **Écrit** : la règle des hôtes des images (`Route::images`, `IMAGE_HOSTS`), l'adresse d'une
+  image (`capri_chat::update::image_url`) et leurs essais, y compris le téléchargement d'une image
+  par `capri_net::update::download` contre un faux serveur de cette machine ; **le cœur de
+  l'installeur** (`capri_core::setup`, `capri_chat::update::setup`) : le plan, le déroulé
   (installer, mettre à jour ou réparer, désinstaller, quitter), le verrou d'instance unique, le
-  dossier de préparation et sa marque,
-  les restes, l'ordre des renommages et leurs retours en arrière, l'attente d'une Capri qui
-  tourne, l'arrêt demandé, les phrases et les lignes du journal ; **écrit et testé sans Windows
-  le 10 décembre 2026 ; rien n'installe encore**. **Pas encore écrit** : le programme
-  `capri-setup` lui-même (la console, et les exécutants derrière les traits `Front` et `World`),
-  son journal `setup.log`, le gestionnaire de Ctrl+C. **Ce que ce programme devra fournir, et
-  essayer sur le Windows de la CI** (le cœur s'y fie ; ses essais ne le vérifient que dans un
-  faux monde) : renommer **sans jamais remplacer** (`MoveFileExW` sans
-  `MOVEFILE_REPLACE_EXISTING`, jamais `std::fs::rename`, qui remplace un fichier) ; retirer un
-  dossier **sans suivre un lien ni une jonction, sa marque en dernier** (`std::fs::remove_dir_all`
-  ne garantit pas l'ordre) ; le **verrou d'instance unique**, libéré par le système si le
-  processus meurt, rien d'écrit au journal avant de le tenir, et **qui ne dépend d'aucun dossier
-  que l'installeur crée ou peut trouver absent** (pas le dossier des programmes, absent sur un PC
-  neuf : le verrou y échouerait et l'installeur refuserait toujours ; sous Windows, un objet
-  nommé du système, un mutex `Local\capri-setup-instance` ; pour l'essayer ailleurs, un fichier
-  verrouillé dans un dossier qui existe toujours) ;
-  un **gestionnaire d'arrêt qui ne quitte jamais lui-même** (il lève le drapeau lu par
-  `World::stop_requested`) ; `run_program` borné. Ce qui suit dit ce qu'il devra respecter.
+  dossier de préparation et sa marque, les restes, l'ordre des renommages et leurs retours en
+  arrière, l'attente d'une Capri qui tourne, l'arrêt demandé, les phrases et les lignes du journal
+  (écrit et testé sans Windows le 10 décembre 2026) ; et **le programme `capri-setup`** (le crate
+  du même nom, voir l'architecture) : la console, les exécutants derrière `Front` et `World`, son
+  journal `setup.log`, le gestionnaire de Ctrl+C, et, dans `capri-platform`, ce qu'il demande à
+  Windows (voir son état dans l'architecture : écrit le 10 décembre 2026, relu à part puis corrigé
+  le 11 ; son code Windows **compilé par le Clippy croisé, pas encore passé dans la CI** ;
+  **jamais exécuté sur un vrai PC**). Ce que le
+  cœur exige de lui, et comment c'est tenu : renommer **sans jamais remplacer**
+  (`capri_platform::setup::rename_no_replace` : `MoveFileExW` sans `MOVEFILE_REPLACE_EXISTING` ;
+  jamais `std::fs::rename`) ; retirer un dossier **sans suivre un lien ni une jonction, sa marque en
+  dernier** (`capri_setup::tree`, en std sûr : `is_symlink` de std est vrai pour une jonction,
+  lu dans ses sources ; limite : une course entre le regard et la descente ; le dossier vidé qui
+  ne part pas, sa marque est récrite telle quelle, lue avant d'être retirée, sinon une ligne au
+  journal : il reste reconnu comme le nôtre) ; le **verrou
+  d'instance unique** (`capri_platform::setup::lock_instance` : un mutex `Local\capri-setup-instance`
+  dont seule l'existence compte, détruit avec son dernier descripteur, mort du processus comprise ;
+  il ne dépend d'aucun dossier ; rien au journal avant de le tenir, le fichier ne s'ouvrant qu'à
+  la première ligne) ; un **gestionnaire d'arrêt qui ne quitte jamais lui-même**
+  (`watch_interrupts` : Ctrl+C et Ctrl+Pause lèvent `interrupted`, lu par
+  `World::stop_requested` et passé au téléchargement) ; `run_program` borné (`RUN_LIMIT`,
+  30 s), **jamais tué**, et lancé sans être attaché à la console de l'installeur
+  (`CREATE_NO_WINDOW` : un Ctrl+C ne le tue pas) ; un manifeste `asInvoker` embarqué (contre
+  « Installer Detection », voir l'architecture). **Reste à faire** : sa publication (le lot suivant), et le vrai PC. Ce
+  qui suit dit ce qu'il respecte.
   Rien en arrière-plan, aucune vérification programmée, rien de réseau pour « Désinstaller ».
   1. **Ce qui part** : un `GET` de `latest.json` (`manifest_url`, `Route::github`, inchangé) ;
      les deux fichiers de la cible `windows-x86_64`, exactement `capri.exe` et `capri-hook.exe`,
@@ -1723,21 +1813,25 @@ une fausse commande `security` placée en tête du `PATH`.
   3. **Bornes** : manifeste 64 Kio ; chaque fichier **exactement** à la taille du manifeste ou de
      la liste et à son empreinte SHA-256, sinon il est retiré ; temps : connexion 10 s, silence
      30 s, échange de 15 minutes pour un programme (`DownloadLimits::default`) et de 2 minutes
-     pour une image (`DownloadLimits::image`) ; l'arrêt par Ctrl+C viendra avec l'installeur.
-  4. **À venir avec l'installeur** : son journal, `%LOCALAPPDATA%\Capri\logs\setup.log`, seconde
-     exception à « seule l'app à fenêtre écrit un fichier » : borné comme celui de l'app, que des
-     étapes, des hôtes et des nombres, jamais une adresse signée ; et le `settings.json` de
-     Claude Code touché seulement par `capri hook install --if-plugged` (mise à jour) et
-     `capri hook uninstall` (désinstallation) de l'installation, jamais autrement. Le cœur
-     ordonne déjà exactement ces deux-là (`HOOK_FOLLOW`, `HOOK_UNINSTALL`, par
-     `World::run_program`) et écrit les lignes du journal (`for_log` : des étapes, des hôtes, des
-     chemins relatifs à l'installation et des nombres ; un essai vérifie qu'aucun chemin de
-     l'utilisateur n'y paraît) ; le fichier du journal et l'exécution du hook ne sont pas écrits :
-     ils seront relus contre cette règle au lot qui les écrira.
+     pour une image (`DownloadLimits::image`) ; Ctrl+C arrête le téléchargement (le drapeau
+     `cancel`) et le cœur retire le dossier de préparation.
+  4. **Son journal**, `%LOCALAPPDATA%\Capri\logs\setup.log`
+     (`capri_claude::places::setup_log_file`), seconde exception à « seule l'app à fenêtre écrit
+     un fichier » (voir la règle du journal) : les lignes que le cœur donne (`for_log` : des
+     étapes, des hôtes, des chemins relatifs à l'installation et des nombres) et celles de
+     l'exécutant (un ordre et un code d'erreur du système, jamais un chemin), jamais une adresse.
+     Le `settings.json` de Claude Code n'est touché que par `capri hook install --if-plugged`
+     (mise à jour) et `capri hook uninstall` (désinstallation) de l'installation, lancés par
+     `World::run_program` ; jamais autrement.
   5. **Les essais ne contactent jamais GitHub ni `raw.githubusercontent.com`** : seulement un faux
-     serveur `127.0.0.1` (`Route::images_this_machine`, `Source::image_url`). En version de
-     débogage seulement, l'installeur aura une adresse d'essai de cette machine ; une autre est
-     refusée, jamais remplacée par GitHub.
+     serveur `127.0.0.1`. En version de débogage seulement, une **répétition** pose ensemble
+     `CAPRI_SETUP_URL` (un faux serveur de cette machine ; une autre adresse est refusée, jamais
+     remplacée par GitHub), `CAPRI_SETUP_PROGRAMS`, `CAPRI_SETUP_START_MENU` et
+     `CAPRI_CONFIG_DIR` ; à moitié posée, elle est refusée, et une variable posée vide la fait
+     reconnaître et refuser (jamais le vrai) ; `CAPRI_CONFIG_DIR` seule refuse aussi
+     (jamais GitHub depuis un essai). Pendant une répétition, le programme installé n'est **jamais
+     lancé** : le témoin (`CAPRI_SETUP_WITNESS`, `capri-setup temoin`) l'est à sa place, ou rien.
+     **Aucun essai ne lance une vraie Capri** ni ne touche au vrai `~/.claude/settings.json`.
   6. **Publication** (décidé le 9 décembre 2026) : l'installeur sera joint à la version publiée
      sur GitHub, **hors de `latest.json`**, de sorte qu'aucune app installée n'en soit gênée. Ce
      sera fait au lot de publication ; **d'ici là, la règle du workflow de publication (« ne joint
@@ -2084,7 +2178,14 @@ une fausse commande `security` placée en tête du `PATH`.
   (`capri update finish`, `journal::start_finisher`), qui n'est pas une commande de terminal (l'app
   le lance, sur un geste), et n'ouvre le fichier qu'une fois l'ancienne Capri sortie ; refusé ou
   renonçant avant, il n'écrit rien (l'essai `journal_des_commandes` le lance hors d'une mise à
-  jour). Où : `~/Library/Logs/Capri/capri.log` sur macOS,
+  jour). **Une seconde exception, l'installeur de Windows** (`capri-setup`, `capri_setup::journal`) :
+  `setup.log`, à côté de `capri.log` (`capri_claude::places::setup_log_file`, la même règle de
+  `CAPRI_CONFIG_DIR`), avec les mêmes garanties (borné à deux fichiers, `setup.log` et
+  `setup.old.log` ; réservé à l'utilisateur ; jamais à travers un lien ; jamais une panne ; une
+  ligne d'un seul `write`) ; il ne s'ouvre qu'à la première ligne, que le cœur ne donne qu'une fois
+  le verrou d'instance tenu ; il n'écrit que les lignes du cœur et de son exécutant (des étapes,
+  des hôtes, des chemins relatifs à l'installation, des nombres, des codes d'erreur), chacune
+  précédée de l'heure en temps universel (calculée sans dépendance). Où : `~/Library/Logs/Capri/capri.log` sur macOS,
   `<dossier de Capri>/logs/capri.log` ailleurs, et `<CAPRI_CONFIG_DIR>/logs/capri.log` dès que
   `CAPRI_CONFIG_DIR` est posée, sur tous les systèmes (`capri_claude::places::log_file`) : les
   essais et les répétitions posent `CAPRI_CONFIG_DIR` et n'écrivent **jamais** dans le vrai

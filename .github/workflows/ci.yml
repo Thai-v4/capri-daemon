@@ -31,13 +31,24 @@ jobs:
         run: cargo test --workspace --no-fail-fast
       - name: Build release
         if: matrix.os != 'ubuntu-latest'
-        run: cargo build --release -p capri-app -p capri-hook
-      # Le runtime C de Visual C++ lié dans les deux programmes (.cargo/config.toml) : un Windows
-      # neuf n'a pas VCRUNTIME140.dll. DUMPBIN, des outils MSVC du runner, le vérifie.
+        run: cargo build --release -p capri-app -p capri-hook -p capri-setup
+      # Le runtime C de Visual C++ lié dans les programmes (.cargo/config.toml) : un Windows neuf
+      # n'a pas VCRUNTIME140.dll. DUMPBIN, des outils MSVC du runner, le vérifie, et la taille de
+      # chacun s'affiche. L'installeur aussi, qui n'est pas téléversé (sa publication est un autre
+      # lot).
       - name: Runtime C lié (Windows)
         if: matrix.os == 'windows-latest'
         shell: pwsh
-        run: pwsh -NoProfile -ExecutionPolicy Bypass -File tools/windows/no-vcruntime.ps1 target/release
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File tools/windows/no-vcruntime.ps1 target/release 'capri.exe,capri-hook.exe,capri-setup.exe'
+      # Le manifeste asInvoker de l'installeur (crates/capri-setup/build.rs), contre « Installer
+      # Detection » : sur celui qui sera publié, le manifeste se lit en texte dans le programme.
+      - name: Manifeste de l'installeur (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $text = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes('target/release/capri-setup.exe'))
+          if (-not ($text.Contains('requestedExecutionLevel') -and $text.Contains('asInvoker'))) { throw "capri-setup.exe n'a pas de manifeste asInvoker" }
+          'capri-setup.exe porte un manifeste asInvoker'
       # Les deux binaires seulement, qui ne contiennent aucune image. Jamais Capri.app ni assets/ :
       # les images ne se distribuent pas (voir CREDITS.md et tools/bundle-macos.sh).
       - uses: actions/upload-artifact@v7

@@ -1,9 +1,13 @@
-# Vérifie que capri.exe et capri-hook.exe ne dépendent pas du runtime C de Visual C++
-# (VCRUNTIME140.dll, MSVCP140.dll…), absent d'un Windows neuf : il y est lié par
-# `.cargo/config.toml` (`+crt-static`). Lancé par la CI et la publication, sur leur runner
-# Windows, après `cargo build --release`.
+# Vérifie que capri.exe et capri-hook.exe (et, si on les nomme, d'autres programmes : la CI y
+# ajoute capri-setup.exe) ne dépendent pas du runtime C de Visual C++ (VCRUNTIME140.dll,
+# MSVCP140.dll…), absent d'un Windows neuf : il y est lié par `.cargo/config.toml`
+# (`+crt-static`). Lancé par la CI et la publication, sur leur runner Windows, après
+# `cargo build --release`.
 #
-#   pwsh -NoProfile -File tools/windows/no-vcruntime.ps1 <dossier des deux programmes>
+#   pwsh -NoProfile -File tools/windows/no-vcruntime.ps1 <dossier des programmes> [noms séparés par des virgules]
+#
+# Il affiche aussi la taille de chacun, en octets. Sans liste : capri.exe et capri-hook.exe. (Avec -File, chaque argument arrive en texte : la
+# liste est un seul texte, coupé aux virgules.)
 #
 # L'outil : DUMPBIN /DEPENDENTS (« Dumps the names of the DLLs from which the image imports
 # functions », documentation de Microsoft), qui vient des outils MSVC de Visual Studio. Ses
@@ -13,7 +17,10 @@
 # Microsoft.VisualStudio.Component.VC.Tools.x86.x64, et VSWhere (leur README).
 # Rien n'est téléchargé ; seuls les noms des DLL importées sont affichés.
 
-param([Parameter(Mandatory = $true)][string]$Folder)
+param(
+    [Parameter(Mandatory = $true)][string]$Folder,
+    [string]$Programs = 'capri.exe,capri-hook.exe'
+)
 
 $ErrorActionPreference = 'Stop'
 
@@ -28,9 +35,13 @@ $dumpbin = Join-Path $vs "VC\Tools\MSVC\$tools\bin\Hostx64\x64\dumpbin.exe"
 if (-not (Test-Path $dumpbin)) { throw "dumpbin introuvable : $dumpbin" }
 
 $failed = $false
-foreach ($program in 'capri.exe', 'capri-hook.exe') {
+$names = @($Programs -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+if ($names.Count -eq 0) { throw 'aucun programme à vérifier' }
+foreach ($program in $names) {
     $path = Join-Path $Folder $program
     if (-not (Test-Path $path)) { throw "$path absent" }
+    # sa taille, pour savoir ce que pèse chaque programme (ce que le Mac ne dit pas)
+    "${program} : $((Get-Item $path).Length) octets"
     $dependents = & $dumpbin /NOLOGO /DEPENDENTS $path
     if ($LASTEXITCODE -ne 0) { throw "dumpbin a échoué sur $program" }
     # les lignes qui nomment une DLL, sans le reste de la sortie
@@ -44,4 +55,4 @@ foreach ($program in 'capri.exe', 'capri-hook.exe') {
     }
 }
 if ($failed) { exit 1 }
-"aucun des deux ne dépend du runtime C de Visual C++"
+"aucun ne dépend du runtime C de Visual C++ : $($names -join ', ')"

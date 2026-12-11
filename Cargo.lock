@@ -461,6 +461,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "capri-setup"
+version = "0.3.0"
+dependencies = [
+ "capri-chat",
+ "capri-claude",
+ "capri-core",
+ "capri-net",
+ "capri-platform",
+]
+
+[[package]]
 name = "cc"
 version = "1.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

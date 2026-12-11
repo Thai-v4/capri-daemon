@@ -1,0 +1,20 @@
+[package]
+name = "capri-setup"
+description = "L'installeur de Capri pour Windows : une console en français, qui exécute ce que décide le cœur de l'installeur (capri_chat::update::setup)."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# Aucune décision ici, aucun appel système direct : le cœur décide (capri-chat), le réseau passe
+# par capri-net, le système par capri-platform. Aucun crate de plus.
+[dependencies]
+capri-chat = { path = "../capri-chat" }
+capri-claude = { path = "../capri-claude" }
+capri-core = { path = "../capri-core" }
+capri-net = { path = "../capri-net" }
+capri-platform = { path = "../capri-platform" }
+
+[lints]
+workspace = true
