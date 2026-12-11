@@ -1,12 +1,76 @@
 # Capri
 
-Capri, la construct de *Cyberpunk: Edgerunners* saison 2, vit sur ton bureau. Écrite en Rust,
-100 % native, pour **macOS** et **Windows**.
+> **Capri est une compagne de bureau** : un petit personnage animé qui flotte sur ton écran, s'assoit
+> sur le bord de tes fenêtres, vit sa vie, et réagit à ce que fait [Claude Code](https://code.claude.com)
+> pendant que tu travailles. Elle s'inspire de Capri, la construct de *Cyberpunk: Edgerunners*
+> saison 2. **Projet de fan, non officiel et non commercial** : voir [Crédits et droits](#crédits-et-droits).
 
-> Projet de fan non commercial. Voir [CREDITS.md](CREDITS.md) pour le personnage et les images.
+## À quoi ça sert
 
-Sur un PC Windows et sans rien compiler : [Installer sous Windows](#installer-sous-windows)
-(l'installeur n'est pas encore publié).
+Capri ne fait pas ton travail à ta place : elle le rend plus vivant, et un peu plus lisible.
+
+- **Elle te tient compagnie.** Elle flotte sur ton bureau, tu peux l'attraper, la lancer ou la
+  caresser ; elle s'assoit sur tes fenêtres, s'allonge, s'endort, se téléporte dans un glitch, et
+  ne prend jamais le focus de l'app dans laquelle tu travailles.
+- **Elle te dit ce que fait Claude Code.** Quand une session Claude Code travaille, un petit bandeau
+  apparaît au-dessus d'elle (« Claude lit main.rs », « Claude a fini »), passe au rouge quand
+  Claude attend quelque chose de toi, et elle vient près de ton curseur quand une question reste
+  sans réponse. Tu peux ainsi laisser Claude travailler dans une autre fenêtre, sans la quitter
+  des yeux.
+- **Tu peux lui parler** (macOS) : au clavier ou au micro, avec le modèle de ton choix (en local
+  avec Ollama ou LM Studio, ou chez un fournisseur avec ta propre clé d'API), et elle peut te
+  répondre à voix haute.
+- **Elle respecte ta vie privée.** Aucune télémétrie. Rien ne part sur le réseau sans geste de ta
+  part, à une seule exception : elle regarde une fois par jour s'il existe une nouvelle version
+  (case décochable). Le bandeau ne montre jamais le texte de tes prompts, de tes fichiers ni la
+  sortie de tes commandes.
+
+Elle est écrite en Rust, 100 % native, pour **macOS** (cible principale, Apple Silicon) et
+**Windows**. Sous Windows, ce qui marche aujourd'hui est détaillé dans
+[Installer sous Windows](#installer-sous-windows) : elle y a surtout été testée dans la CI, jamais
+sur un vrai PC.
+
+## L'installer
+
+Les images de Capri ne sont pas à ce projet et **ne sont pas dans le dépôt** : chacun les
+télécharge pour soi, depuis leurs dépôts d'origine, avec une vérification de leur empreinte
+(voir [Crédits et droits](#crédits-et-droits)).
+
+**Windows** : télécharge `capri-setup-windows-x86_64.exe` sur la
+[page des versions](https://github.com/Thai-v4/capri-daemon/releases/latest) et lance-le. Il
+installe Capri pour toi seul, sans droits d'administrateur, télécharge les images, et ajoute
+« Capri » au menu Démarrer. Le même installeur sert à la mettre à jour, la réparer ou la
+désinstaller. Les programmes ne sont pas signés : Windows affichera sans doute un avertissement
+(SmartScreen). Lis d'abord [Installer sous Windows](#installer-sous-windows), qui dit ce qu'on
+attend de toi et ce qui n'a pas encore été vu sur un vrai PC.
+
+**macOS** : il n'y a pas d'app toute faite à télécharger (elle contiendrait les images, qui ne se
+distribuent pas) ; tu la fabriques sur ta machine, avec [Rust](https://rustup.rs) :
+
+```bash
+xcode-select --install          # si ce n'est pas déjà fait
+./tools/fetch-assets.sh         # télécharge et vérifie les images
+./tools/install-macos.sh        # fabrique, signe et installe /Applications/Capri.app
+open /Applications/Capri.app
+```
+
+Le détail (signature, micro, ouverture de session) est dans
+[Installer et lancer](#installer-et-lancer).
+
+**La mettre à jour.** Capri regarde d'elle-même, une fois par jour, s'il existe une version plus
+récente, et te le dit ; elle n'installe jamais rien sans que tu le demandes
+([Savoir qu'une version existe](#savoir-quune-version-existe)). Sur macOS, la ligne « Installer la
+version … » de son menu la met à jour, puis « Redémarrer pour passer à la … » ; quand une version
+change ce que contient l'app, il faut relancer `./tools/install-macos.sh`
+([Installer une version, sur un geste](#installer-une-version-sur-un-geste)). Sous Windows, relance
+l'installeur.
+
+**La brancher à Claude Code**, pour le bandeau : « Brancher Claude Code » dans son menu, ou
+`./target/release/capri hook install` depuis un terminal ([Jalon 2](#jalon-2--elle-te-dit-ce-que-fait-claude-code)).
+
+La suite de ce document est la documentation détaillée, jalon par jalon : ce qu'elle fait, comment
+elle est construite, ce qui a été vérifié et ce qui ne l'a pas été, et comment développer et publier
+une version.
 
 ## Jalon 1 : ce qu'elle fait
 
@@ -1784,8 +1848,8 @@ passerait pas ses lieux d'essai, et pourrait réveiller ta Capri, du même ident
 Cette page est pour toi si tu veux essayer Capri sur un PC Windows sans rien compiler. Les
 développeurs trouveront la voie par le code plus bas, dans « Installer et lancer ».
 
-**Où on en est, honnêtement.** L'installeur (`capri-setup`) n'est pas encore publié : il sera joint
-à la prochaine version, sur la page des versions. Et il n'a jamais tourné sur un vrai PC : il a
+**Où on en est, honnêtement.** L'installeur (`capri-setup`) est joint aux versions publiées, sur la
+page des versions (depuis la 0.3.1). Il n'a jamais tourné sur un vrai PC : il a
 seulement passé ses essais sur le Windows de la CI de GitHub, qui est un Windows Server, pas un
 Windows de tous les jours. Capri elle-même n'y a jamais été lancée non plus. Tu serais l'une des
 premières personnes à l'essayer : ce qui suit dit ce qu'on attend, et ce qu'on aimerait que tu
@@ -3706,6 +3770,51 @@ Points à surveiller :
    le 7 : assise, validé ; allongée, rien de rapporté). ~~Publier la 0.3.0~~ : publiée le 7
    décembre 2026 (voir « Publier une version »).
 
+## Crédits et droits
+
+**Capri est un projet de fan, non officiel et non commercial, créé par Thai_v4.** Il n'a aucune
+affiliation avec les ayants droit du personnage.
+
+### Le personnage
+
+**Capri** (*Project Capricorn*) est un personnage de *Cyberpunk: Edgerunners* saison 2. Capri,
+Cyberpunk et *Cyberpunk: Edgerunners* appartiennent à **CD PROJEKT RED**, **Studio Trigger** et
+**Netflix**, qui détiennent tous les droits sur le personnage et sur la série. Ce projet ne
+revendique aucun droit sur eux, et si un ayant droit souhaite le retrait de quoi que ce soit,
+il suffit d'ouvrir une issue.
+
+### Merci aux projets dont viennent ses dessins
+
+Les images de Capri ne sont pas dans ce dépôt et ne sont couvertes par aucune licence de ce
+projet, qui ne revendique aucun droit sur elles : l'installeur de Windows et `tools/fetch-assets.sh` les téléchargent depuis les dépôts
+ci-dessous, à une révision figée, et vérifient leur empreinte. Un grand merci à leurs auteurs :
+
+- **[mochiiwuff/capri-desktop](https://github.com/mochiiwuff/capri-desktop)** : la sélection et la
+  préparation des premières images de Capri (captures de la série, détourage réalisé par un fan,
+  fan art), et l'idée d'une compagne de bureau qui commente un assistant de code. Merci aussi aux
+  fans qui ont créé ces images.
+- **[lachydotmcg/capri-desktop](https://github.com/lachydotmcg/capri-desktop)** (projet **Capri**,
+  de **Lachy**) : ses poses assise, debout et allongée, son côté gauche, et ses petits dessins de
+  vie (apparaître, marcher, sourire, dormir) et l'intro « de tout près ». Les poses sont dessinées
+  par **l'artiste du projet, qui préfère rester privé** ; pour les planches de sa vie et l'intro,
+  ce dépôt ne nomme aucun auteur (voir [CREDITS.md](CREDITS.md)). Ce projet est sous la
+  [PolyForm Noncommercial 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0) : ses
+  images ne servent qu'à un usage **non commercial**. Mentions obligatoires, recopiées telles
+  quelles :
+  « Required Notice: Copyright 2026 Lachy (https://github.com/lachydotmcg) » et
+  « Required Notice: Anyone who uses Capri's code, art, animations or any of its other assets must
+  credit the Capri project (https://github.com/lachydotmcg/capri-desktop). Capri's art and
+  animations are by her artist, who prefers to stay private. Parts made by others keep their own
+  licences, listed in its README. »
+- Merci aussi à **[CyberMoonie/capri-macos](https://github.com/CyberMoonie/capri-macos)**, le
+  portage macOS du projet de mochiiwuff, et à
+  **[CapriChooms/CapriCore](https://github.com/CapriChooms/CapriCore)** (GPL-3.0), dont les idées
+  ont inspiré Capri (la compagne qui commente un assistant de code, un bandeau sobre qui sait se
+  taire). Aucune ligne de leur code n'est reprise, ni aucune image de CapriCore.
+
+Le détail de ce qui vient d'où, avec les révisions et les vérifications d'attribution, est dans
+[CREDITS.md](CREDITS.md).
+
 ## Licence
 
 Le **code** est sous licence **MIT** ou **Apache-2.0**, au choix de qui l'utilise :
@@ -3717,4 +3826,5 @@ supplémentaire.
 
 Les **images** n'en relèvent pas, et elles ne sont pas dans le dépôt : voir
 [CREDITS.md](CREDITS.md). Cela ne change rien au reste : Capri reste un projet de fan non
-commercial, sans affiliation avec les ayants droit du personnage.
+commercial, sans affiliation avec les ayants droit du personnage (voir
+[Crédits et droits](#crédits-et-droits)).
