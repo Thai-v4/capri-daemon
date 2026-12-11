@@ -17,15 +17,28 @@
 //!   ne tue ni ne signale jamais aucun processus** ; aucun processus n'est énuméré ;
 //! - rien n'est écrit dans le journal ici, aucun titre de fenêtre ni nom d'app n'est lu.
 //!
+//! Et ce que le programme de l'installeur (`capri-setup`) doit garantir au cœur
+//! (`capri_chat::update::setup::World`), et que seul le système sait faire :
+//! - **renommer sans jamais remplacer** ([`rename_no_replace`] : `MoveFileExW` sans
+//!   `MOVEFILE_REPLACE_EXISTING` ; jamais `std::fs::rename`, qui remplace un fichier) ;
+//! - **le verrou d'instance unique** ([`lock_instance`] : un mutex nommé `Local\<nom>`, que le
+//!   système détruit quand son dernier descripteur est fermé, mort du processus comprise ; il ne
+//!   dépend d'aucun dossier) ;
+//! - **l'arrêt demandé** ([`watch_interrupts`] : Ctrl+C et Ctrl+Pause lèvent [`interrupted`] et
+//!   comptent dans [`interruptions`], et **rien d'autre** : le gestionnaire ne quitte jamais
+//!   lui-même ; fermer la console tue le processus, comme avant).
+//!
 //! **Écrit et compilé depuis un Mac, jamais exécuté sur un vrai PC.** Ses essais Windows tournent
-//! dans la CI (windows-latest) : les douze y sont passés le 9 décembre 2026. Ce qui reste supposé
-//! est écrit « supposé » à sa place ; ce que la documentation ne dit pas et que ces essais
-//! vérifient est dit « vérifié dans la CI ».
+//! dans la CI (windows-latest) : les douze premiers y sont passés le 9 décembre 2026 ; ceux du
+//! renommage, du verrou et de l'arrêt (écrits le 10 décembre 2026) n'y sont pas encore passés.
+//! Ce qui reste supposé est écrit « supposé » à sa place ; ce que la documentation ne dit pas et
+//! que ces essais vérifient est dit « vérifié dans la CI ».
 //!
 //! Ailleurs que sous Windows : [`SetupError::Unavailable`].
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 #[cfg(windows)]
 #[path = "windows/setup.rs"]
@@ -63,6 +76,21 @@ mod imp {
     }
 
     pub fn start_detached(_program: &Path, _args: &[&OsStr]) -> Result<u32, SetupError> {
+        Err(SetupError::Unavailable)
+    }
+
+    pub fn rename_no_replace(_from: &Path, _to: &Path) -> Result<(), SetupError> {
+        Err(SetupError::Unavailable)
+    }
+
+    /// Jamais construit ici : [`lock_instance`] refuse.
+    pub enum Held {}
+
+    pub fn lock_instance(_name: &str) -> Result<Option<Held>, SetupError> {
+        Err(SetupError::Unavailable)
+    }
+
+    pub fn watch_interrupts() -> Result<(), SetupError> {
         Err(SetupError::Unavailable)
     }
 }
@@ -230,6 +258,84 @@ pub fn start_detached(program: &Path, args: &[&OsStr]) -> Result<u32, SetupError
     imp::start_detached(program, args)
 }
 
+/// Renomme `from` en `to` **sans jamais rien remplacer** : s'il y a quoi que ce soit à `to`
+/// (fichier, dossier vide ou plein, lien), le renommage échoue et rien ne change. Sous Windows,
+/// `MoveFileExW` **sans** `MOVEFILE_REPLACE_EXISTING` ni `MOVEFILE_COPY_ALLOWED` : d'un seul coup,
+/// sur le même volume (un dossier « must be on the same drive », dit sa page). Ailleurs,
+/// [`SetupError::Unavailable`].
+///
+/// D'après « MoveFileExW » : `MOVEFILE_REPLACE_EXISTING` est ce qui permet de remplacer un fichier
+/// existant (« If a file named lpNewFileName exists, the function replaces its contents… ») et,
+/// même avec lui, « If lpNewFileName names an existing directory, an error is reported ». Qu'un
+/// fichier existant fasse échouer l'appel **sans** ce drapeau n'y est dit qu'en creux : **vérifié
+/// dans la CI** (`renaming_never_replaces_anything`).
+pub fn rename_no_replace(from: &Path, to: &Path) -> Result<(), SetupError> {
+    imp::rename_no_replace(from, to)
+}
+
+/// Le verrou d'instance unique, tenu : rendu quand il est lâché (ou par le système, à la mort du
+/// processus).
+pub struct InstanceLock {
+    _held: imp::Held,
+}
+
+/// Prend le verrou d'instance unique `name` (des lettres, des chiffres et `-`), sans attendre :
+/// `Ok(Some(…))` s'il est à nous, `Ok(None)` si un autre processus le tient.
+///
+/// Sous Windows, un mutex nommé `Local\<name>`, de la session de l'utilisateur. D'après
+/// « CreateMutexW » : « If the mutex is a named mutex and the object existed before this function
+/// call, the return value is a handle to the existing object, and the GetLastError function
+/// returns ERROR_ALREADY_EXISTS » ; et « The system closes the handle automatically when the
+/// process terminates. The mutex object is destroyed when its last handle has been closed. » C'est
+/// donc l'**existence** de l'objet qui tient lieu de verrou (on ne le possède jamais : aucune
+/// attente, aucun mutex « abandonné »), et rien ne reste sur le disque. La même page prévient
+/// qu'un autre programme de la session peut créer ce nom avant nous et nous empêcher de démarrer :
+/// l'installeur refuse alors (« un autre installeur est ouvert »), sans rien toucher. Un nom qui
+/// existe mais qu'on n'a pas le droit d'ouvrir (`ERROR_ACCESS_DENIED` : un installeur lancé élevé
+/// le tient) vaut aussi « pris ». Ailleurs, [`SetupError::Unavailable`].
+pub fn lock_instance(name: &str) -> Result<Option<InstanceLock>, SetupError> {
+    let allowed =
+        !name.is_empty() && name.len() <= 200 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    if !allowed {
+        return Err(SetupError::BadName(name.to_owned()));
+    }
+    Ok(imp::lock_instance(name)?.map(|held| InstanceLock { _held: held }))
+}
+
+/// Ctrl+C ou Ctrl+Pause a-t-il été demandé depuis le lancement ? Levé par le gestionnaire que pose
+/// [`watch_interrupts`], jamais baissé.
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+/// Combien de Ctrl+C ou Ctrl+Pause depuis le lancement.
+static INTERRUPTIONS: AtomicU32 = AtomicU32::new(0);
+
+/// Le drapeau de l'arrêt demandé : celui que lit `World::stop_requested` et que reçoit le
+/// téléchargement (`cancel`).
+pub fn interrupted() -> &'static AtomicBool {
+    &INTERRUPTED
+}
+
+/// Le nombre d'arrêts demandés : une question posée le regarde changer, pour rendre « pas de
+/// réponse » à un Ctrl+C tapé pendant qu'elle attend (la lecture de la console, elle, ne
+/// s'interrompt pas : voir `capri-setup`).
+pub fn interruptions() -> &'static AtomicU32 {
+    &INTERRUPTIONS
+}
+
+/// Ce que fait le gestionnaire, et rien d'autre : lever le drapeau et compter.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn raise_interrupt() {
+    INTERRUPTED.store(true, Ordering::SeqCst);
+    INTERRUPTIONS.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Pose le gestionnaire de Ctrl+C et de Ctrl+Pause du processus : il lève [`interrupted`] et
+/// **ne quitte jamais lui-même** (il dit au système que le signal est traité). Les autres
+/// signaux (la console fermée, la session fermée) gardent le gestionnaire par défaut, qui
+/// termine le processus. Ailleurs, [`SetupError::Unavailable`].
+pub fn watch_interrupts() -> Result<(), SetupError> {
+    imp::watch_interrupts()
+}
+
 /// Un chemin absolu, ou le refus. Sous Windows, `is_absolute` exige une lettre de lecteur (ou un
 /// chemin réseau) : `\Programs` n'en est pas un.
 fn absolute(path: &Path) -> Result<(), SetupError> {
@@ -371,6 +477,13 @@ mod tests {
     }
 
     #[test]
+    fn an_instance_lock_name_is_plain() {
+        for bad in ["", "Local\\capri", "capri setup", "capri/setup", "capri.setup", &"a".repeat(201)] {
+            assert!(matches!(lock_instance(bad), Err(SetupError::BadName(_))), "{bad:?}");
+        }
+    }
+
+    #[test]
     fn the_shortcut_file_is_the_name_with_its_extension() {
         let folder = Path::new("menu");
         assert_eq!(shortcut_file(folder, "Capri").unwrap(), folder.join("Capri.lnk"));
@@ -437,6 +550,10 @@ mod tests {
         assert!(matches!(write_shortcut(folder, "Capri", &shortcut, folder), Err(SetupError::Unavailable)));
         assert!(matches!(remove_shortcut(folder, "Capri", folder), Err(SetupError::Unavailable)));
         assert!(matches!(start_detached(Path::new("/bin/true"), &[]), Err(SetupError::Unavailable)));
+        assert!(matches!(rename_no_replace(folder, &folder.join("b")), Err(SetupError::Unavailable)));
+        assert!(matches!(lock_instance("capri-essai"), Err(SetupError::Unavailable)));
+        assert!(matches!(watch_interrupts(), Err(SetupError::Unavailable)));
+        assert!(!interrupted().load(Ordering::SeqCst), "rien ne l'a levé");
         assert!(!folder.exists(), "rien n'est créé");
     }
 }

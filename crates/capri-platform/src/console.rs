@@ -102,6 +102,14 @@ pub fn detach_if_alone() -> Detach {
     imp::detach_if_alone()
 }
 
+/// La console de ce processus n'est-elle qu'à lui (`Some(true)`), partagée (`Some(false)`), ou
+/// n'en a-t-il aucune, ou ailleurs que sous Windows (`None`) ? Ne change rien. Pour l'installeur,
+/// lancé par un double-clic : sa fenêtre se fermerait avec lui, sa conclusion avec elle, et il
+/// attend alors qu'on la ferme. Lu au moment de l'appel (voir la limite du haut du module).
+pub fn is_alone() -> Option<bool> {
+    imp::is_alone()
+}
+
 #[cfg(windows)]
 mod imp {
     use windows_sys::Win32::Foundation::{GetLastError, INVALID_HANDLE_VALUE};
@@ -111,6 +119,14 @@ mod imp {
     };
 
     use super::{Detach, alone};
+
+    /// `GetConsoleProcessList`, comme [`detach_if_alone`] ; rien d'autre.
+    pub fn is_alone() -> Option<bool> {
+        let mut attached = [0u32; 2];
+        // SAFETY: le tableau nous appartient, vit le temps de l'appel et a `attached.len()` places,
+        // le nombre passé ; la fonction n'y écrit pas au-delà et ne garde aucun pointeur.
+        alone(unsafe { GetConsoleProcessList(attached.as_mut_ptr(), attached.len() as u32) })
+    }
 
     pub fn detach_if_alone() -> Detach {
         // deux places : assez pour savoir s'il y a quelqu'un d'autre ; plus, la fonction rend le
@@ -167,6 +183,10 @@ mod imp {
     pub fn detach_if_alone() -> Detach {
         Detach::NotHere
     }
+
+    pub fn is_alone() -> Option<bool> {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -194,6 +214,7 @@ mod tests {
     #[cfg(not(windows))]
     #[test]
     fn off_windows_there_is_nothing_to_do() {
+        assert_eq!(is_alone(), None);
         assert_eq!(detach_if_alone(), Detach::NotHere);
     }
 }

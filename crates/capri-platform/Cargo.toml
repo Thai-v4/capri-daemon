@@ -151,11 +151,12 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm", # le cadre réel d'une fenêtre, et si elle est sur un autre bureau
     "Win32_Graphics_Gdi",
+    "Win32_Security", # l'installeur : le verrou d'instance (CreateMutexW prend des attributs de sécurité)
     "Win32_Security_Credentials", # le Gestionnaire d'identification, pour les clés d'API
-    "Win32_Storage_FileSystem", # l'installeur : un programme est-il en cours d'utilisation ?
+    "Win32_Storage_FileSystem", # l'installeur : un programme en cours d'utilisation, renommer sans remplacer
     "Win32_System_Com", # l'installeur : libérer le chemin d'un dossier connu (CoTaskMemFree)
-    "Win32_System_Console", # lire une clé sans l'afficher
-    "Win32_System_Threading", # le numéro de notre processus : nos fenêtres ne comptent pas
+    "Win32_System_Console", # lire une clé sans l'afficher ; l'installeur : Ctrl+C
+    "Win32_System_Threading", # le numéro de notre processus ; l'installeur : son verrou (un mutex nommé)
     "Win32_UI_Input_KeyboardAndMouse", # un bouton de la souris enfoncé : une fenêtre bouge peut-être
     "Win32_UI_Shell", # l'installeur : les dossiers connus (SHGetKnownFolderPath)
     "Win32_UI_WindowsAndMessaging",

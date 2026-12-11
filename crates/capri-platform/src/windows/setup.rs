@@ -7,7 +7,10 @@
 //! - un programme en cours d'utilisation : `CreateFileW` en écriture, sans partage ;
 //! - le raccourci : `IShellLinkW` et `IPersistFile` (le crate `windows` : windows-sys n'a pas ces
 //!   interfaces), COM initialisé et rendu sur le thread appelant le temps de l'opération ;
-//! - lancer sans console : `std::process::Command` et `DETACHED_PROCESS`.
+//! - lancer sans console : `std::process::Command` et `DETACHED_PROCESS` ;
+//! - renommer sans remplacer : `MoveFileExW`, sans drapeau ;
+//! - le verrou d'instance : `CreateMutexW`, un mutex nommé dont seule l'existence compte ;
+//! - l'arrêt demandé : `SetConsoleCtrlHandler`.
 
 use std::ffi::{OsStr, OsString, c_void};
 use std::marker::PhantomData;
@@ -24,16 +27,20 @@ use windows::Win32::System::Com::{
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 use windows::core::{Interface, PCWSTR};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SHARING_VIOLATION, GENERIC_WRITE,
-    GetLastError, INVALID_HANDLE_VALUE, MAX_PATH,
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND,
+    ERROR_SHARING_VIOLATION, GENERIC_WRITE, GetLastError, HANDLE, INVALID_HANDLE_VALUE, MAX_PATH,
+    SetLastError,
 };
-use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_FLAG_OPEN_REPARSE_POINT, OPEN_EXISTING};
+use windows_sys::Win32::Storage::FileSystem::{
+    CreateFileW, FILE_FLAG_OPEN_REPARSE_POINT, MoveFileExW, OPEN_EXISTING,
+};
 use windows_sys::Win32::System::Com::CoTaskMemFree;
-use windows_sys::Win32::System::Threading::DETACHED_PROCESS;
+use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT, SetConsoleCtrlHandler};
+use windows_sys::Win32::System::Threading::{CreateMutexW, DETACHED_PROCESS};
 use windows_sys::Win32::UI::Shell::{
     FOLDERID_Programs, FOLDERID_UserProgramFiles, KF_FLAG_DONT_VERIFY, SHGetKnownFolderPath,
 };
-use windows_sys::core::GUID;
+use windows_sys::core::{BOOL, GUID};
 
 use super::{Found, Removed, SetupError, Shortcut, Usage, Written, points_into, same_path};
 
@@ -391,6 +398,104 @@ pub fn start_detached(program: &Path, args: &[&OsStr]) -> Result<u32, SetupError
     Ok(child.id())
 }
 
+// --- Renommer sans remplacer ---
+
+/// `MoveFileExW` sans aucun drapeau : ni `MOVEFILE_REPLACE_EXISTING` (rien n'est remplacé), ni
+/// `MOVEFILE_COPY_ALLOWED` (jamais une copie suivie d'une suppression : d'un seul coup, sur le même
+/// volume, ou rien). Voir `setup::rename_no_replace`.
+pub fn rename_no_replace(from: &Path, to: &Path) -> Result<(), SetupError> {
+    let from = wide(from.as_os_str())?;
+    let to = wide(to.as_os_str())?;
+    // SAFETY: deux chaînes UTF-16 terminées par un zéro, qui vivent le temps de l'appel ; aucun
+    // drapeau. La fonction ne garde aucun pointeur.
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } != 0 {
+        return Ok(());
+    }
+    // SAFETY: aucune condition ; lit le code d'erreur du dernier appel de ce thread.
+    Err(SetupError::System { what: "renommage", code: unsafe { GetLastError() } })
+}
+
+// --- Le verrou d'instance ---
+
+/// Le descripteur du mutex nommé : tant qu'il est ouvert, l'objet existe, et le nom est pris.
+pub struct Held(HANDLE);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        // SAFETY: le descripteur vient d'un CreateMutexW réussi, et n'est fermé qu'ici, une fois.
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+/// `CreateMutexW` : sans attributs (descripteur non héritable : un programme lancé par
+/// l'installeur ne garde pas le verrou), sans propriété initiale (`bInitialOwner` à faux, comme
+/// la page le conseille quand plusieurs processus créent le même nom), dans l'espace de noms de la
+/// session (`Local\`). Le code d'erreur est remis à zéro avant l'appel, pour que
+/// `ERROR_ALREADY_EXISTS` ne puisse venir que de lui.
+pub fn lock_instance(name: &str) -> Result<Option<Held>, SetupError> {
+    let name = wide(OsStr::new(&format!("Local\\{name}")))?;
+    // SAFETY: aucune condition ; remet à zéro le code d'erreur de ce thread.
+    unsafe { SetLastError(0) };
+    // SAFETY: pas d'attributs (pointeur nul, permis) ; `name` est UTF-16, terminé par un zéro, et
+    // vit le temps de l'appel.
+    let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+    // SAFETY: aucune condition ; lit le code d'erreur de l'appel précédent de ce thread.
+    let code = unsafe { GetLastError() };
+    if handle.is_null() {
+        // le nom existe mais on ne peut pas l'ouvrir : d'après « CreateMutexW », un nom existant
+        // demande « the MUTEX_ALL_ACCESS access right », que la sécurité de l'objet peut refuser
+        // (un installeur lancé élevé, dont le jeton a fait la sécurité par défaut de l'objet) ;
+        // quelqu'un le tient donc : « pris », pas un échec
+        if code == ERROR_ACCESS_DENIED {
+            return Ok(None);
+        }
+        return Err(SetupError::System { what: "verrou d'instance", code });
+    }
+    let held = Held(handle);
+    if code == ERROR_ALREADY_EXISTS {
+        // un autre le tient : notre descripteur est rendu aussitôt
+        drop(held);
+        return Ok(None);
+    }
+    Ok(Some(held))
+}
+
+// --- L'arrêt demandé ---
+
+/// Le gestionnaire de Ctrl+C. D'après « HandlerRoutine » : le système l'appelle sur un nouveau
+/// thread du processus ; rendre `TRUE` dit que le signal est traité (le gestionnaire par défaut,
+/// qui appelle `ExitProcess`, n'est pas appelé) ; rendre `FALSE` passe au suivant, et pour la
+/// console fermée, la session fermée ou l'arrêt du système, le processus est terminé de toute
+/// façon. Ici : Ctrl+C et Ctrl+Pause lèvent le drapeau et sont traités ; tout le reste suit son
+/// cours. Il ne touche qu'à deux atomiques.
+extern "system" fn on_control(kind: u32) -> BOOL {
+    match kind {
+        CTRL_C_EVENT | CTRL_BREAK_EVENT => {
+            super::raise_interrupt();
+            1
+        }
+        _ => 0,
+    }
+}
+
+/// D'après « SetConsoleCtrlHandler » : ajoute le gestionnaire à la liste du processus (« called on
+/// a last-registered, first-called basis until one of the handlers returns TRUE »). Une lecture
+/// de la console en cours n'en est pas interrompue : la bibliothèque standard relance
+/// `ReadConsoleW` quand il rend `ERROR_OPERATION_ABORTED` pour un Ctrl+C (lu dans
+/// `library/std/src/sys/stdio/windows.rs` de Rust 1.100.1) ; c'est à l'installeur de ne pas
+/// attendre cette lecture.
+pub fn watch_interrupts() -> Result<(), SetupError> {
+    let handler: unsafe extern "system" fn(u32) -> BOOL = on_control;
+    // SAFETY: `on_control` est une fonction à la convention « system », qui vit tout le
+    // processus, ne panique pas et ne touche qu'à des atomiques (le système l'appelle sur un autre
+    // thread).
+    if unsafe { SetConsoleCtrlHandler(Some(handler), 1) } != 0 {
+        return Ok(());
+    }
+    // SAFETY: aucune condition ; lit le code d'erreur du dernier appel de ce thread.
+    Err(SetupError::System { what: "gestionnaire de Ctrl+C", code: unsafe { GetLastError() } })
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -610,6 +715,77 @@ mod tests {
         while std::fs::remove_dir_all(&base).is_err() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(100));
         }
+    }
+
+    /// Le contrat de `World::rename` : rien n'est jamais remplacé, ni un fichier, ni un dossier
+    /// vide, ni un dossier plein ; et ce qui devait être renommé reste à sa place.
+    #[test]
+    fn renaming_never_replaces_anything() {
+        let base = scratch("renomme");
+        let source = base.join("source");
+        std::fs::write(&source, b"la source").unwrap();
+        // par-dessus un fichier
+        let file = base.join("fichier");
+        std::fs::write(&file, b"le fichier").unwrap();
+        assert!(matches!(setup::rename_no_replace(&source, &file), Err(SetupError::System { .. })));
+        assert_eq!(std::fs::read(&file).unwrap(), b"le fichier");
+        // par-dessus un dossier vide, puis un dossier plein
+        let empty = base.join("vide");
+        std::fs::create_dir(&empty).unwrap();
+        assert!(setup::rename_no_replace(&source, &empty).is_err());
+        assert!(empty.is_dir() && entries(&empty).is_empty());
+        let full = base.join("plein");
+        std::fs::create_dir(&full).unwrap();
+        std::fs::write(full.join("dedans"), b"dedans").unwrap();
+        assert!(setup::rename_no_replace(&source, &full).is_err());
+        assert_eq!(entries(&full), ["dedans"]);
+        assert_eq!(std::fs::read(&source).unwrap(), b"la source", "la source n'a pas bougé");
+        // un dossier non plus ne remplace rien
+        let folder = base.join("dossier");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("x"), b"x").unwrap();
+        for occupied in [&file, &empty, &full] {
+            assert!(setup::rename_no_replace(&folder, occupied).is_err(), "{}", occupied.display());
+        }
+        assert_eq!(entries(&folder), ["x"]);
+        // la place libre : renommé, d'un coup
+        let moved = base.join("dossier-renomme");
+        setup::rename_no_replace(&folder, &moved).unwrap();
+        assert!(!folder.exists() && entries(&moved) == ["x"]);
+        setup::rename_no_replace(&source, &base.join("source-renommee")).unwrap();
+        assert!(!source.exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_instance_lock_is_taken_once_and_given_back_when_dropped() {
+        let name = format!("capri-setup-essai-{}", std::process::id());
+        let first = setup::lock_instance(&name).unwrap();
+        assert!(first.is_some(), "pris");
+        assert!(setup::lock_instance(&name).unwrap().is_none(), "pris deux fois : refusé");
+        drop(first);
+        let again = setup::lock_instance(&name).unwrap();
+        assert!(again.is_some(), "rendu, il se reprend");
+        // un autre nom est un autre verrou
+        assert!(setup::lock_instance(&format!("{name}-autre")).unwrap().is_some());
+    }
+
+    /// Le gestionnaire est appelé directement : jamais `GenerateConsoleCtrlEvent`, qui enverrait le
+    /// signal à toute la console, lanceur des essais compris.
+    #[test]
+    fn ctrl_c_only_raises_the_flag_and_is_handled() {
+        let before = setup::interruptions().load(Ordering::SeqCst);
+        assert_eq!(on_control(CTRL_C_EVENT), 1, "traité : le processus continue");
+        assert!(setup::interrupted().load(Ordering::SeqCst));
+        assert_eq!(on_control(CTRL_BREAK_EVENT), 1);
+        assert!(setup::interruptions().load(Ordering::SeqCst) >= before + 2);
+        // la console fermée suit son cours (le processus sera terminé)
+        let counted = setup::interruptions().load(Ordering::SeqCst);
+        assert_eq!(on_control(windows_sys::Win32::System::Console::CTRL_CLOSE_EVENT), 0);
+        assert_eq!(setup::interruptions().load(Ordering::SeqCst), counted, "pas compté");
+        // posé pour de bon (le lanceur des essais peut n'avoir aucune console : le résultat n'est
+        // pas exigé ; le gestionnaire lui-même est essayé ci-dessus)
+        let _ = setup::watch_interrupts();
     }
 
     #[test]

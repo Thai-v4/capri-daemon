@@ -92,6 +92,20 @@ pub fn log_file(env: impl Fn(&str) -> Option<OsString>, system: System) -> Resul
     Ok(capri_dir(&env, system)?.join(LOG_SUBDIR).join(LOG_FILE_NAME))
 }
 
+/// Le nom du fichier du journal de l'installeur de Windows (`capri-setup`), à côté de celui de
+/// l'app.
+pub const SETUP_LOG_FILE_NAME: &str = "setup.log";
+
+/// Le fichier du journal de l'installeur de Windows : `<dossier de Capri>/logs/setup.log`
+/// ([`capri_dir`] : `%LOCALAPPDATA%\Capri\logs\setup.log` sous Windows, à côté de `capri.log`),
+/// et, comme pour [`log_file`], `<CAPRI_CONFIG_DIR>/logs/setup.log` dès que `CAPRI_CONFIG_DIR` est
+/// définie, sur tous les systèmes : ses répétitions la posent, et n'écrivent jamais dans le vrai
+/// dossier de l'utilisateur. Ailleurs que sous Windows, l'installeur n'écrit que pendant une
+/// répétition, donc toujours sous `CAPRI_CONFIG_DIR`.
+pub fn setup_log_file(env: impl Fn(&str) -> Option<OsString>, system: System) -> Result<PathBuf, MissingVar> {
+    Ok(capri_dir(env, system)?.join(LOG_SUBDIR).join(SETUP_LOG_FILE_NAME))
+}
+
 /// Le sous-dossier du dossier de Capri qui tient lieu de `~/Library/LaunchAgents` quand
 /// `CAPRI_CONFIG_DIR` est définie.
 pub const LOGIN_AGENTS_SUBDIR: &str = "LaunchAgents";
@@ -250,6 +264,30 @@ mod tests {
         assert_eq!(log_file(env(&[("HOME", "")]), System::MacOs), Err(MissingVar("HOME")));
         assert_eq!(log_file(env(&[]), System::Other), Err(MissingVar("HOME")));
         assert_eq!(log_file(env(&[("HOME", "/h")]), System::Windows), Err(MissingVar("LOCALAPPDATA")));
+    }
+
+    #[test]
+    fn the_installer_journal_sits_beside_the_app_s_and_follows_capri_config_dir() {
+        let home = env(&[("HOME", "/Users/moi"), ("LOCALAPPDATA", "C:\\Users\\moi\\AppData\\Local")]);
+        let windows = setup_log_file(&home, System::Windows).unwrap();
+        assert_eq!(
+            windows,
+            Path::new("C:\\Users\\moi\\AppData\\Local").join("Capri").join("logs").join("setup.log")
+        );
+        assert_eq!(
+            windows.parent(),
+            log_file(&home, System::Windows).unwrap().parent(),
+            "à côté de capri.log"
+        );
+        for system in [System::MacOs, System::Windows, System::Other] {
+            let chosen =
+                env(&[("HOME", "/Users/moi"), ("LOCALAPPDATA", "C:\\L"), (CAPRI_DIR_ENV, "/tmp/essai")]);
+            assert_eq!(
+                setup_log_file(&chosen, system).unwrap(),
+                Path::new("/tmp/essai").join(LOG_SUBDIR).join(SETUP_LOG_FILE_NAME)
+            );
+        }
+        assert_eq!(setup_log_file(env(&[("HOME", "/h")]), System::Windows), Err(MissingVar("LOCALAPPDATA")));
     }
 
     #[test]
