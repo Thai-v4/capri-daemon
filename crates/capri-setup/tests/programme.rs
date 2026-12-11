@@ -53,7 +53,10 @@ fn rehearsal(places: &Places, server: &Server) -> Command {
 /// Lance, écrit `answers` sur son entrée, la ferme, attend sa fin (bornée).
 fn answer(mut command: Command, answers: &str) -> Output {
     let mut child = command.spawn().expect("lancé");
-    child.stdin.take().unwrap().write_all(answers.as_bytes()).unwrap();
+    // Un programme refusé d'emblée (un autre installeur, une répétition à moitié posée) sort sans
+    // lire son entrée : s'il est déjà sorti, l'écriture rend « tube rompu », et ce n'est pas une
+    // erreur de l'essai. Ce qu'il a dit et son code de sortie sont vérifiés par l'appelant.
+    let _ = child.stdin.take().unwrap().write_all(answers.as_bytes());
     finish(child)
 }
 
