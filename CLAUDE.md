@@ -776,8 +776,8 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   gardée et dite avant la question (décidé le 10 décembre 2026, après une relecture : sinon une
   mise à jour « en place mais pas vérifiée », relancée, perdait la seule installation bonne).
   **Jamais de retour en arrière** : une version publiée plus ancienne que celle installée est
-  refusée (`Refusal::Older`), « Désinstaller » reste possible (décidé par le coordinateur du lot
-  le 10 décembre 2026). Une conclusion « je n'ai rien changé » dit à la place ce qui a été fait
+  refusée (`Refusal::Older`), « Désinstaller » reste possible (tranché par le coordinateur du lot
+  le 10 décembre 2026, **confirmé par l'utilisateur le 11 décembre 2026**). Une conclusion « je n'ai rien changé » dit à la place ce qui a été fait
   au lancement (`Tidied`). Des traits plutôt qu'une machine
   à états comme `Installation` : l'installeur fait une chose à la fois, chaque étape dépendant de
   la précédente. Le plan est pur : `wanted` (dans l'ordre de `verdict`, sans lui : format,
