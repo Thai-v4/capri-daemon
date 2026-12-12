@@ -401,33 +401,34 @@ fn https_never_falls_back_to_plain_text() {
     std::thread::spawn(move || {
         for _ in 0..2 {
             let Ok((mut stream, _)) = listener.accept() else { return };
-            // le client parle le premier (son message de négociation), mais pas toujours tout de
-            // suite : sur une machine chargée, le TLS du système met parfois plus d'une
-            // demi-seconde à l'envoyer, et le serveur, lassé, ne relevait alors rien (l'essai
-            // échouait une fois sur trois le 23 novembre 2026). Il attend donc aussi longtemps
-            // que l'essai lui-même.
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+            // Le client parle le premier (son message de négociation), mais pas toujours tout de
+            // suite : sur une machine chargée, le TLS du système peut mettre plusieurs secondes à
+            // l'envoyer. Le serveur l'attend donc sans délai à lui : sa lecture finit quand le
+            // message arrive, ou quand le client renonce et ferme (sa propre durée de connexion
+            // la borne). Ce qu'il a reçu est remis à l'essai **avant** sa réponse, que le client
+            // attend pour échouer : l'essai le trouve donc déjà là quand le client a fini.
             let mut bytes = vec![0u8; 16 * 1024];
             let length = stream.read(&mut bytes).unwrap_or(0);
             bytes.truncate(length);
-            let _ = stream.write_all(&plain("200 OK", "text/event-stream", "data: [DONE]\n\n"));
             let _ = sender.send(bytes);
+            let _ = stream.write_all(&plain("200 OK", "text/event-stream", "data: [DONE]\n\n"));
         }
     });
     let brain = Brain::new(Provider::Ollama, Some(&format!("https://{address}/v1")), "modele-de-test")
         .expect("adresse valide");
-    let (events, elapsed) = ask(&Client::new(), &brain);
+    // Pas de chronomètre : qu'elle ait échoué sur la négociation, et non au bout d'un délai, c'est
+    // ce que dit `Insecure` (un délai dépassé serait `TimedOut`, « met trop de temps à répondre »).
+    let (events, _) = ask(&Client::new(), &brain);
     assert_eq!(
         events,
         [failed(&format!(
             "Je n'ai pas pu établir de connexion sûre avec Ollama ({address}) : je ne lui ai rien envoyé."
         ))]
     );
-    assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
     assert_eq!(Client::new().models(Provider::Ollama, brain.endpoint(), None), Err(Problem::Insecure));
 
     for _ in 0..2 {
-        let bytes = received.recv_timeout(Duration::from_secs(5)).expect("le serveur a été contacté");
+        let bytes = received.try_recv().expect("le serveur a été contacté, avant de répondre");
         assert_eq!(bytes.first(), Some(&0x16), "un message de négociation TLS, rien d'autre");
         let seen = String::from_utf8_lossy(&bytes);
         for absent in ["POST", "GET", "Salut", "Tu es Capri", "modele-de-test"] {

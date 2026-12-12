@@ -309,17 +309,25 @@ fn leave_quickly(make: impl Fn() -> Command, input: &[u8]) -> Ran {
 }
 
 /// Comme `deliver`, pour un hook en mode débogage dont on lit ce qu'il dit sur la sortie d'erreur :
-/// il en écrit toujours une ligne, sauf si sa durée de vie l'a coupé, auquel cas il est relancé.
+/// il en écrit toujours une ligne entière, sauf si sa durée de vie l'a coupé, auquel cas il est
+/// relancé. Coupé, il a pu n'en écrire que le début : sa ligne part en plusieurs écritures
+/// (« capri-hook : », son rapport, puis le saut de ligne ; vu le 12 décembre 2026 en branchant sa
+/// sortie d'erreur sur une socket à datagrammes), et sa durée de vie peut l'arrêter entre deux. Un
+/// hook sorti plus vite que sa durée de vie est toujours rendu, tel quel : l'essai juge sa ligne.
 fn explain(make: impl Fn() -> Command, input: &[u8]) -> Ran {
     for attempt in 1..=ATTEMPTS {
         let ran = launch(make(), input);
         assert_invisible(&ran.output);
-        if !ran.output.stderr.is_empty() || !ran.hit_its_lifetime() {
+        if ran.output.stderr.ends_with(b"\n") || !ran.hit_its_lifetime() {
             return ran;
         }
-        eprintln!("lancement {attempt}/{ATTEMPTS} : coupé par sa durée de vie ({:?}), relancé", ran.took);
+        eprintln!(
+            "lancement {attempt}/{ATTEMPTS} : coupé par sa durée de vie ({:?}) avant d'avoir fini sa ligne ({:?}), relancé",
+            ran.took,
+            String::from_utf8_lossy(&ran.output.stderr)
+        );
     }
-    panic!("le hook n'a rien dit en {ATTEMPTS} lancements, tous coupés par sa durée de vie");
+    panic!("le hook n'a dit aucune ligne entière en {ATTEMPTS} lancements, tous coupés par sa durée de vie");
 }
 
 /// Ce que Claude Code doit toujours voir : succès, et pas un octet sur la sortie standard.
@@ -410,11 +418,12 @@ fn debug_mode_explains_itself_on_stderr_only() {
     let endpoint = endpoint("debug");
     let output = explain(|| debugging(&endpoint), PRE_TOOL_USE.as_bytes()).output;
     assert_invisible(&output);
-    assert_eq!(String::from_utf8_lossy(&output.stderr).trim(), "capri-hook : Capri n'écoute pas");
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "capri-hook : Capri n'écoute pas\n");
 
     let output = explain(|| debugging(&endpoint), b"pas du json").output;
     assert_invisible(&output);
-    assert!(String::from_utf8_lossy(&output.stderr).starts_with("capri-hook : échec : entrée illisible"));
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.starts_with("capri-hook : échec : entrée illisible") && said.ends_with('\n'), "{said:?}");
 }
 
 #[test]
