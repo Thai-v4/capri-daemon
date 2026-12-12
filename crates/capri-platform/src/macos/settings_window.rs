@@ -1419,6 +1419,7 @@ fn symbol(icon: Icon) -> Option<Retained<NSImage>> {
         Icon::Brain => "brain.head.profile",
         Icon::Waveform => "waveform",
         Icon::Terminal => "terminal",
+        Icon::Eye => "eye",
     };
     // avant macOS 11, la méthode (de classe : on la cherche dans la métaclasse) n'existe pas :
     // l'appeler lèverait une exception

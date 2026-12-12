@@ -130,7 +130,7 @@ use capri_core::look::{
 use capri_core::perch::{self, LurkStature, Seen, Stature, Support};
 use capri_core::roam::{
     AVOID, BY_HAND, Busy, Choice, DODGES, Event, FLOOR, Hold, LIE_LONGEST, LIE_LOW, LURK_STAY, Rng, Roamer,
-    SEATED, SHY, STANDING, STARTLE, TAME, UP_ASLEEP, WALK_LONGEST, World,
+    SEATED, SHY, STANDING, STARTLE, Shyness, TAME, UP_ASLEEP, WALK_LONGEST, World,
 };
 use capri_core::sheets::{self, Aspect, lie, life, stand};
 use capri_core::summon::{self, Answer, Calls, FOLLOW_AFTER, FOLLOW_EVERY, Venue, WAIT_LONGEST};
@@ -622,6 +622,8 @@ struct Tally {
     lying_low_steps: usize,
     grabbed_retreating: usize,
     near_but_calm: usize,
+    /// Sa plus longue suite de dérobades (le lot 17 : jamais plus que son niveau n'en permet).
+    dodge_streak_most: usize,
     /// Sa téléportation : des pas où elle se défait ou se refait dans un glitch ; ses trajets d'un
     /// bord où elle est assise à un autre, dans un glitch et par les dessins de son artiste ; ses
     /// trajets dans un glitch cachée, ou parlée, en chemin.
@@ -811,6 +813,18 @@ fn live(
     sides: Option<bool>,
     tally: &mut Tally,
 ) -> Result<u64, String> {
+    live_shy(seed, dressed, caresses, sides, Shyness::Normal, tally)
+}
+
+/// Une vie à ce niveau de timidité (le lot 17 ; [`live`] : normale, celle d'avant le lot).
+fn live_shy(
+    seed: u64,
+    dressed: (bool, bool, bool, u8),
+    caresses: bool,
+    sides: Option<bool>,
+    shyness: Shyness,
+    tally: &mut Tally,
+) -> Result<u64, String> {
     let mut dice = Dice(Rng::new(seed.wrapping_mul(0x2545_f491_4f6c_dd1d) ^ 0x5eed));
     let mut look = Look::new(wardrobe(dressed), HEIGHTS[2]);
     let rests = dressed.3;
@@ -879,6 +893,7 @@ fn live(
     }
     let mut next_id = 3;
     let mut roamer = Roamer::new(seed, 0.0, true);
+    roamer.set_shyness(shyness);
     let mut moving = false;
     let (mut hidden, mut talking, mut music) = (false, false, false);
     // elle a quelque chose à dire ou à montrer (au-dessus de sa tête, ou qui l'attend)
@@ -2348,18 +2363,25 @@ fn live(
                             &story,
                         );
                     }
-                    // jamais plus de deux fois de suite (`TAME` entre deux suites)
-                    if let [.., a, b] = dodged[..]
-                        && b - a < TAME
-                        && now - b < TAME
-                        && DODGES == 2
-                    {
+                    // jamais sans timidité ; jamais plus de fois de suite que son niveau le permet (sa
+                    // trêve entre deux suites, et entre deux dérobades d'une même suite)
+                    if shyness == Shyness::Off {
+                        return fail(format!("image {frame} : dérobée sans timidité"), &story);
+                    }
+                    dodged.push(now);
+                    let tame = shyness.tame();
+                    let streak =
+                        1 + dodged.windows(2).rev().take_while(|pair| pair[1] - pair[0] < tame).count();
+                    tally.dodge_streak_most = tally.dodge_streak_most.max(streak);
+                    if streak > shyness.dodges() as usize {
                         return fail(
-                            format!("image {frame} : une troisième dérobade de suite ({a}, {b})"),
+                            format!("image {frame} : {streak} dérobades de suite, {shyness:?}"),
                             &story,
                         );
                     }
-                    dodged.push(now);
+                    if shyness == Shyness::Normal && (DODGES, TAME) != (2, 180.0) {
+                        return fail("le niveau normal n'est plus celui du lot 13".to_owned(), &story);
+                    }
                     // ailleurs, là où elle tient, jamais sous le curseur ; sinon là où elle était
                     let lurking = look.lurk_stature().expect("ses planches debout");
                     let height = look.stature().height;
@@ -4250,6 +4272,53 @@ const CARESSED_SEEDS: u64 = 100;
 /// On la caresse (le lot 15), mêlé à tous ses gestes : les mêmes vérifications que plus haut, vie par
 /// vie, et ce que ses caresses ont exercé. (Les vies d'avant le lot restent celles d'avant, à l'identique,
 /// avec leurs seuils mesurés : celles-ci en sont d'autres.)
+/// Le lot 17 : des vies sans timidité et farouches, dans les garde-robes où elle guette (ses planches
+/// debout). Les règles de [`live`] tiennent à chaque niveau, dont : jamais une dérobade sans timidité,
+/// jamais plus de dérobades de suite que le niveau n'en permet, une prise pendant qu'elle se retire
+/// réussit toujours, jamais timide quand elle a à dire ou à montrer.
+#[test]
+fn random_gestures_at_each_shyness_never_break_a_rule() {
+    let mut failures = Vec::new();
+    for shyness in [Shyness::Off, Shyness::Wary] {
+        let mut total = Tally::default();
+        for wardrobe in WARDROBES.into_iter().filter(|wardrobe| wardrobe.0) {
+            let before = failures.len();
+            for seed in 0..SHY_SEEDS {
+                if let Err(what) = live_shy(seed, wardrobe, seed % 2 == 1, None, shyness, &mut total) {
+                    failures.push(format!("graine {seed}, garde-robe {wardrobe:?}, {shyness:?} : {what}"));
+                }
+            }
+            for failure in failures[before..].iter().take(4) {
+                println!("{failure}");
+            }
+        }
+        println!(
+            "{shyness:?} : {} approches, {} dérobades (suite la plus longue : {}), {} prises pendant qu'elle se retire, {} fois le curseur près d'elle sans dérobade",
+            total.approached,
+            total.dodges,
+            total.dodge_streak_most,
+            total.grabbed_retreating,
+            total.near_but_calm
+        );
+        assert!(failures.is_empty(), "{} vies en échec ; voir plus haut", failures.len());
+        assert!(total.approached > 100 && total.to_edge > 100, "{shyness:?} : {total:?}");
+        match shyness {
+            // (se retirer pour partir ailleurs, d'elle-même, reste : on l'y prend encore)
+            Shyness::Off => assert!(total.dodges == 0 && total.grabbed_retreating > 20, "{total:?}"),
+            // farouche : des suites (au hasard, le curseur la poursuit rarement assez pour la troisième ;
+            // ses trois dérobades de suite sont essayées dans `roam`), et des prises pendant qu'elle se
+            // retire
+            _ => assert!(
+                total.dodges > 20 && total.dodge_streak_most >= 2 && total.grabbed_retreating > 20,
+                "{total:?}"
+            ),
+        }
+    }
+}
+
+/// Combien de vies par garde-robe, à chaque niveau de timidité.
+const SHY_SEEDS: u64 = 40;
+
 #[test]
 fn random_caresses_among_her_gestures_never_break_a_rule() {
     let mut failures = Vec::new();

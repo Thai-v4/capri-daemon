@@ -10,7 +10,7 @@
 //! (`brain`, `key`, `phrases`, `voice`).
 //!
 //! La fenêtre est faite de rubriques ([`Rubric`]), une par entrée de sa barre latérale :
-//! [`brain`], [`voice`], [`claude`]. Chacune range ses lignes en cartes ([`Card`]), a une icône et
+//! [`brain`], [`voice`], [`claude`], [`shyness`]. Chacune range ses lignes en cartes ([`Card`]), a une icône et
 //! dit sa pastille d'état. Ajouter une rubrique, c'est écrire un module comme eux et l'inscrire
 //! dans [`Settings::new`] ; si elle
 //! demande au système quelque chose qu'aucun [`Effect`] ne sait encore faire, il faut aussi la
@@ -22,6 +22,7 @@
 use capri_claude::settings::Status;
 use capri_claude::style::{Installed, Removed, StyleState};
 use capri_core::form::{Card, Form, FormEvent, Icon, Row, Section, Tone};
+use capri_core::roam::Shyness;
 use capri_core::sound::Delivery;
 
 use crate::brain::{Brain, Provider};
@@ -31,6 +32,7 @@ use crate::voice::{VoiceInfo, VoiceSettings};
 
 pub mod brain;
 pub mod claude;
+pub mod shyness;
 pub mod voice;
 
 /// Le titre de la fenêtre.
@@ -90,6 +92,10 @@ pub enum Effect {
     InstallStyle,
     /// Le retirer (`capri hook style uninstall`) : [`Outcome::StyleRemoved`].
     RemoveStyle,
+    /// Relire sa timidité (`shyness.json`) : [`Outcome::ShynessLoaded`].
+    LoadShyness,
+    /// L'écrire ; elle vaut dès le pas suivant : [`Outcome::ShynessSaved`].
+    SaveShyness(Shyness),
 }
 
 /// Ce que la fenêtre sait du branchement de Claude Code.
@@ -177,6 +183,8 @@ pub enum Outcome {
     MirrorSaved(Result<bool, String>),
     StyleInstalled(Result<(StyleFile, Installed), String>),
     StyleRemoved(Result<(StyleFile, Removed), String>),
+    ShynessLoaded(Result<Shyness, String>),
+    ShynessSaved(Result<Shyness, String>),
 }
 
 /// Ce qu'il est advenu d'une ancienne clé, rangée sans adresse, quand on en range une nouvelle.
@@ -249,6 +257,7 @@ impl Settings {
             Box::new(brain::BrainRubric::new(environment)),
             Box::new(voice::VoiceRubric::new(environment)),
             Box::new(claude::ClaudeRubric::new()),
+            Box::new(shyness::ShynessRubric::new()),
         ])
     }
 
@@ -414,16 +423,17 @@ mod tests {
                 Task { rubric: "brain", effect: Effect::LoadBrain },
                 Task { rubric: "voice", effect: Effect::LoadVoice },
                 Task { rubric: "claude", effect: Effect::LoadClaude },
+                Task { rubric: "shyness", effect: Effect::LoadShyness },
             ]
         ));
         let form = settings.form();
         assert_eq!(
             form.sections.iter().map(|section| section.title.as_str()).collect::<Vec<_>>(),
-            ["Cerveau", "Voix", "Claude Code"]
+            ["Cerveau", "Voix", "Claude Code", "Timidité"]
         );
         assert_eq!(
             form.sections.iter().map(|section| section.icon).collect::<Vec<_>>(),
-            [Icon::Brain, Icon::Waveform, Icon::Terminal]
+            [Icon::Brain, Icon::Waveform, Icon::Terminal, Icon::Eye]
         );
         assert!(form.duplicate_ids().is_empty(), "{:?}", form.duplicate_ids());
         for section in &form.sections {

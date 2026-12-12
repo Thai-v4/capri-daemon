@@ -959,7 +959,7 @@ mod tests {
             let (endpoint, dir) = channel(if hidden { "cachee" } else { "en-chemin" });
             let mut view = quiet(Some(Feed::start_at(endpoint.clone()).expect("le canal s'ouvre")));
             let (mut look, mut capri) = her();
-            let mut roam = RoamView::new(true, false, 7);
+            let mut roam = RoamView::new(true, false, 7, capri_core::roam::Shyness::Normal);
             let cursor = Vec2::new(600.0, 500.0);
             let mut desk = Bare { cursor: Some(cursor) };
             let mut frame = 24;

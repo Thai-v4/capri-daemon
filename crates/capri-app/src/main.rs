@@ -87,6 +87,7 @@ mod settings_look;
 mod settings_shots;
 #[cfg(any(target_os = "macos", windows))]
 mod settings_view;
+mod shyness_setup;
 mod size_setup;
 mod style_setup;
 mod update_finish;
@@ -555,6 +556,12 @@ impl App {
             true
         });
         let rehearsing = roam_setup::rehearsing(|name| std::env::var_os(name));
+        let shyness = brain_setup::config_dir().and_then(|directory| shyness_setup::load(&directory));
+        let shyness = shyness.unwrap_or_else(|err| {
+            log::warn!("réglage « Timidité » illisible, elle est normale : {err:#}");
+            capri_core::roam::Shyness::Normal
+        });
+        log::info!("timidité : {}", shyness.key());
         log::info!(
             "vivre sa vie : {}",
             match (roam_enabled, rehearsing) {
@@ -633,7 +640,7 @@ impl App {
             banner,
             perch: perch_view::PerchView::new(perch_enabled),
             music,
-            roam: roam_view::RoamView::new(roam_enabled, rehearsing, seed),
+            roam: roam_view::RoamView::new(roam_enabled, rehearsing, seed, shyness),
             intro: None,
             encore: None,
             intro_seen: None,
@@ -871,6 +878,11 @@ impl App {
                     self.refresh_voice_menu();
                 }
                 settings_view::Change::Hook => self.refresh_hook_menu(),
+                settings_view::Change::Shyness(shyness) => {
+                    if let Some(r) = self.running.as_mut() {
+                        r.roam.set_shyness(shyness);
+                    }
+                }
             }
         }
     }

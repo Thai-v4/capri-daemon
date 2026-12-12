@@ -53,7 +53,10 @@
 //! bord que le curseur s'éloigne, [`LIE_LOW`] au plus, et ressort là. On doit toujours pouvoir
 //! l'attraper : le curseur déjà sur elle (ou qui l'a été et ne s'est pas éloigné), elle ne se dérobe
 //! pas ; pendant qu'elle se retire, on la prend encore, sans saut ([`Look::is_retreating`]) ; et
-//! après [`DODGES`] dérobades de suite, elle se laisse approcher pendant [`TAME`]. Jamais timide
+//! après [`DODGES`] dérobades de suite, elle se laisse approcher pendant [`TAME`]. Son niveau se
+//! règle ([`Shyness`], [`Roamer::set_shyness`]) : aucune (elle ne se retire jamais), normale (ce
+//! qui précède, par défaut), farouche ([`WARY_DODGES`] dérobades de suite, puis [`WARY_TAME`]).
+//! Jamais timide
 //! quand elle a quelque chose à dire ou à montrer ([`Busy::talking`], [`Busy::showing`]), ni quand
 //! elle attend avec lui que Claude Code ait sa réponse ([`crate::summon`]) : le curseur près d'elle
 //! alors, elle le laisse faire tant qu'il ne s'éloigne pas. Le curseur est suivi à chaque pas, même
@@ -243,6 +246,68 @@ pub const TAME: f64 = 180.0;
 /// Retirée sans autre place où ressortir, elle attend derrière son bord que le curseur s'éloigne de
 /// là où elle ressortira, tant de secondes au plus (après sa glissade), puis ressort là.
 pub const LIE_LOW: f64 = 3.0;
+/// Farouche ([`Shyness::Wary`]) : elle se dérobe jusqu'à tant de fois de suite, une de plus
+/// qu'à son niveau ordinaire ([`DODGES`]). Pas quatre : il faudrait alors cinq approches pour la
+/// prendre de cette façon, et la trêve plus courte ([`WARY_TAME`]) la rend déjà farouche trois
+/// fois plus souvent.
+pub const WARY_DODGES: u32 = 3;
+/// … puis, farouche, elle se laisse approcher pendant tant de secondes (1 minute, au lieu des 3 de
+/// [`TAME`]).
+pub const WARY_TAME: f64 = 60.0;
+
+/// Combien elle est timide quand elle guette (le réglage « Timidité » ; décidé par l'utilisateur
+/// le 12 décembre 2026). À tous les niveaux, elle guette pareil, n'est jamais timide quand elle a
+/// quelque chose à dire ou à montrer, et on peut toujours la prendre.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Shyness {
+    /// Aucune : la souris qui s'approche ne la fait jamais se retirer.
+    Off,
+    /// Normale, par défaut : le comportement du lot 13, [`DODGES`] dérobades de suite au plus, puis
+    /// [`TAME`] où elle se laisse approcher.
+    #[default]
+    Normal,
+    /// Farouche : [`WARY_DODGES`] dérobades de suite au plus, puis [`WARY_TAME`].
+    Wary,
+}
+
+impl Shyness {
+    /// Ses trois niveaux, du moins au plus timide.
+    pub const ALL: [Self; 3] = [Self::Off, Self::Normal, Self::Wary];
+
+    /// Combien de dérobades de suite au plus (aucune : `0`).
+    pub fn dodges(self) -> u32 {
+        match self {
+            Self::Off => 0,
+            Self::Normal => DODGES,
+            Self::Wary => WARY_DODGES,
+        }
+    }
+
+    /// Après ses dérobades de suite, combien de secondes elle se laisse approcher ; c'est aussi
+    /// l'écart au-delà duquel une dérobade en recommence une suite (aucune : `0`).
+    pub fn tame(self) -> f64 {
+        match self {
+            Self::Off => 0.0,
+            Self::Normal => TAME,
+            Self::Wary => WARY_TAME,
+        }
+    }
+
+    /// Son nom dans le fichier de réglages et au journal : il ne change jamais (un niveau retenu
+    /// doit survivre aux mises à jour).
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Off => "aucune",
+            Self::Normal => "normale",
+            Self::Wary => "farouche",
+        }
+    }
+
+    /// Le niveau de ce nom, s'il en est un.
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|level| level.key() == key)
+    }
+}
 
 /// Son journal dit ce qui retient sa vie quand la même raison l'a retenue, sans interruption, au
 /// moins tant de secondes alors qu'elle serait partie ([`Note::HeldLong`]) : une minute. Ce qui
@@ -935,6 +1000,8 @@ pub struct Roamer {
     nap: Nap,
     /// Sa timidité, guettant.
     shy: Shy,
+    /// Combien elle est timide (le réglage « Timidité »).
+    shyness: Shyness,
     /// Retirée sans autre place où ressortir : elle attend derrière son bord que le curseur
     /// s'éloigne, jusqu'à cette heure au plus.
     lying_low: Option<f64>,
@@ -1019,7 +1086,7 @@ struct Shy {
     /// Depuis quand le curseur est près de ce qui se voit d'elle, sans être dessus.
     near_since: Option<f64>,
     /// Le curseur a été sur elle, ou s'est approché quand elle ne pouvait pas être timide (elle
-    /// avait à dire ou à montrer, ou s'était déjà dérobée deux fois) : elle le laisse faire tant
+    /// avait à dire ou à montrer, ou s'était déjà assez dérobée pour son niveau) : elle le laisse faire tant
     /// qu'il ne s'éloigne pas.
     allowed: bool,
     /// Combien de dérobades de suite, et l'heure de la dernière.
@@ -1028,9 +1095,10 @@ struct Shy {
 }
 
 impl Shy {
-    /// S'est-elle dérobée [`DODGES`] fois de suite, la dernière il y a moins de [`TAME`] ?
-    fn tame(&self, now: f64) -> bool {
-        self.streak >= DODGES && self.last.is_some_and(|at| now - at < TAME)
+    /// S'est-elle dérobée autant de fois de suite que son niveau le permet, la dernière il y a moins
+    /// de la trêve de ce niveau ([`Shyness::dodges`], [`Shyness::tame`]) ?
+    fn tame(&self, now: f64, shyness: Shyness) -> bool {
+        self.streak >= shyness.dodges() && self.last.is_some_and(|at| now - at < shyness.tame())
     }
 }
 
@@ -1108,6 +1176,7 @@ impl Roamer {
                 last: Rest::Awake,
             },
             shy: Shy::default(),
+            shyness: Shyness::default(),
             lying_low: None,
             ways: Rng::new(seed ^ WAY_SEED),
             calls: Calls::default(),
@@ -1136,6 +1205,21 @@ impl Roamer {
 
     pub fn is_enabled(&self) -> bool {
         self.enabled
+    }
+
+    /// Combien elle est timide.
+    pub fn shyness(&self) -> Shyness {
+        self.shyness
+    }
+
+    /// Change sa timidité ; vaut dès le pas suivant. Ses dérobades déjà faites comptent encore pour
+    /// le nouveau niveau (une suite de deux, passée farouche, en permet une troisième) ; un curseur
+    /// déjà près d'elle recommence son attente de [`STARTLE`].
+    pub fn set_shyness(&mut self, shyness: Shyness) {
+        if shyness != self.shyness {
+            self.shy.near_since = None;
+        }
+        self.shyness = shyness;
     }
 
     /// Le lui permettre, ou le lui interdire (une place déjà en chemin est atteinte). Permise de
@@ -1901,7 +1985,14 @@ impl Roamer {
     /// cochée.
     fn startled(&mut self, look: &Look, capri: &Capri, cursor: Option<Vec2>, busy: Busy, now: f64) -> bool {
         let shy = &mut self.shy;
-        if !self.enabled || capri.lurking().is_none() || !look.is_here() || now.is_nan() {
+        let shyness = self.shyness;
+        // sans timidité, rien ne la fait se retirer
+        if shyness == Shyness::Off
+            || !self.enabled
+            || capri.lurking().is_none()
+            || !look.is_here()
+            || now.is_nan()
+        {
             shy.near_since = None;
             shy.allowed = false;
             return false;
@@ -1929,7 +2020,8 @@ impl Roamer {
         // près d'elle, quand elle a à dire ou à montrer, s'est déjà assez dérobée, ou attend avec lui
         // que Claude Code ait sa réponse (`crate::summon` : appelée, l'appel pas encore servi compris) :
         // elle le laisse approcher, et continue tant qu'il ne s'éloigne pas
-        if busy.talking || busy.showing || shy.tame(now) || self.venue.holds() || self.call.is_some() {
+        if busy.talking || busy.showing || shy.tame(now, shyness) || self.venue.holds() || self.call.is_some()
+        {
             shy.allowed = true;
         }
         if shy.allowed {
@@ -1972,8 +2064,9 @@ impl Roamer {
         }
         let again = elsewhere.is_none();
         let to = elsewhere.unwrap_or(here);
+        let tame = self.shyness.tame();
         let shy = &mut self.shy;
-        shy.streak = if shy.last.is_some_and(|at| now - at < TAME) { shy.streak + 1 } else { 1 };
+        shy.streak = if shy.last.is_some_and(|at| now - at < tame) { shy.streak + 1 } else { 1 };
         shy.last = Some(now);
         shy.near_since = None;
         self.trip = Some(Choice::Flank(to));
@@ -3893,6 +3986,150 @@ mod tests {
             let events =
                 run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), frame..frame + 12);
             assert_eq!(shies(&events).len(), 1, "{height} : {events:?}");
+        }
+    }
+
+    /// Le curseur s'éloigne un pas (ce qu'elle laissait faire est oublié), puis la poursuit pendant
+    /// `seconds` : à côté d'elle dès qu'elle est sortie. Rend les images de ses dérobades.
+    fn chase(
+        roamer: &mut Roamer,
+        look: &mut Look,
+        capri: &mut Capri,
+        desk: &mut Desk,
+        busy: Busy,
+        frame: &mut u64,
+        seconds: u64,
+    ) -> Vec<u64> {
+        desk.cursor = None;
+        run(roamer, look, capri, desk, busy, *frame..*frame + 1);
+        *frame += 1;
+        let mut dodges = Vec::new();
+        let start = *frame;
+        while *frame < start + 24 * seconds {
+            if look.is_here() && capri.lurking().is_some() {
+                desk.cursor = Some(beside(look, capri, SHY * 0.5));
+            }
+            let events = run(roamer, look, capri, desk, busy, *frame..*frame + 1);
+            dodges.extend(shies(&events).into_iter().map(|_| *frame));
+            *frame += 1;
+        }
+        dodges
+    }
+
+    #[test]
+    fn each_shyness_dodges_its_own_number_of_times_then_lets_herself_be_approached_its_own_while() {
+        assert_eq!(Shyness::default(), Shyness::Normal, "normale par défaut");
+        assert_eq!((Shyness::Normal.dodges(), Shyness::Normal.tame()), (DODGES, TAME), "le lot 13");
+        assert_eq!((Shyness::Wary.dodges(), Shyness::Wary.tame()), (3, 60.0));
+        assert!(Shyness::Wary.dodges() > DODGES && Shyness::Wary.tame() < TAME);
+        for height in SIZES {
+            for shyness in Shyness::ALL {
+                let (mut roamer, mut look, mut capri) = launched_at(7, height);
+                roamer.set_shyness(shyness);
+                assert_eq!(roamer.shyness(), shyness);
+                let mut desk = open_screen();
+                let mut frame = to_an_edge(&mut roamer, &mut look, &mut capri, &mut desk, 1);
+                let busy = Busy::default();
+                let dodges = chase(&mut roamer, &mut look, &mut capri, &mut desk, busy, &mut frame, 50);
+                assert_eq!(dodges.len(), shyness.dodges() as usize, "{height}, {shyness:?} : {dodges:?}");
+                // à tous les niveaux, elle finit là, à portée de main
+                assert!(look.is_here() && capri.lurking().is_some(), "{height}, {shyness:?}");
+                if shyness == Shyness::Off {
+                    continue;
+                }
+                // juste avant la fin de sa trêve, le curseur reparti puis revenu : encore apprivoisée
+                let last = *dodges.last().unwrap();
+                let tame = (shyness.tame() * 24.0) as u64;
+                if shyness == Shyness::Wary {
+                    let before = last + tame - 48;
+                    desk.cursor = None;
+                    run(&mut roamer, &mut look, &mut capri, &mut desk, busy, frame..before);
+                    frame = before;
+                    to_an_edge_if_needed(&mut roamer, &mut look, &mut capri, &mut desk, &mut frame);
+                    desk.cursor = Some(beside(&look, &capri, SHY * 0.5));
+                    let events = run(&mut roamer, &mut look, &mut capri, &mut desk, busy, frame..frame + 12);
+                    frame += 12;
+                    assert!(shies(&events).is_empty(), "{height} : {events:?}");
+                }
+                // sa trêve passée : de nouveau timide
+                let after = (last + tame + 24).max(frame + 1);
+                desk.cursor = None;
+                run(&mut roamer, &mut look, &mut capri, &mut desk, busy, frame..after);
+                frame = after;
+                to_an_edge_if_needed(&mut roamer, &mut look, &mut capri, &mut desk, &mut frame);
+                desk.cursor = Some(beside(&look, &capri, SHY * 0.5));
+                let events = run(&mut roamer, &mut look, &mut capri, &mut desk, busy, frame..frame + 12);
+                assert_eq!(shies(&events).len(), 1, "{height}, {shyness:?} : {events:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn at_every_shyness_she_is_never_shy_with_something_to_say_or_show_nor_under_the_cursor() {
+        for shyness in Shyness::ALL {
+            for busy in [Busy { talking: true, ..Busy::default() }, Busy { showing: true, ..Busy::default() }]
+            {
+                let (mut roamer, mut look, mut capri) = launched_at(6, HEIGHT);
+                roamer.set_shyness(shyness);
+                let mut desk = open_screen();
+                let mut frame = to_an_edge(&mut roamer, &mut look, &mut capri, &mut desk, 1);
+                let dodges = chase(&mut roamer, &mut look, &mut capri, &mut desk, busy, &mut frame, 10);
+                assert!(dodges.is_empty() && look.is_here(), "{shyness:?}, {busy:?} : {dodges:?}");
+            }
+            // le curseur sur ce qui se voit d'elle, ou qu'elle sait sur elle : elle reste
+            let (mut roamer, mut look, mut capri) = launched_at(5, HEIGHT);
+            roamer.set_shyness(shyness);
+            let mut desk = open_screen();
+            let frame = to_an_edge(&mut roamer, &mut look, &mut capri, &mut desk, 1);
+            let seen = look.visible(&capri);
+            desk.cursor = Some(seen.min + seen.size * 0.5);
+            let mut events =
+                run(&mut roamer, &mut look, &mut capri, &mut desk, Busy::default(), frame..frame + 48);
+            desk.cursor = Some(beside(&look, &capri, SHY * 0.5));
+            let hovered = Busy { hovered: true, ..Busy::default() };
+            events.extend(run(
+                &mut roamer,
+                &mut look,
+                &mut capri,
+                &mut desk,
+                hovered,
+                frame + 48..frame + 96,
+            ));
+            assert!(shies(&events).is_empty() && look.is_here(), "{shyness:?} : {events:?}");
+        }
+    }
+
+    #[test]
+    fn changing_her_shyness_counts_from_the_next_step() {
+        let (mut roamer, mut look, mut capri) = launched_at(7, HEIGHT);
+        let mut desk = open_screen();
+        let mut frame = to_an_edge(&mut roamer, &mut look, &mut capri, &mut desk, 1);
+        let busy = Busy::default();
+        // normale : deux dérobades, puis apprivoisée ; passée farouche, une de plus
+        let dodges = chase(&mut roamer, &mut look, &mut capri, &mut desk, busy, &mut frame, 30);
+        assert_eq!(dodges.len(), 2, "{dodges:?}");
+        roamer.set_shyness(Shyness::Wary);
+        let dodges = chase(&mut roamer, &mut look, &mut capri, &mut desk, busy, &mut frame, 30);
+        assert_eq!(dodges.len(), 1, "{dodges:?}");
+        // passée sans timidité : plus rien, la trêve finie ou non
+        roamer.set_shyness(Shyness::Off);
+        let dodges = chase(&mut roamer, &mut look, &mut capri, &mut desk, busy, &mut frame, 120);
+        assert!(dodges.is_empty() && look.is_here(), "{dodges:?}");
+        // et de nouveau timide (sa trêve farouche est passée depuis longtemps)
+        roamer.set_shyness(Shyness::Wary);
+        to_an_edge_if_needed(&mut roamer, &mut look, &mut capri, &mut desk, &mut frame);
+        let dodges = chase(&mut roamer, &mut look, &mut capri, &mut desk, busy, &mut frame, 30);
+        assert_eq!(dodges.len(), 3, "{dodges:?}");
+    }
+
+    #[test]
+    fn a_shyness_is_kept_under_a_name_that_never_changes() {
+        assert_eq!(Shyness::ALL.map(Shyness::key), ["aucune", "normale", "farouche"]);
+        for level in Shyness::ALL {
+            assert_eq!(Shyness::from_key(level.key()), Some(level));
+        }
+        for strange in ["", "Normale", "normal", " farouche"] {
+            assert_eq!(Shyness::from_key(strange), None, "{strange}");
         }
     }
 

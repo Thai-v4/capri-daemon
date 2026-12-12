@@ -46,7 +46,7 @@ use capri_core::look::Look;
 #[cfg(test)]
 use capri_core::look::Way;
 use capri_core::perch::{Lurk, LurkStature, Seen, Stature, Support};
-use capri_core::roam::{Busy, Choice, Event, Hold, Holdup, Note, Roamer, World};
+use capri_core::roam::{Busy, Choice, Event, Hold, Holdup, Note, Roamer, Shyness, World};
 use capri_core::summon::{self, Answer, Calls, Venue};
 use capri_core::{Capri, Rect, Stance, Vec2};
 use capri_platform::Overlay;
@@ -77,9 +77,11 @@ pub struct RoamView {
 impl RoamView {
     /// Lancée (l'horloge de l'app à 0) : `enabled`, la case de son menu ; `seed`, la graine de sa
     /// vie.
-    pub fn new(enabled: bool, rehearsing: bool, seed: u64) -> Self {
+    pub fn new(enabled: bool, rehearsing: bool, seed: u64, shyness: Shyness) -> Self {
+        let mut roamer = Roamer::new(seed, 0.0, enabled && !rehearsing);
+        roamer.set_shyness(shyness);
         Self {
-            roamer: Roamer::new(seed, 0.0, enabled && !rehearsing),
+            roamer,
             #[cfg(any(target_os = "macos", windows))]
             enabled,
             #[cfg(any(target_os = "macos", windows))]
@@ -105,6 +107,16 @@ impl RoamView {
     pub fn set_enabled(&mut self, enabled: bool, now: f64) {
         self.enabled = enabled;
         self.roamer.set_enabled(enabled && !self.rehearsing, now);
+    }
+
+    /// Sa timidité, choisie dans la fenêtre de réglages (qui n'existe que sur macOS) : dès le pas
+    /// suivant.
+    #[cfg(any(target_os = "macos", windows))]
+    pub fn set_shyness(&mut self, shyness: Shyness) {
+        if shyness != self.roamer.shyness() {
+            log::info!("timidité : {}", shyness.key());
+        }
+        self.roamer.set_shyness(shyness);
     }
 
     /// « Changer de place » : au prochain pas, si rien ne l'en empêche.
@@ -506,7 +518,7 @@ mod tests {
     #[test]
     fn what_claude_code_says_reaches_her_life_and_she_comes_beside_the_cursor() {
         let (mut look, mut capri) = her();
-        let mut view = RoamView::new(true, false, 7);
+        let mut view = RoamView::new(true, false, 7, Shyness::Normal);
         let mut desk = Bare { cursor: Some(Vec2::new(600.0, 500.0)) };
         let (busy, quiet) = (Busy::default(), Calls::default());
         assert_eq!(view.step(&mut look, &mut capri, &mut desk, busy, quiet, 1.0, 24), None);
@@ -522,7 +534,7 @@ mod tests {
         assert!(look.is_traveling() && look.picture(&capri).glitch.is_some());
         // pendant une répétition (sa vie arrêtée), elle ne vient pas
         let (mut look, mut capri) = her();
-        let mut view = RoamView::new(true, true, 7);
+        let mut view = RoamView::new(true, true, 7, Shyness::Normal);
         view.step(&mut look, &mut capri, &mut desk, busy, called, 2.0, 48);
         view.step(&mut look, &mut capri, &mut desk, busy, waiting, later, 96);
         assert!(!look.is_traveling());
@@ -543,14 +555,14 @@ mod tests {
             };
         // sa vie ordinaire, une demi-heure : rien
         let (mut look, mut capri) = her();
-        let mut view = RoamView::new(true, false, 7);
+        let mut view = RoamView::new(true, false, 7, Shyness::Normal);
         for frame in 1..24 * 1800 {
             step(&mut view, &mut look, &mut capri, &mut desk, Busy::default(), quiet, frame);
         }
         assert!(view.written.is_empty(), "{:?}", view.written);
         // le curseur sur elle trois minutes : une ligne, une seule
         let (mut look, mut capri) = her();
-        let mut view = RoamView::new(true, false, 7);
+        let mut view = RoamView::new(true, false, 7, Shyness::Normal);
         let hovered = Busy { talking: false, hovered: true, showing: false };
         for frame in 1..24 * 180 {
             step(&mut view, &mut look, &mut capri, &mut desk, hovered, quiet, frame);
@@ -568,7 +580,7 @@ mod tests {
         }
         look.arrive(&mut capri, frame);
         assert!(!look.is_here() && !look.is_hidden() && frame < 24);
-        let mut view = RoamView::new(true, false, 7);
+        let mut view = RoamView::new(true, false, 7, Shyness::Normal);
         for frame in frame + 1..24 * 120 {
             capri.step(1.0 / 24.0, frame);
             let calls = Calls { called: frame == 24, waiting: frame < 24 * 30 };
@@ -600,7 +612,7 @@ mod tests {
     #[test]
     fn each_answer_is_written_once_per_wait_and_following_is_written() {
         let (mut look, mut capri) = her();
-        let mut view = RoamView::new(true, false, 7);
+        let mut view = RoamView::new(true, false, 7, Shyness::Normal);
         let seen = look.visible(&capri);
         let mut desk = Bare { cursor: Some(Vec2::new(seen.min.x - 100.0, seen.min.y + 200.0)) };
         let calls_at = [24, 24 * 5, 24 * 9, 24 * 30, 24 * 37];
@@ -670,7 +682,7 @@ mod tests {
         assert_eq!(of(staying, Some(far), &capri, waiting).held, "tenue ou en vol");
         let (_, capri) = her();
         // rien tant que rien n'attend ; une ligne quand cela change, jamais deux fois la même
-        let mut view = RoamView::new(true, false, 7);
+        let mut view = RoamView::new(true, false, 7, Shyness::Normal);
         let idle = of(Venue::Idle, Some(far), &capri, quiet);
         assert_eq!(view.trace(idle), None);
         assert_eq!(view.trace(of(Venue::Idle, Some(on), &capri, quiet)), None);

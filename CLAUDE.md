@@ -161,8 +161,9 @@ vers l'intérieur de l'écran et qui garde son côté quand sa fenêtre bouge (7
 un bord de l'écran (13), la caresser et ne rien faire d'un simple passage (15). Son
 balancement en flottant, d'abord pas vu à 0,8°, a été essayé à 2° le jour même, puis remis à
 0,8° à sa demande (« celui au début était bien »). Sa timidité « ne marche pas tout le temps » : son journal montre deux dérobades, puis
-elle se laisse approcher trois minutes, ce qui est la règle (`DODGES`, `TAME`) ; pas tranché
-s'il la faut plus farouche. Le branchement de Claude Code a d'abord
+elle se laisse approcher trois minutes, ce qui est la règle (`DODGES`, `TAME`). **Tranché par
+lui le 12 décembre 2026** : elle reste ainsi par défaut, et sa timidité devient un réglage à trois
+niveaux (le lot 17, voir `roam::Shyness`). Le branchement de Claude Code a d'abord
 été refusé huit fois, son `settings.json` ayant été réécrit par un autre outil avec une
 espace avant chaque deux-points (190 lignes) ; remis en forme depuis, il a pu être branché.
 **Le lot 14 a alors été vu dans une vraie session**, l'app installée relancée avec un journal
@@ -459,7 +460,13 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   on peut encore la prendre, sans saut) et ressortir ailleurs, de préférence derrière le côté
   d'une fenêtre, sinon à l'autre bord de l'écran ; sans autre place, elle attend derrière son
   bord que le curseur s'éloigne, `LIE_LOW` au plus. Jamais plus de `DODGES` dérobades de suite :
-  elle se laisse ensuite approcher pendant `TAME`. Jamais timide avec quelque chose à dire ou à
+  elle se laisse ensuite approcher pendant `TAME`. **Son niveau se règle** (le lot 17, décidé par
+  l'utilisateur le 12 décembre 2026 : `Shyness`, `Roamer::set_shyness`, dès le pas suivant) :
+  `Off`, « Aucune », jamais de dérobade ; `Normal`, « Normale », par défaut, `DODGES` et `TAME`
+  inchangés ; `Wary`, « Farouche », `WARY_DODGES` (3 : une de plus ; quatre demanderaient cinq
+  approches pour la prendre) puis `WARY_TAME` (une minute). Ses dérobades déjà faites comptent
+  pour le nouveau niveau. Son nom de fichier (`Shyness::key` : `aucune`, `normale`, `farouche`)
+  ne change jamais. Jamais timide avec quelque chose à dire ou à
   montrer (`BannerView::busy` compose ce `Busy`, essayé sans écran), ni pendant qu'elle attend
   avec Claude Code ou qu'un de ses appels attend son délai. `look::ROUNDING` vaut 2 px,
   l'arrondi de sa taille compris (1,7 px mesuré au plus).
@@ -1240,7 +1247,12 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
   pose penchée en calques inclinés et coupés, `perch_view` suit son côté (`Watch::flank`), et le
   journal ne dit que le côté, gauche ou droit, et des nombres. `roam_setup` lit et écrit `roam.json`
   (la case « Vivre sa vie » de son menu, cochée par défaut ; la ligne « Changer de place » la
-  fait partir sur un geste, case cochée ou non).
+  fait partir sur un geste, case cochée ou non). `shyness_setup` lit et écrit `shyness.json`
+  (sa timidité, `{ "shyness": "farouche" }` ; sans fichier ni champ, « Normale » ; un niveau
+  inconnu est refusé, et l'app la garde « Normale » en le disant au journal) : lu au lancement
+  sur tous les systèmes, écrit par la seule fenêtre de réglages (`Effect::SaveShyness`), qui le
+  fait valoir aussitôt (`settings_view::Change::Shyness`, `RoamView::set_shyness`). Sous
+  Windows, sans fenêtre de réglages, rien ne l'écrit : elle y est « Normale ».
   `intro_view` joue le film de l'intro (`capri_core::intro` en donne la feuille et le glitch,
   que `film_layers` traduit en calques : au plus 39, par `glitch_layers` et `Part`, qui servent
   aussi à `figure::with_glitch` pour sa téléportation et pour le glitch d'une erreur, posé sur
@@ -1393,7 +1405,8 @@ Le modèle (`capri_chat::settings`) est pur et testé sans écran : à partir de
 `FormEvent` de l'utilisateur et des `Outcome` des opérations lancées, il produit le `Form` à
 afficher et des `Effect` à exécuter. Chaque entrée de la barre latérale est une rubrique, qui
 implémente le trait `Rubric` (`brain.rs` : « Cerveau », `voice.rs` : « Voix », `claude.rs` :
-« Claude Code »).
+« Claude Code », `shyness.rs` : « Timidité », sa seule liste et une légende qui dit le niveau
+choisi, courte exprès : l'utilisateur trouvait l'ancien panneau trop bavard).
 
 Pour en ajouter une :
 
@@ -2028,8 +2041,9 @@ une fausse commande `security` placée en tête du `PATH`.
   d'un bord et sa mèche le rejoint ; depuis qu'elle guette : jamais derrière une fenêtre sans
   rien de visible, jamais coupée sans côté sous elle, tout ce qui se voit d'elle dans l'écran,
   une glissade finit toujours, et prise, le point tenu reste sous le curseur ; depuis les bords
-  de l'écran et sa timidité : ce qui se voit d'elle dans la part libre de l'écran, jamais trois
-  dérobades de suite, son attente derrière un bord bornée, une prise réussit toujours quand le
+  de l'écran et sa timidité : ce qui se voit d'elle dans la part libre de l'écran, jamais plus de
+  dérobades de suite que son niveau n'en permet (et aucune sans timidité : des vies à chaque
+  niveau depuis le lot 17), son attente derrière un bord bornée, une prise réussit toujours quand le
   curseur est sur elle, et debout reste tiré quand elle peut guetter ; depuis sa téléportation :
   un glitch finit toujours, jamais de glitch quand elle est là, jamais `arrive` ni `leave`
   pendant un trajet, un départ debout toujours dans un glitch ; depuis que Claude Code
@@ -2183,7 +2197,8 @@ une fausse commande `security` placée en tête du `PATH`.
   c'est debout qu'elle s'endort. **Sa timidité** : la souris qui s'approche pendant qu'elle
   guette la fait se retirer et ressortir ailleurs ; **on peut toujours l'attraper** (le curseur
   déjà sur elle, elle reste ; on peut la prendre pendant qu'elle se retire ; jamais plus de deux
-  dérobades de suite) ; jamais timide quand elle a quelque chose à dire ou à montrer ; son
+  dérobades de suite, trois si on l'a voulue farouche, aucune si on l'a voulue sans timidité :
+  la rubrique « Timidité » de la fenêtre de réglages, `shyness.json`, « Normale » sans lui) ; jamais timide quand elle a quelque chose à dire ou à montrer ; son
   bandeau s'en va avec elle. Ses distances et ses délais sont des constantes nommées. Limites
   connues : prise à un bord de l'écran, elle se redresse et son image en dépasse tant qu'on la
   tient ; « Vivre sa vie » décochée pendant qu'elle y guette la ramène d'un coup dans l'écran ;

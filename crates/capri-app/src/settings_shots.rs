@@ -23,13 +23,14 @@
 use std::path::{Component, Path, PathBuf};
 
 use capri_chat::settings::{
-    Done, Environment, HookChange, HookState, Outcome, Settings, StyleFile, brain, claude, voice,
+    Done, Environment, HookChange, HookState, Outcome, Settings, StyleFile, brain, claude, shyness, voice,
 };
 use capri_chat::voice::{VoiceEffect, VoiceInfo, VoiceSettings};
 use capri_chat::{Brain, KeyAccount, Provider};
 use capri_claude::settings::{EVENTS, Status};
 use capri_claude::style::StyleState;
 use capri_core::form::{Form, FormEvent, Secret};
+use capri_core::roam::Shyness;
 use capri_platform::SettingsWindow;
 
 use crate::settings_look;
@@ -201,6 +202,7 @@ fn voices() -> Vec<VoiceInfo> {
 
 const SETTINGS_FILE: &str = "/Users/exemple/.claude/settings.json";
 const STYLE_FILE: &str = "/Users/exemple/.claude/output-styles/capri.md";
+const SHYNESS_FILE: &str = "/Users/exemple/Library/Application Support/Capri/shyness.json";
 
 fn hook(installed: bool) -> HookState {
     let events = if installed { EVENTS.iter().map(|e| (*e).to_owned()).collect() } else { Vec::new() };
@@ -367,6 +369,28 @@ fn shots() -> Vec<Shot> {
     act(&mut s, FormEvent::Toggled { id: claude::MIRROR.to_owned(), checked: true });
     done(&mut s, claude::ID, Outcome::MirrorSaved(Ok(true)));
     shot("claude-branche", claude::ID, s);
+
+    // Timidité : normale, telle qu'à la première ouverture
+    let mut s = settings();
+    done(&mut s, shyness::ID, Outcome::ShynessLoaded(Ok(Shyness::Normal)));
+    shot("timidite-normale", shyness::ID, s);
+
+    // Timidité : farouche, juste choisie
+    let mut s = settings();
+    done(&mut s, shyness::ID, Outcome::ShynessLoaded(Ok(Shyness::Normal)));
+    act(&mut s, FormEvent::Chose { id: shyness::LEVEL.to_owned(), index: 2 });
+    done(&mut s, shyness::ID, Outcome::ShynessSaved(Ok(Shyness::Wary)));
+    shot("timidite-farouche", shyness::ID, s);
+
+    // Timidité : aucune
+    let mut s = settings();
+    done(&mut s, shyness::ID, Outcome::ShynessLoaded(Ok(Shyness::Off)));
+    shot("timidite-aucune", shyness::ID, s);
+
+    // Timidité : son réglage illisible
+    let mut s = settings();
+    done(&mut s, shyness::ID, Outcome::ShynessLoaded(Err(format!("réglage illisible ({SHYNESS_FILE})"))));
+    shot("timidite-illisible", shyness::ID, s);
 
     shots
 }

@@ -4,8 +4,8 @@
 //! Les effets passent par les mêmes fonctions que la ligne de commande : `brain_setup` (fichier
 //! `chat.json`, liste des modèles, essai), `keys` (trousseau), `voice_setup` (`voice.json`,
 //! voix installées), `hook_setup` (`settings.json` de Claude Code, avec sa sauvegarde et son
-//! écriture d'un seul coup ; le miroir) et `style_setup` (le style de sortie), comme
-//! `capri hook`. Ce qui attend le réseau ou le trousseau (qui peut attendre une réponse de
+//! écriture d'un seul coup ; le miroir), `style_setup` (le style de sortie), comme
+//! `capri hook`, et `shyness_setup` (`shyness.json`, sa timidité). Ce qui attend le réseau ou le trousseau (qui peut attendre une réponse de
 //! l'utilisateur) tourne sur un thread à part ; les fichiers, petits, et la voix, qui vit sur le
 //! thread principal, sont traités sur place. Les résultats sont relevés à chaque pas de la boucle,
 //! comme le reste de l'app.
@@ -29,7 +29,7 @@ use capri_net::Client;
 use capri_platform::{SettingsWindow, SettingsWindowError, Voice};
 
 use crate::keys::{self, KeyStore};
-use crate::{brain_setup, hook_setup, settings_look, style_setup, voice_setup};
+use crate::{brain_setup, hook_setup, settings_look, shyness_setup, style_setup, voice_setup};
 
 /// Ce que l'app doit savoir de ce qui vient de changer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +38,8 @@ pub enum Change {
     Voice { enabled: bool },
     /// Claude Code vient d'être branché ou débranché : le menu doit le dire.
     Hook,
+    /// Sa timidité vient d'être écrite : elle vaut dès le pas suivant.
+    Shyness(capri_core::roam::Shyness),
 }
 
 /// Où sont les fichiers de Claude Code et le hook : les mêmes que pour `capri hook`.
@@ -418,6 +420,19 @@ impl Effects {
                     Ok((style_file(&styles)?, done))
                 });
                 send(Outcome::StyleInstalled(result));
+            }
+            Effect::LoadShyness => {
+                let level = directory.and_then(|directory| shyness_setup::load(&directory).map_err(text));
+                send(Outcome::ShynessLoaded(level));
+            }
+            Effect::SaveShyness(level) => {
+                log::info!("réglages : timidité {}", level.key());
+                let saved = directory
+                    .and_then(|directory| shyness_setup::save(&directory, level).map_err(text))
+                    .map(|_| level);
+                let change = saved.is_ok().then_some(Change::Shyness(level));
+                send(Outcome::ShynessSaved(saved));
+                return change;
             }
             Effect::RemoveStyle => {
                 log::info!("réglages : retrait du style Capri");

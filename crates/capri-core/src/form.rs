@@ -82,6 +82,8 @@ pub enum Icon {
     Waveform,
     /// Un terminal.
     Terminal,
+    /// Un œil.
+    Eye,
 }
 
 /// Une couleur opaque, en sRGB 8 bits.

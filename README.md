@@ -738,6 +738,20 @@ Simulé sur un écran de 1512 × 982 points avec une seule fenêtre en plein éc
 taille, sur 50 vies de quatre heures : 38 % de ses départs vers chaque bord de l'écran, 24 %
 debout, et elle s'endort debout dans chacune (3 à 5 fois).
 
+**Sa timidité se règle** (le dix-septième lot, demandé le 12 décembre 2026) : « Réglages… », puis
+la rubrique « Timidité », sur macOS. Trois niveaux :
+
+- **Aucune** : elle guette toujours, mais ta souris qui approche ne la fait jamais se retirer ;
+- **Normale**, par défaut : ce qui est décrit plus haut, deux dérobades de suite, puis trois
+  minutes où elle se laisse approcher ;
+- **Farouche** : trois dérobades de suite, puis une minute seulement.
+
+À tous les niveaux, elle n'est jamais timide quand elle a quelque chose à dire, et tu peux
+toujours l'attraper. Le niveau vaut tout de suite, sans la relancer, et il est gardé dans
+`shyness.json` de son dossier : un redémarrage et une mise à jour le gardent. Sous Windows, où
+la fenêtre de réglages n'existe pas encore, le fichier est lu au lancement, mais rien ne l'écrit :
+elle y est « Normale ».
+
 Limites connues : prise à un bord de l'écran, elle se redresse sous le curseur et son image
 dépasse de l'écran tant qu'on la tient ; « Vivre sa vie » décochée pendant qu'elle y guette la
 ramène d'un coup dans l'écran ; avec le Dock sur un côté, elle sort du bord intérieur du Dock ;
@@ -3380,6 +3394,21 @@ menus, puis « Changer de place » :
 9. **elle va encore debout** de temps en temps, et peut s'y endormir ;
 10. **un espace plein écran natif**, sur ce Mac à encoche ;
 11. **le processeur** quand elle guette à un bord sans bouger.
+
+**Sa timidité en trois niveaux : à regarder à la main** (le lot 17 ; écrit et testé sans écran le
+12 décembre 2026, la rubrique rendue en images ; rien n'a été vu en mouvement). Avec une app
+agrandie sous la barre des menus, « Changer de place » jusqu'à ce qu'elle guette à un bord :
+
+1. **Aucune** : le curseur posé à côté d'elle, longtemps, elle ne se retire pas ; elle change
+   encore de place d'elle-même ;
+2. **Normale** : comme avant, deux dérobades, puis trois minutes où elle se laisse approcher ;
+3. **Farouche** : trois dérobades de suite, puis une minute ; amusant ou agaçant ?
+4. **passer d'un niveau à l'autre** pendant qu'elle guette : il vaut tout de suite, sans la
+   relancer (ses dérobades déjà faites comptent encore : passée farouche après deux, elle en
+   fait une troisième) ;
+5. **à chaque niveau**, jamais timide pendant qu'elle parle ou qu'un message est au-dessus de sa
+   tête, et l'attraper marche toujours (le curseur sur elle, ou pendant qu'elle se retire) ;
+6. **le niveau gardé** après l'avoir quittée et relancée.
 
 **Tous ses dessins, 24 par seconde : à regarder à la main** (écrit et testé sans écran le 30
 novembre 2026 ; rien n'a encore été vu en mouvement) :
