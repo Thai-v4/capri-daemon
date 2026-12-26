@@ -170,11 +170,16 @@ demande autorisée depuis Capri »), ni envoyé à son cerveau ou à sa voix.
 **Un clic ici peut lancer une commande sur ton Mac.** Donc :
 
 - rien n'est accepté sans un clic volontaire : la bulle ne se pose jamais sous la souris ni tout
-  près, ses boutons ne répondent qu'au bout d'une seconde, recomptée à chaque nouvelle demande et
-  chaque fois qu'elle bouge, et un clic commencé avant ne compte pas, même relâché après ;
+  près, et ses boutons ne répondent qu'après une seconde passée sous tes yeux. Cette seconde est
+  recomptée, et la commande à relire, à chaque nouvelle demande, chaque fois qu'elle bouge, et quand
+  l'écran se rallume ou se déverrouille. Un clic fait avant ne compte pas, même si ton Mac ramait et
+  ne le traite qu'après ;
 - la commande n'est jamais coupée. Trop longue, il faut la faire défiler jusqu'au bout avant de
-  pouvoir autoriser. Retours à la ligne, caractères invisibles et caractères qui changent le sens de
-  lecture sont montrés, en orange ;
+  pouvoir autoriser ;
+- deux commandes différentes ne se ressemblent jamais. Chaque espace est un point pâle, une ligne que
+  la bulle a dû couper commence par « ↪ », et les retours à la ligne, les caractères invisibles ou qui
+  changent le sens de lecture sont montrés en orange. Une lettre qui pourrait passer pour une autre
+  (un « а » cyrillique, un tiret long, une apostrophe courbe) porte son numéro ;
 - la réponse vaut pour cette demande seulement. Pas de « Toujours autoriser » ;
 - ce que tes règles ou d'autres hooks bloquent n'arrive jamais jusqu'à elle ;
 - au moindre doute, la demande est laissée à Claude.
@@ -187,14 +192,17 @@ VoiceOver lui-même).
 
 Ce qui reste dans Claude, sans bulle : les demandes d'un **sous-agent** (Claude ne les affiche pas
 tant qu'un hook attend : la bulle les ferait disparaître au lieu de les doubler), l'accord sur un
-plan, ce qui dépasse 256 Kio, et une demande trop grande pour tenir à l'écran. Si la bulle ne peut pas
+plan, une question dont un choix a un aperçu ou autre chose que la bulle ne montre pas, et ce qui est
+trop long pour s'y lire en entier (plus de 2 000 lignes de la bulle pour une commande ou un fichier, 60
+pour une question ou un choix, 256 Kio en tout, ou plus que la hauteur de l'écran). Si la bulle ne peut pas
 démarrer (une autre Capri est déjà ouverte), les réglages le disent.
 
-**Qui peut répondre ?** Le canal est une socket réservée à ton utilisateur, et chaque côté vérifie le
-programme en face : Capri n'écoute que le `capri-hook` rangé à côté d'elle, et lui ne croit que
-cette Capri-là. Ce que cela n'empêche pas : un programme malveillant déjà lancé sous ta session peut
-modifier tes réglages Claude Code ou ces programmes, et une app à qui tu as donné l'Accessibilité
-peut cliquer à ta place, ici comme partout.
+**Qui peut répondre ?** Le canal est une socket réservée à ton utilisateur : un autre compte du Mac n'y
+a pas accès. Chaque côté regarde aussi quel programme est en face, `capri` ou le `capri-hook` rangé à
+côté d'elle. Cela évite les erreurs et les imitations simples, **mais n'arrête pas un programme
+malveillant déjà lancé sous ton compte** : il peut se faire passer pour Capri et répondre à ta place.
+Il pourrait de toute façon lancer la commande lui-même ou modifier tes réglages Claude Code. De même,
+une app à qui tu as donné l'Accessibilité peut cliquer à ta place, ici comme partout.
 
 Limites connues :
 
@@ -203,7 +211,10 @@ Limites connues :
   bulle ne s'ouvrira plus, et tu répondras dans Claude ;
 - deux demandes affichées à la fois dans la même session : si tu réponds à l'une dans Claude, sa
   bulle peut rester jusqu'à la suivante ; y cliquer ne fait alors rien ;
-- deux lettres qui se ressemblent (un « а » cyrillique, un « a » latin) ne sont pas signalées ;
+- dans une question et ses choix, qui sont des phrases, deux lettres qui se ressemblent (un « а »
+  cyrillique, un « a » latin) ne sont pas signalées ; dans une commande, si ;
+- un vrai verrouillage, une vraie veille et un écran débranché n'ont pas été essayés : seulement la
+  fenêtre cachée, remontrée puis déplacée sans prévenir Capri ;
 - « Voir la session » ramène l'app, pas l'onglet précis.
 
 Pour la regarder en images sans l'ouvrir (binaire de débogage) : `capri answers shots <dossier>`.

@@ -196,9 +196,6 @@ fn when_nobody_waits_capri_is_never_asked() {
     place.state("busy");
     let _capri = place.capri();
     stays_in_claude(place.hook(REQUEST), "n'attend personne");
-    // un sous-agent en arrière-plan : Claude n'affiche la demande qu'une fois ce hook parti
-    let in_agent = REQUEST.replace(r#""session_id":"s1""#, r#""session_id":"s1","agent_id":"a1""#);
-    stays_in_claude(place.hook(&in_agent), "n'attend personne");
     // et sans ce fichier, ou d'une autre session, non plus
     std::fs::remove_dir_all(place.0.join("claude/sessions")).unwrap();
     stays_in_claude(place.hook(REQUEST), "n'attend personne");
@@ -221,4 +218,16 @@ fn what_it_cannot_show_is_left_to_claude() {
     stays_in_claude(place.hook("{"), "laissée à Claude");
     let huge = REQUEST.replace("touch", &"x".repeat(MAX_ASK_BYTES));
     stays_in_claude(place.hook(&huge), "laissée à Claude");
+}
+
+/// Claude n'affiche la demande d'un sous-agent qu'une fois ce hook parti. Il s'en va donc aussitôt,
+/// même quand la conversation principale attend de son côté (l'état lu vaut pour toute la session).
+#[test]
+fn what_a_subagent_asks_is_left_to_claude_even_while_the_session_waits() {
+    let place = Place::new(true);
+    let _capri = place.capri();
+    let in_agent = REQUEST.replace(r#""session_id":"s1""#, r#""session_id":"s1","agent_id":"a1""#);
+    let started = Instant::now();
+    stays_in_claude(place.hook(&in_agent), "laissée à Claude");
+    assert!(started.elapsed() < Duration::from_millis(1500), "{:?}", started.elapsed());
 }

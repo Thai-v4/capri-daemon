@@ -6,12 +6,16 @@
 //! (« Autoriser » y est éteint) et au bout. Comme pour la fenêtre de réglages, un dossier du dépôt
 //! est refusé.
 //!
+//! Puis des vérifications sur cette même fenêtre, avec de vrais événements : le clavier et VoiceOver
+//! ([`keyboard`]), les gestes que la garde refuse ([`guarded`]), et qu'aucune commande ne se prend pour
+//! une autre ([`told_apart`]). Un échec se dit, et le code de sortie n'est pas 0.
+//!
 //! À relancer après tout changement de ce qui se voit dans la bulle.
 
 use std::path::Path;
 
 use capri_claude::answer::Ask;
-use capri_core::bubble::Reply;
+use capri_core::bubble::{Bubble, Reply};
 use capri_platform::BubbleWindow;
 use serde_json::{Value, json};
 
@@ -61,7 +65,113 @@ fn run(folder: &Path) -> i32 {
         }
     }
     failed += keyboard();
+    failed += guarded();
+    failed += told_apart();
     i32::from(failed > 0)
+}
+
+/// Ce que la garde refuse, joué sur la vraie fenêtre avec de vrais événements horodatés, et ce qu'une
+/// grosse demande coûte. Rend le nombre d'échecs.
+fn guarded() -> usize {
+    let mut failed = 0;
+    let mut check = |what: &str, ok: bool| {
+        println!("{} {what}", if ok { "ok    " } else { "ÉCHEC " });
+        failed += usize::from(!ok);
+    };
+    let short = bubble_of(&bash("git push origin main"), 1, 0, None);
+    let open = || BubbleWindow::for_shots(&short).expect("une bulle");
+    check("un clic ordinaire autorise", open().click_in_time("Autoriser") == Some(Reply::Allow));
+    for stall in [0.0, 0.5, 1.3, 5.0] {
+        let answered = |late| open().click_while_frozen("Autoriser", 0.2, stall, late).is_some();
+        check(
+            &format!("clic 0,2 s après l'apparition, Capri figée {stall} s : rien"),
+            !answered(false) && !answered(true),
+        );
+    }
+    check(
+        "clic ou touche faits 0,9 s après, traités à 1,5 s : rien",
+        open().answer_late("Autoriser", 0.9, 1.5).is_none(),
+    );
+    check("faits à 1,2 s, ils comptent", open().answer_late("Autoriser", 1.2, 1.5) == Some(Reply::Allow));
+    check("fenêtre que macOS dit cachée : ni clic ni Espace", open().answer_unseen("Autoriser").is_none());
+    check(
+        "fenêtre déplacée par macOS : le clic ne compte pas",
+        open().click_once_moved("Autoriser").is_none(),
+    );
+
+    // un fichier de code presque aussi long que ce que la bulle accepte
+    let code: String = (0..1900).map(|n| format!("let x{n} = {n};\n")).collect();
+    let write = |content: &str| ask("Write", "carnet", json!({ "file_path": "/a/b.rs", "content": content }));
+    let long = bubble_of(&write(&code), 1, 0, None);
+    let started = std::time::Instant::now();
+    let window = BubbleWindow::for_shots(&long).expect("une bulle");
+    let took = started.elapsed().as_secs_f64();
+    check(
+        &format!("la plus longue demande montrée se compose en {took:.2} s"),
+        long.is_showable() && took < 1.0,
+    );
+    check("sans place à l'écran, elle n'est pas refaite à chaque essai", !window.is_recomposed(&long));
+    check("mais une autre demande l'est", window.is_recomposed(&Bubble { id: 2, ..short.clone() }));
+    let endless = bubble_of(&write(&"a\n".repeat(80_000)), 1, 0, None);
+    check("80 000 lignes restent dans Claude", !endless.is_showable());
+    failed
+}
+
+/// Deux commandes différentes ne donnent jamais la même image, où que la bulle coupe leurs lignes.
+/// Rend le nombre d'échecs.
+fn told_apart() -> usize {
+    let image = |command: &str| {
+        let window = BubbleWindow::for_shots(&bubble_of(&bash(command), 1, 0, None)).expect("une bulle");
+        window.shoot(false).expect("un rendu")
+    };
+    // une espace à chaque place d'une ligne, dont celle où la bulle la coupe
+    let mut pairs: Vec<(String, String)> = (30..75)
+        .map(|n| {
+            let start = format!("rm -rf ~/{}", "d".repeat(n - 9));
+            (format!("{start}/vieux"), format!("{start} /vieux"))
+        })
+        .collect();
+    let edge = "x".repeat(46);
+    pairs.extend(
+        [
+            ("ls ; rm x".to_owned(), format!("ls{}; rm x", " ".repeat(2000))),
+            (format!("{edge} "), edge.clone()),
+            (format!("{edge}  y"), format!("{edge} y")),
+            (format!("{edge}\ny"), format!("{edge}y")),
+            ("echo a".to_owned(), "echo\ta".to_owned()),
+            ("echo a".to_owned(), "echo·a".to_owned()),
+            ("echo a".to_owned(), "echo\u{A0}a".to_owned()),
+            ("cat pass".to_owned(), "cat p\u{430}ss".to_owned()),
+            ("rm -rf x".to_owned(), "rm \u{2010}rf x".to_owned()),
+            ("caf\u{e9}".to_owned(), "cafe\u{301}".to_owned()),
+            ("↪ x".to_owned(), "  x".to_owned()),
+        ]
+        .map(|(one, two)| (one, two)),
+    );
+    let breaks = |command: &str| {
+        BubbleWindow::for_shots(&bubble_of(&bash(command), 1, 0, None)).expect("une bulle").marked_breaks()
+    };
+    let mut same = 0;
+    if (breaks("ls -la\nrm x"), breaks(&"x".repeat(120)), breaks(&" ".repeat(120))) == (0, 2, 2) {
+        println!("ok     chaque ligne coupée par la bulle est signalée, pas celles de Claude");
+    } else {
+        println!("ÉCHEC  des coupures ne sont pas signalées");
+        same += 1;
+    }
+    for (one, two) in &pairs {
+        if image(one) == image(two) {
+            println!("ÉCHEC  la même image pour {one:?} et {two:?}");
+            same += 1;
+        }
+    }
+    if same == 0 {
+        println!("ok     {} paires de commandes voisines : jamais la même image", pairs.len());
+    }
+    same
+}
+
+fn bash(command: &str) -> Ask {
+    ask("Bash", "carnet", json!({ "command": command }))
 }
 
 /// Le clavier, vérifié dans cette même fenêtre jamais montrée : on arrive sur le texte, chaque bouton
@@ -135,15 +245,11 @@ fn keyboard() -> usize {
     failed
 }
 
-fn ask(tool: &str, project: &str, input: Value, agent: Option<&str>) -> Ask {
-    let mut entry = json!({
+fn ask(tool: &str, project: &str, input: Value) -> Ask {
+    let entry = json!({
         "session_id": "exemple", "cwd": format!("/Users/exemple/dev/{project}"),
         "hook_event_name": "PermissionRequest", "tool_name": tool, "tool_input": input,
     });
-    if let Some(agent) = agent {
-        entry["agent_id"] = json!("a1");
-        entry["agent_type"] = json!(agent);
-    }
     Ask::from_hook(&entry.to_string(), 0, None).expect("une demande d'exemple")
 }
 
@@ -181,12 +287,12 @@ fn shots() -> Vec<(&'static str, Ask, usize)> {
     vec![
         (
             "autorisation-courte",
-            ask("Bash", "carnet", bash("git push origin main", "Pousser la branche principale"), None),
+            ask("Bash", "carnet", bash("git push origin main", "Pousser la branche principale")),
             0,
         ),
         (
             "autorisation-longue",
-            ask("Bash", "carnet", bash(&long_command(), "Tester chaque module et ranger les rapports"), None),
+            ask("Bash", "carnet", bash(&long_command(), "Tester chaque module et ranger les rapports")),
             0,
         ),
         (
@@ -195,10 +301,9 @@ fn shots() -> Vec<(&'static str, Ask, usize)> {
                 "Bash",
                 "carnet",
                 bash(
-                    "echo \"bonjour\"\u{200B} # \u{202E}fr mr\u{202C}\nrm\u{A0}-rf ~/Documents",
+                    "echo \"bonjour\"\u{200B}  # \u{202E}fr mr\u{202C}\nrm\u{A0}-rf ~/Documents",
                     "Dire bonjour",
                 ),
-                None,
             ),
             0,
         ),
@@ -211,25 +316,19 @@ fn shots() -> Vec<(&'static str, Ask, usize)> {
                     "file_path": "/Users/exemple/dev/carnet/src/main.rs",
                     "old_string": "    let port = 3000;", "new_string": "    let port = 8080;", "replace_all": false,
                 }),
-                Some("Explore"),
             ),
             0,
         ),
-        ("question-simple", ask("AskUserQuestion", "carnet", one(&format_question), None), 0),
-        ("question-multiple", ask("AskUserQuestion", "carnet", one(&checks_question), None), 0),
+        ("question-simple", ask("AskUserQuestion", "carnet", one(&format_question)), 0),
+        ("question-multiple", ask("AskUserQuestion", "carnet", one(&checks_question)), 0),
         (
             "deux-questions",
-            ask(
-                "AskUserQuestion",
-                "carnet",
-                json!({ "questions": [format_question, checks_question] }),
-                None,
-            ),
+            ask("AskUserQuestion", "carnet", json!({ "questions": [format_question, checks_question] })),
             0,
         ),
         (
             "plusieurs-demandes",
-            ask("Bash", "boutique-en-ligne", bash("npm run migrate", "Appliquer les migrations"), None),
+            ask("Bash", "boutique-en-ligne", bash("npm run migrate", "Appliquer les migrations")),
             2,
         ),
     ]

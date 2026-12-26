@@ -6,7 +6,17 @@
 //! faire lire autre chose. Ici, chacun devient une marque visible, dessinée d'une autre couleur
 //! ([`Piece::mark`]) ; le reste du texte n'est ni coupé, ni réécrit.
 //!
-//! Devient une marque :
+//! Deux façons de le rendre :
+//! - **[`Text::code`], pour ce qu'on autorise** : une commande, un chemin, un argument. Deux textes
+//!   différents ne donnent **jamais** la même image. Chaque espace est un point pâle ([`SPACE`]) : au
+//!   bout d'une ligne coupée par la bulle, une espace ordinaire disparaîtrait. Tout caractère qui
+//!   n'est ni de l'ASCII, ni d'une courte liste de lettres et de signes sans sosie ([`is_plain`]),
+//!   porte son numéro : un « а » cyrillique, un tiret long, un accent posé à part se lisent sinon
+//!   comme un « a », un « - », un « é » ;
+//! - **[`Text::of`], pour de la prose** : une question et ses choix. Les espaces y restent des
+//!   espaces, sauf en tête, en fin et à plusieurs de suite, qui deviennent des points.
+//!
+//! Dans les deux, devient une marque ([`Piece::mark`]) :
 //! - le retour à la ligne (`⏎`, puis le vrai retour), la tabulation (`⇥`) ;
 //! - tout autre caractère de contrôle ou de format, les espaces qui ne sont pas l'espace
 //!   ordinaire, les sélecteurs de variante, les caractères vides, privés ou réservés : leur numéro
@@ -15,9 +25,6 @@
 //!   changent l'ordre d'affichage de ce qui les suit ;
 //! - un signe combinant posé sur un autre, ou qui barre ce qu'il recouvre ;
 //! - nos propres marques, si le texte en contient : on ne peut pas les imiter.
-//!
-//! **Ce que cela ne montre pas** : deux lettres différentes de même dessin (un « а » cyrillique et
-//! un « a » latin).
 
 use std::fmt;
 
@@ -28,6 +35,9 @@ pub struct Piece {
     /// Ce morceau est une marque, qui remplace ou précède ce qui ne se voyait pas.
     pub mark: bool,
 }
+
+/// Une espace rendue visible. Pâle : une commande en est pleine.
+pub const SPACE: char = '·';
 
 /// Un texte à montrer. Son `Debug` ne dit que sa longueur : il peut porter une commande, ou une
 /// question de Claude, que le journal ne garde jamais.
@@ -51,25 +61,66 @@ impl fmt::Debug for Piece {
 }
 
 impl Text {
-    /// Ce texte, tel qu'il est.
+    /// Ce texte, tel qu'il est, pour être lu comme de la prose.
     pub fn of(raw: &str) -> Self {
+        Self::render(raw, false)
+    }
+
+    /// Ce texte, tel qu'il est, quand le moindre caractère compte : deux textes différents ne se
+    /// montrent jamais pareil.
+    pub fn code(raw: &str) -> Self {
+        Self::render(raw, true)
+    }
+
+    /// Nos propres mots, écrits dans le code : tels quels.
+    pub fn label(ours: &'static str) -> Self {
+        let mut text = Self::default();
+        text.push(ours, false);
+        text
+    }
+
+    /// Ce texte, puis celui-ci.
+    pub fn then(mut self, next: Self) -> Self {
+        for piece in next.pieces {
+            self.push(&piece.text, piece.mark);
+        }
+        self.hidden += next.hidden;
+        self
+    }
+
+    fn render(raw: &str, strict: bool) -> Self {
         let mut text = Self::default();
         let mut combined = false;
-        for c in raw.chars() {
+        // aux bords, et après une autre : une espace de prose qui ne se verrait pas
+        let mut alone = true;
+        let mut chars = raw.chars().peekable();
+        while let Some(c) = chars.next() {
             let combining = is_combining(c);
+            let code = format!("⟦U+{:04X}⟧", u32::from(c));
             match c {
                 '\n' => {
                     text.push("⏎", true);
                     text.push("\n", false);
                 }
                 '\t' => text.push("⇥\t", true),
-                c if is_hidden(c) || is_ours(c) || (combining && (combined || strikes(c))) => {
-                    text.hidden += 1;
-                    text.push(&format!("⟦U+{:04X}⟧", u32::from(c)), true);
+                ' ' => {
+                    let edge = alone || matches!(chars.peek(), None | Some(' ' | '\n' | '\t'));
+                    let dot = strict || edge;
+                    text.push(if dot { SPACE } else { ' ' }.encode_utf8(&mut [0; 4]), false);
                 }
-                c => text.push(c.encode_utf8(&mut [0; 4]), false),
+                c if is_hidden(c) || is_ours(c) || (combining && (strict || combined || strikes(c))) => {
+                    text.hidden += 1;
+                    text.push(&code, true);
+                }
+                c => {
+                    text.push(c.encode_utf8(&mut [0; 4]), false);
+                    if strict && !is_plain(c) {
+                        text.push(&code, true);
+                    }
+                }
             }
             combined = combining;
+            alone = c == ' ' || c == '\n' || c == '\t';
         }
         text
     }
@@ -95,6 +146,21 @@ impl Text {
         self.pieces.is_empty()
     }
 
+    /// Combien de lignes il prendra, à peu près, si chacune tient `per_line` caractères.
+    pub fn lines(&self, per_line: usize) -> usize {
+        let mut width = 0;
+        let mut lines = 1;
+        for c in self.pieces.iter().flat_map(|piece| piece.text.chars()) {
+            let wide = if c == '\t' { 4 } else { 1 };
+            if c == '\n' || width + wide > per_line {
+                lines += 1;
+                width = 0;
+            }
+            width += if c == '\n' { 0 } else { wide };
+        }
+        lines
+    }
+
     /// Ce qui se lit, marques comprises, d'un seul tenant (pour VoiceOver, et les titres).
     pub fn shown(&self) -> String {
         self.pieces.iter().map(|piece| piece.text.as_str()).collect()
@@ -103,7 +169,14 @@ impl Text {
 
 /// Les signes dont se servent nos marques.
 fn is_ours(c: char) -> bool {
-    matches!(c, '⏎' | '⇥' | '⟦' | '⟧')
+    matches!(c, '⏎' | '⇥' | '⟦' | '⟧' | SPACE)
+}
+
+/// Un caractère qu'on ne peut prendre pour aucun autre : l'ASCII visible, les lettres accentuées du
+/// français et de ses voisins (composées), et quelques signes. Une liste courte, exprès : ce qui n'y
+/// est pas est montré avec son numéro, jamais caché.
+fn is_plain(c: char) -> bool {
+    c.is_ascii_graphic() || "àâäáãåæçéèêëíìîïñóòôöõøœúùûüÿÀÂÄÁÃÅÆÇÉÈÊËÍÌÎÏÑÓÒÔÖÕØŒÚÙÛÜŸ«»€£§".contains(c)
 }
 
 fn is_hidden(c: char) -> bool {
@@ -146,6 +219,86 @@ mod tests {
 
     fn shown(raw: &str) -> String {
         Text::of(raw).shown()
+    }
+
+    /// Le texte d'origine, retrouvé depuis ce qui est montré : si c'est toujours possible, deux textes
+    /// différents ne se montrent jamais pareil.
+    fn undone(text: &Text) -> String {
+        let mut raw = String::new();
+        let mut pieces = text.pieces().iter().peekable();
+        while let Some(piece) = pieces.next() {
+            if !piece.mark {
+                raw.extend(piece.text.chars().map(|c| if c == SPACE { ' ' } else { c }));
+                continue;
+            }
+            let mut rest = piece.text.as_str();
+            while let Some(c) = rest.chars().next() {
+                rest = &rest[c.len_utf8()..];
+                match c {
+                    '⏎' => assert!(
+                        !rest.is_empty() || pieces.peek().is_some_and(|next| next.text.starts_with('\n'))
+                    ),
+                    '⇥' => {}
+                    '\t' => raw.push('\t'),
+                    '⟦' => {
+                        let (code, after) = rest.split_once('⟧').expect("une marque entière");
+                        rest = after;
+                        let n = u32::from_str_radix(code.strip_prefix("U+").unwrap(), 16).unwrap();
+                        let c = char::from_u32(n).unwrap();
+                        // un caractère montré avec son numéro est déjà là
+                        if !raw.ends_with(c) || is_hidden(c) || is_ours(c) || is_combining(c) {
+                            raw.push(c);
+                        }
+                    }
+                    other => panic!("une marque inconnue : {other:?}"),
+                }
+            }
+        }
+        raw
+    }
+
+    #[test]
+    fn two_different_commands_never_look_the_same() {
+        // la paire du relecteur : l'espace tombait au bout d'une ligne coupée par la bulle
+        let start = format!("rm -rf ~/{}", "d".repeat(40));
+        let pairs = [
+            (format!("{start}/vieux"), format!("{start} /vieux")),
+            ("ls ; rm x".to_owned(), format!("ls{}; rm x", " ".repeat(2000))),
+            ("echo a ".to_owned(), "echo a".to_owned()),
+            ("a · b".to_owned(), "a   b".to_owned()),
+            ("cat pass".to_owned(), "cat p\u{430}ss".to_owned()), // « а » cyrillique
+            ("rm -rf".to_owned(), "rm \u{2013}rf".to_owned()),    // tiret demi-cadratin
+            ("\u{e9}t\u{e9}".to_owned(), "e\u{301}te\u{301}".to_owned()), // composé, décomposé
+            ("a\nb".to_owned(), "a b".to_owned()),
+            ("a\tb".to_owned(), "a    b".to_owned()),
+            ("\u{391}".to_owned(), "\u{410}".to_owned()), // « Α » grec, « А » cyrillique
+            ("⟦U+0430⟧".to_owned(), "\u{430}".to_owned()),
+        ];
+        for (one, two) in &pairs {
+            let (a, b) = (Text::code(one), Text::code(two));
+            assert!(a != b && a.shown() != b.shown(), "{one:?} et {two:?}");
+        }
+        // et en général : tout ce qui est montré permet de retrouver le texte exact
+        let mut seed = 7u64;
+        let pool: Vec<char> = " \t\n·⏎⟦⟧-–aаeé\u{301}\u{200B}\u{202E}\u{A0}日'’`xΑ".chars().collect();
+        for _ in 0..20_000 {
+            let mut raw = String::new();
+            for _ in 0..12 {
+                seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                raw.push(pool[(seed >> 33) as usize % pool.len()]);
+            }
+            let text = Text::code(&raw);
+            assert!(!text.pieces().iter().any(|piece| !piece.mark && piece.text.contains(' ')));
+            assert_eq!(undone(&text), raw, "{:?}", text.shown());
+        }
+    }
+
+    #[test]
+    fn prose_shows_the_spaces_that_would_not_be_seen() {
+        assert_eq!(shown("Oui, bien sûr"), "Oui, bien sûr");
+        assert_eq!(shown("Oui   mais"), "Oui···mais");
+        assert_eq!(shown(" a \nb "), "·a·⏎\nb·");
+        assert_eq!(shown(&format!("Oui{}non", " ".repeat(400))).matches(SPACE).count(), 400);
     }
 
     #[test]

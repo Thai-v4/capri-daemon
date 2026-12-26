@@ -614,13 +614,18 @@ sous-agents en arrière-plan restent dans Claude. Ses règles sont plus bas (« 
   dit que son côté, en mots (« côté : elle prend son côté tourné (vers l'intérieur de
   l'écran) »).
   Et `bubble` : **la bulle où l'on répond à Claude Code**, sans rien savoir de lui : ce qu'elle montre
-  (`Bubble`, `Content`, au `Debug` masqué), le texte **démasqué** (`Text::of`, `bubble/unmask.rs` :
-  tout caractère invisible, de contrôle, de sens de lecture ou de droite à gauche devient une marque
-  `⟦U+202E⟧`, un retour à la ligne `⏎`, jamais une coupe), où elle se pose (`place` : jamais sur le
-  curseur ni à moins de `CLEARANCE`), et **quand un clic compte** (`Guard` : `ARM_AFTER`, une seconde,
-  recomptée à chaque demande et à chaque déplacement ; la souris vue ailleurs que sur les boutons ;
-  un appui jugé quand il **commence** puis quand il finit, `press`, `release` ; « Autoriser »
-  seulement après `seen_end`). Horloge passée en paramètre.
+  (`Bubble`, `Content`, au `Debug` masqué), le texte **démasqué** (`bubble/unmask.rs`) : `Text::code`
+  pour ce qu'on autorise, où **deux textes différents ne se montrent jamais pareil** (chaque espace est
+  un point, `SPACE` ; tout ce qui n'est ni ASCII ni d'une courte liste, `is_plain`, porte son numéro ;
+  un essai retrouve le texte exact depuis ce qui est montré), `Text::of` pour de la prose ; dans les
+  deux, tout caractère invisible, de contrôle, de sens de lecture ou de droite à gauche devient une
+  marque `⟦U+202E⟧`, un retour à la ligne `⏎`, jamais une coupe. Ce qui est trop long pour y être lu
+  (`Bubble::is_showable`, `MOST_LINES`), où elle se pose (`place` : jamais sur le curseur ni à moins de
+  `CLEARANCE`), et **quand un clic compte** (`Guard`) : rien n'est acquis sans avoir été constaté à un
+  pas (`tick`, `Sight`) où elle était visible ; `ARM_AFTER`, une seconde, la souris vue ailleurs que sur
+  les boutons, et, pour « Autoriser », la fin du texte vue ; tout recommence à chaque demande, à chaque
+  déplacement, dès qu'elle n'est plus visible et après `GAP` sans pas ; un appui est jugé à l'heure où il
+  a été **fait** (`press`, `release`, `allows`). Horloge passée en paramètre.
   Et `music` : de la musique joue-t-elle, d'après l'état que les lecteurs connus ont annoncé
   (`PlayerState`, lu de la seule valeur de `STATE_KEY` : trois valeurs exactes, tout le reste vaut
   « ne joue pas ») ; sans délai (une lecture compte tout de suite, une pause l'arrête tout de
@@ -2374,25 +2379,36 @@ une fausse commande `security` placée en tête du `PATH`.
      celle de Claude. **Un refus porte `interrupt: true`** : Claude s'arrête et attend, comme sur
      « No » (comparé à l'écran et par l'événement `Interrupt`). Aucun événement suivi ne le dit :
      l'app le signale elle-même au suivi (`Tracker::stopped`), sinon Capri croirait qu'il attend ;
-  2. tout ce que l'outil recevra est montré, entier et démasqué ; ce qu'on ne sait pas montrer n'est
-     pas transmis, et ce qui ne tient pas à l'écran est rendu à Claude sans retenir la suite
-     (`bubble::fits`). Toute réponse passe par `Guard`, y compris pendant les essais ;
+  2. tout ce que l'outil recevra est montré, entier et par `Text::code` (seule la description d'une
+     commande est de la prose) ; une ligne coupée par la bulle porte « ↪ » en marge (`CodeView`). Ce
+     qu'on ne sait pas montrer n'est pas transmis : une question avec **un champ de plus** que ceux de la
+     documentation reste dans Claude (`Ask::questions`), et ce qui est trop long ou ne tient pas à
+     l'écran lui est rendu sans retenir la suite (`is_showable`, `bubble::fits`). Une demande est
+     composée une fois, jamais à chaque essai de lui trouver une place. Toute réponse passe par `Guard`,
+     avec `NSEvent.timestamp` et `systemUptime` (la même horloge), y compris pendant les essais ;
+     « visible » (`is_seen`) : `occlusionState`, écran allumé, session à l'écran et déverrouillée (cette
+     dernière clé, `CGSSessionScreenIsLocked`, n'est pas documentée et ne fait que refuser). Redevenue
+     visible, elle est reposée loin de la souris ;
   3. la bulle ne prend ni le premier plan ni le clavier d'elle-même (⌃⌥R le lui donne). Un message de
      l'app tombé pendant qu'elle est ouverte s'affiche quand elle se ferme. Allumée mais pas démarrée
      (`answer::Running` : une autre Capri écoute déjà), la rubrique le dit ;
   4. le hook est branché sur `PermissionRequest`, jamais sur `PreToolUse` (Claude n'afficherait pas la
      question), et ne sollicite Capri que si l'état de la session (`sessions/<processus>.json`, **pas
      documenté**) dit `waiting` : sinon `claude -p` attendrait pour rien. Pour un **sous-agent**,
-     Claude n'affiche rien tant qu'un hook attend : le hook s'en va en un dixième de seconde ;
+     Claude n'affiche rien tant qu'un hook attend : **toute demande qui porte `agent_id` reste dans
+     Claude**, sans regarder cet état, qui vaut pour toute la session ;
   5. rien n'est gardé, ni écrit au journal à aucun niveau, ni donné au cerveau ou à la voix : le
      journal dit « autorisation » ou « question », combien attendent, et ce que la demande est
      devenue ;
   6. à revérifier à chaque version de Claude Code qui touche aux hooks. Après un changement de ce qui
-     se voit : `capri answers shots <dossier>` (hors du dépôt), qui vérifie aussi le parcours au
-     clavier et ce que VoiceOver y trouve (noms, rôles, ordre, états ; AppKit lui présente la
-     **cellule** d'un bouton : c'est elle qu'on nomme). `CAPRI_ANSWERS_REHEARSAL=<fichier>` (version
+     se voit : `capri answers shots <dossier>` (hors du dépôt ; ou l'essai ignoré `bulle_de_reponse`), qui vérifie aussi le parcours au
+     clavier, ce que VoiceOver y trouve (noms, rôles, ordre, états ; AppKit lui présente la
+     **cellule** d'un bouton : c'est elle qu'on nomme), ce que la garde refuse, et que des commandes
+     voisines ne donnent jamais la même image ; code de sortie non nul au moindre échec. `CAPRI_ANSWERS_REHEARSAL=<fichier>` (version
      de débogage) joue dans la vraie bulle les gestes écrits dans ce fichier, par la même garde ;
-     Capri et sa bulle y sont invisibles, et la vraie souris les traverse.
+     Capri et sa bulle y sont invisibles, et la vraie souris les traverse ;
+  7. la vérification du programme en face (`capri_ipc::ask`) évite les erreurs, **pas un programme
+     malveillant du même compte** : ne jamais écrire le contraire.
 - Le protocole du hook n'évolue que par des champs facultatifs, sans changer de version : une
   Capri ancienne et un hook récent, ou l'inverse, se comprennent (testé avec une copie de
   l'ancien protocole).

@@ -51,7 +51,11 @@ mod imp {
             match *self {}
         }
 
-        pub fn tick(&self) {
+        pub fn forget(&self) {
+            match *self {}
+        }
+
+        pub fn tick(&self) -> bool {
             match *self {}
         }
 
@@ -106,6 +110,41 @@ mod imp {
         pub fn rehearse(&self, _: &str) -> bool {
             match *self {}
         }
+
+        #[cfg(debug_assertions)]
+        pub fn click_while_frozen(&self, _: &str, _: f64, _: f64, _: bool) -> Option<Reply> {
+            match *self {}
+        }
+
+        #[cfg(debug_assertions)]
+        pub fn click_in_time(&self, _: &str) -> Option<Reply> {
+            match *self {}
+        }
+
+        #[cfg(debug_assertions)]
+        pub fn marked_breaks(&self) -> usize {
+            match *self {}
+        }
+
+        #[cfg(debug_assertions)]
+        pub fn answer_late(&self, _: &str, _: f64, _: f64) -> Option<Reply> {
+            match *self {}
+        }
+
+        #[cfg(debug_assertions)]
+        pub fn is_recomposed(&self, _: &Bubble) -> bool {
+            match *self {}
+        }
+
+        #[cfg(debug_assertions)]
+        pub fn answer_unseen(&self, _: &str) -> Option<Reply> {
+            match *self {}
+        }
+
+        #[cfg(debug_assertions)]
+        pub fn click_once_moved(&self, _: &str) -> Option<Reply> {
+            match *self {}
+        }
     }
 }
 
@@ -129,7 +168,8 @@ impl BubbleWindow {
 
     /// Montre cette demande, sans prendre ni le premier plan ni le clavier. `place` reçoit la taille
     /// de la bulle et rend son coin haut gauche (en pixels physiques de l'overlay), ou `None` s'il
-    /// n'y a pas de place : la bulle est alors cachée, et ceci rend `false`. Si elle montre déjà
+    /// n'y a pas de place : la bulle est alors cachée, et ceci rend `false` ; elle reste composée pour
+    /// le prochain essai. Si elle montre déjà
     /// cette demande, seul le nombre d'autres demandes est mis à jour, et `place` n'est pas appelé.
     pub fn present(
         &self,
@@ -140,14 +180,19 @@ impl BubbleWindow {
         self.0.present(bubble, overlay, place)
     }
 
-    /// La déplace. Le délai de ses boutons recommence.
+    /// La déplace. Tout recommence : le délai de ses boutons, la souris, la lecture.
     pub fn move_to(&self, overlay: &Overlay, at: Vec2) {
         self.0.move_to(overlay, at);
     }
 
-    /// La cache, et rend le clavier si elle l'avait.
+    /// La cache, et rend le clavier si elle l'avait. Elle garde ce qu'elle montrait, pour le remontrer.
     pub fn hide(&self) {
         self.0.hide();
+    }
+
+    /// La cache et oublie tout ce qu'elle montrait : il n'y a plus de demande.
+    pub fn forget(&self) {
+        self.0.forget();
     }
 
     /// Le numéro de la demande qu'elle montre.
@@ -161,9 +206,11 @@ impl BubbleWindow {
     }
 
     /// À chaque pas, tant qu'elle est montrée : où est la souris, le texte a-t-il été vu jusqu'au
-    /// bout, et l'aspect de ses boutons.
-    pub fn tick(&self) {
-        self.0.tick();
+    /// bout, et l'aspect de ses boutons. Rend `true` si tout a recommencé : elle n'était pas visible,
+    /// macOS l'a déplacée, ou trop de temps a passé. Où est la souris par rapport à elle n'est alors
+    /// plus connu : il faut la reposer.
+    pub fn tick(&self) -> bool {
+        self.0.tick()
     }
 
     /// Lui donne le clavier, sur le texte de la demande, jamais sur un bouton.
@@ -224,11 +271,57 @@ impl BubbleWindow {
         self.0.press_key(title, key)
     }
 
-    /// Pour les essais, en version de débogage : le bouton de ce titre, pressé comme le ferait
-    /// VoiceOver, ou, précédé de `souris `, cliqué par un clic envoyé à cette fenêtre seule (`tenir ` : relâché trois secondes et demie après) ; ou `fin`, le texte défilé jusqu'au bout. Rend `false` s'il n'existe pas. Passe par
-    /// la même garde que le reste.
+    /// Pour les essais, en version de débogage, par la même garde que le reste ; rend `false` si le
+    /// bouton n'existe pas :
+    /// - le titre d'un bouton, pressé comme le ferait VoiceOver ;
+    /// - `souris ` et ce titre : un clic envoyé à cette fenêtre seule ; `tenir ` : relâché trois
+    ///   secondes et demie après ;
+    /// - `fin` : le texte défilé jusqu'au bout ;
+    /// - `masquer`, `remontrer`, `déplacer` : la fenêtre, comme le ferait macOS, sans prévenir.
     #[cfg(debug_assertions)]
     pub fn rehearse(&self, what: &str) -> bool {
         self.0.rehearse(what)
+    }
+}
+
+/// Les gestes que la garde doit refuser, joués sur la vraie fenêtre, jamais montrée
+/// ([`BubbleWindow::for_shots`]) : ce que la bulle répond.
+#[cfg(debug_assertions)]
+impl BubbleWindow {
+    /// Un clic sur ce bouton `clicked` secondes après l'apparition, Capri figée pendant `stall`
+    /// secondes, le clic traité avant ou après (`late`) que la boucle ait repris.
+    pub fn click_while_frozen(&self, title: &str, clicked: f64, stall: f64, late: bool) -> Option<Reply> {
+        self.0.click_while_frozen(title, clicked, stall, late)
+    }
+
+    /// Combien de lignes de la commande la bulle signale comme coupées par elle.
+    pub fn marked_breaks(&self) -> usize {
+        self.0.marked_breaks()
+    }
+
+    /// Un clic, puis Espace, faits `made` secondes après l'apparition et traités à `handled` seulement,
+    /// la boucle ayant tourné tout du long.
+    pub fn answer_late(&self, title: &str, made: f64, handled: f64) -> Option<Reply> {
+        self.0.answer_late(title, made, handled)
+    }
+
+    /// Un clic ordinaire, une fois le délai passé : le témoin.
+    pub fn click_in_time(&self, title: &str) -> Option<Reply> {
+        self.0.click_in_time(title)
+    }
+
+    /// Cachée faute de place, puis essayée de nouveau : tout est-il refait ?
+    pub fn is_recomposed(&self, bubble: &Bubble) -> bool {
+        self.0.is_recomposed(bubble)
+    }
+
+    /// Un clic puis Espace, alors que macOS dit que la fenêtre n'est pas visible.
+    pub fn answer_unseen(&self, title: &str) -> Option<Reply> {
+        self.0.answer_unseen(title)
+    }
+
+    /// Un clic alors que macOS vient de déplacer la fenêtre.
+    pub fn click_once_moved(&self, title: &str) -> Option<Reply> {
+        self.0.click_once_moved(title)
     }
 }

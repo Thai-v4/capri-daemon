@@ -17,7 +17,8 @@
 //!   bloqué ailleurs n'arrive jamais ici ;
 //! - sans réponse (hook sorti sans rien écrire, tué, ou trop long), la demande reste dans Claude ;
 //! - **sauf pour un sous-agent en arrière-plan** : là, Claude n'affiche rien tant qu'un hook attend.
-//!   Répondre aux deux endroits y est impossible ; le hook s'en va aussitôt, et on répond dans Claude.
+//!   Répondre aux deux endroits y est impossible : toute demande qui porte un `agent_id` reste dans
+//!   Claude, quel que soit l'état de la session ([`Ask::from_hook`]).
 //!
 //! **On ne sollicite Capri que si Claude attend vraiment** ([`awaits`]) : Claude Code note l'état de
 //! chaque session dans `sessions/<processus>.json` de son dossier (`status` : `waiting` pendant une
@@ -36,7 +37,6 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::hook_input::in_an_agent;
 use crate::protocol::{Event, Message};
 use crate::text::one_line;
 
@@ -122,6 +122,7 @@ impl AnswerSettings {
 
 /// Une demande de Claude Code, telle que le hook la transmet : une ligne JSON.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Ask {
     v: u32,
     pub session: String,
@@ -129,11 +130,6 @@ pub struct Ask {
     pub cwd: String,
     /// L'heure de la demande vue par le hook, en millisecondes depuis 1970.
     pub at_ms: u64,
-    /// L'identifiant du sous-agent, et son type, si la demande vient de lui.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent_type: Option<String>,
     /// L'app où tourne la session (son identifiant de bundle), pour y ramener l'utilisateur.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<String>,
@@ -147,7 +143,6 @@ impl fmt::Debug for Ask {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Ask")
             .field("question", &self.is_question())
-            .field("sous-agent", &self.agent_id.is_some())
             .field("champs", &self.input.len())
             .finish()
     }
@@ -156,6 +151,8 @@ impl fmt::Debug for Ask {
 /// Une question d'`AskUserQuestion`.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Question {
+    /// Le titre court que Claude lui donne ; vide s'il n'y en a pas.
+    pub header: String,
     pub text: String,
     pub multiple: bool,
     /// Chaque choix : ce qu'il s'appelle, et ce qu'il veut dire.
@@ -173,24 +170,27 @@ impl Ask {
     /// bulle sait montrer entière et rendre exactement ; elle reste alors dans Claude.
     ///
     /// Restent toujours dans Claude : l'accord sur un plan (`ExitPlanMode` : y répondre choisit
-    /// aussi un mode de permission), et des questions dont la forme n'est pas celle attendue.
+    /// aussi un mode de permission), des questions dont la forme n'est pas celle attendue, et **tout ce
+    /// que demande un sous-agent**. Claude ne l'afficherait pas tant qu'on attend, et l'état de la
+    /// session n'aide pas à le savoir : il vaut pour elle entière, et la conversation principale peut
+    /// attendre de son côté.
     pub fn from_hook(entry: &str, at_ms: u64, app: Option<String>) -> Option<Self> {
         let Value::Object(mut entry) = serde_json::from_str(entry).ok()? else { return None };
         if entry.get("hook_event_name")?.as_str()? != "PermissionRequest" {
             return None;
         }
+        if entry.get("agent_id").is_some_and(|id| !id.is_null()) {
+            return None;
+        }
         let text = |entry: &Map<String, Value>, name: &str| {
             entry.get(name).and_then(Value::as_str).filter(|text| !text.trim().is_empty()).map(str::to_owned)
         };
-        let agent_id = text(&entry, "agent_id").filter(|id| in_an_agent(Some(id)));
         let Some(Value::Object(input)) = entry.remove("tool_input") else { return None };
         let ask = Self {
             v: VERSION,
             session: text(&entry, "session_id")?,
             cwd: text(&entry, "cwd")?,
             at_ms,
-            agent_type: agent_id.as_ref().and_then(|_| text(&entry, "agent_type")),
-            agent_id,
             app: app.filter(|app| is_bundle_id(app)),
             tool: text(&entry, "tool_name")?,
             input,
@@ -212,30 +212,45 @@ impl Ask {
 
     /// Les questions, si c'en est, et si on sait y répondre sans ambiguïté : une à quatre, chacune
     /// avec un texte à elle (c'est lui qui désigne la réponse) et des choix aux noms distincts.
+    ///
+    /// **Un champ de plus, et ce n'en est pas** : la bulle montrerait une question incomplète. C'est le
+    /// cas de l'aperçu d'un choix (`preview`), que la page des hooks ne décrit pas.
     pub fn questions(&self) -> Option<Vec<Question>> {
+        let only = |object: &Map<String, Value>, known: &[&str]| {
+            object.keys().all(|name| known.contains(&name.as_str())).then_some(())
+        };
+        // absent, ou un texte : toute autre chose serait passée sous silence
+        let optional = |object: &Map<String, Value>, name: &str| match object.get(name) {
+            None => Some(String::new()),
+            Some(value) => value.as_str().map(str::to_owned),
+        };
+        let required = |object: &Map<String, Value>, name: &str| {
+            object.get(name)?.as_str().filter(|text| !text.trim().is_empty()).map(str::to_owned)
+        };
         if !self.is_question() {
             return None;
         }
-        let questions = self.input.get("questions")?.as_array()?;
+        only(&self.input, &["questions"])?;
         let read = |question: &Value| {
-            let choices = question.get("options")?.as_array()?;
-            let choices: Option<Vec<(String, String)>> = choices
-                .iter()
-                .map(|choice| {
-                    let label = choice.get("label")?.as_str().filter(|label| !label.trim().is_empty())?;
-                    let detail = choice.get("description").and_then(Value::as_str).unwrap_or_default();
-                    Some((label.to_owned(), detail.to_owned()))
-                })
-                .collect();
-            let choices = choices.filter(|choices| !choices.is_empty())?;
+            let question = question.as_object()?;
+            only(question, &["question", "header", "options", "multiSelect"])?;
+            let read = |choice: &Value| {
+                let choice = choice.as_object()?;
+                only(choice, &["label", "description"])?;
+                Some((required(choice, "label")?, optional(choice, "description")?))
+            };
+            let choices: Vec<_> =
+                question.get("options")?.as_array()?.iter().map(read).collect::<Option<_>>()?;
             let distinct: HashSet<&str> = choices.iter().map(|(label, _)| label.as_str()).collect();
-            (distinct.len() == choices.len()).then_some(())?;
+            (!choices.is_empty() && distinct.len() == choices.len()).then_some(())?;
             Some(Question {
-                text: question.get("question")?.as_str().filter(|text| !text.trim().is_empty())?.to_owned(),
-                multiple: question.get("multiSelect").and_then(Value::as_bool).unwrap_or(false),
+                header: optional(question, "header")?,
+                text: required(question, "question")?,
+                multiple: question.get("multiSelect").map_or(Some(false), Value::as_bool)?,
                 choices,
             })
         };
+        let questions = self.input.get("questions")?.as_array()?;
         let questions: Vec<Question> = questions.iter().map(read).collect::<Option<_>>()?;
         let distinct: HashSet<&str> = questions.iter().map(|question| question.text.as_str()).collect();
         ((1..=4).contains(&questions.len()) && distinct.len() == questions.len()).then_some(questions)
@@ -397,7 +412,7 @@ impl<C> Desk<C> {
     }
 
     /// Lâche ce que cet événement de la même session rend périmé : la session finit, un nouveau
-    /// prompt part, ou celui qui demandait a fini son tour. Un événement d'avant la demande (les
+    /// prompt part, ou elle a fini son tour (pas celui d'un sous-agent). Un événement d'avant la demande (les
     /// hooks sont asynchrones) ne compte pas. Rend combien.
     pub fn hear(&mut self, message: &Message) -> usize {
         let before = self.waiting.len();
@@ -405,12 +420,7 @@ impl<C> Desk<C> {
             let over = match &message.event {
                 Event::SessionEnd { .. } => true,
                 Event::TurnStart | Event::TurnEnd { .. } | Event::TurnFailed { .. } => {
-                    message.agent.is_none() && ask.agent_id.is_none()
-                }
-                Event::AgentEnd { agent_id, .. } => {
-                    // le message porte une version raccourcie de l'identifiant, comparée de même
-                    agent_id.is_some()
-                        && *agent_id == ask.agent_id.as_ref().map(|id| one_line(id, MAX_NAME_CHARS))
+                    message.agent.is_none()
                 }
                 _ => false,
             };
@@ -517,13 +527,12 @@ mod tests {
 
     #[test]
     fn answers_carry_the_original_questions() {
-        let input = json!({ "questions": [question(false), question(true)], "extra": 1 });
+        let input = json!({ "questions": [question(false), question(true)] });
         let ask = ask("AskUserQuestion", input.clone()).unwrap();
         let output = hook_output(&ask, &Verdict::Answer { picks: vec![vec![1], vec![0, 2]] }).unwrap();
         let decision = decision(&output);
         assert_eq!(decision["behavior"], "allow");
         assert_eq!(decision["updatedInput"]["questions"], input["questions"]);
-        assert_eq!(decision["updatedInput"]["extra"], 1);
         assert_eq!(decision["updatedInput"]["answers"], json!({ "Lequel ?": "B", "Lesquels ?": "A, C" }));
     }
 
@@ -620,41 +629,58 @@ mod tests {
     }
 
     #[test]
-    fn what_happens_in_the_session_makes_a_request_stale() {
-        let in_agent = |id: &str| {
+    fn what_a_subagent_asks_always_stays_in_claude() {
+        for id in [json!("a1"), json!(""), json!(3)] {
             let mut entry = entry("Bash", json!({ "command": "x" }));
-            entry["agent_id"] = json!(id);
-            entry["agent_type"] = json!("Explore");
-            Ask::from_hook(&entry.to_string(), 1000, None).unwrap()
+            entry["agent_id"] = id;
+            assert_eq!(Ask::from_hook(&entry.to_string(), 0, None), None, "{entry}");
+        }
+        // une session lancée avec `--agent` est bien la principale : elle n'a que ce type
+        let mut main = entry("Bash", json!({ "command": "x" }));
+        main["agent_type"] = json!("relecteur");
+        assert!(Ask::from_hook(&main.to_string(), 0, None).is_some());
+        // et une ligne qui dirait autre chose que ce qu'on attend n'est pas une demande
+        let line = bash("x").encode().unwrap().replacen('{', r#"{"agent_id":"a1","#, 1);
+        assert_eq!(Ask::decode(&line), None);
+    }
+
+    #[test]
+    fn a_question_with_something_the_bubble_would_not_show_stays_in_claude() {
+        let with = |change: &dyn Fn(&mut Value)| {
+            let mut input = json!({ "questions": [question(false)] });
+            change(&mut input);
+            ask("AskUserQuestion", input).is_some()
         };
-        let fresh = || {
-            let mut desk = Desk::default();
-            desk.add(bash("principal"), "principal").unwrap();
-            desk.add(in_agent("a1"), "a1").unwrap();
-            desk.add(in_agent("a2"), "a2").unwrap();
-            desk
-        };
+        assert!(with(&|_| ()));
+        assert!(!with(&|input| input["questions"][0]["options"][0]["preview"] = json!("SUPPRIME la base")));
+        assert!(!with(&|input| input["questions"][0]["nouveau"] = json!(null)));
+        assert!(!with(&|input| input["metadata"] = json!({ "source": "x" })));
+        assert!(!with(&|input| input["questions"][0]["multiSelect"] = json!("oui")));
+        assert!(!with(&|input| input["questions"][0]["header"] = json!(["h"])));
+        assert!(!with(&|input| input["questions"][0]["options"][0]["description"] = json!(1)));
+        let asked = ask("AskUserQuestion", json!({ "questions": [question(false)] })).unwrap();
+        assert_eq!(asked.questions().unwrap()[0].header, "h");
+    }
+
+    #[test]
+    fn what_happens_in_the_session_makes_a_request_stale() {
         let left = |event: Message| {
-            let mut desk = fresh();
+            let mut desk = Desk::default();
+            desk.add(bash("x"), ()).unwrap();
             desk.hear(&event);
-            desk.waiting.iter().map(|waiting| waiting.line).collect::<Vec<_>>()
+            desk.len()
         };
-        let all = ["principal", "a1", "a2"];
         let end = || Event::TurnEnd { said: None };
-        assert_eq!(
-            left(message("s1", 2000, None, end())),
-            ["a1", "a2"],
-            "un sous-agent peut encore demander"
-        );
-        assert_eq!(left(message("s1", 2000, None, Event::TurnStart)), ["a1", "a2"]);
-        assert_eq!(left(message("s1", 2000, None, Event::SessionEnd { reason: None })), [""; 0]);
-        let agent_end = |id: &str| Event::AgentEnd { agent_type: None, agent_id: Some(id.into()) };
-        assert_eq!(left(message("s1", 2000, None, agent_end("a1"))), ["principal", "a2"]);
-        assert_eq!(left(message("s2", 2000, None, Event::SessionEnd { reason: None })), all, "autre session");
-        assert_eq!(left(message("s1", 999, None, end())), all, "un événement d'avant");
-        assert_eq!(left(message("s1", 2000, Some("Explore"), end())), all);
+        assert_eq!(left(message("s1", 2000, None, end())), 0);
+        assert_eq!(left(message("s1", 2000, None, Event::TurnStart)), 0);
+        assert_eq!(left(message("s1", 2000, None, Event::SessionEnd { reason: None })), 0);
+        assert_eq!(left(message("s2", 2000, None, Event::SessionEnd { reason: None })), 1, "autre session");
+        assert_eq!(left(message("s1", 999, None, end())), 1, "un événement d'avant");
+        assert_eq!(left(message("s1", 2000, Some("Explore"), end())), 1, "un sous-agent a fini son tour");
+        let agent_end = Event::AgentEnd { agent_type: None, agent_id: Some("a1".into()) };
+        assert_eq!(left(message("s1", 2000, None, agent_end)), 1);
         let tool = Event::ToolEnd { tool: "Bash".into(), id: None, duration_ms: None };
-        assert_eq!(left(message("s1", 2000, None, tool)), all, "un autre outil, lancé en même temps");
+        assert_eq!(left(message("s1", 2000, None, tool)), 1, "un autre outil, lancé en même temps");
     }
 
     #[test]

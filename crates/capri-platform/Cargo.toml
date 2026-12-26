@@ -28,8 +28,12 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
 ] }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
     "std",
+    "CGDirectDisplay", # la bulle : l'écran est-il allumé ?
+    "CGDisplayConfiguration",
     "CGGeometry",
+    "CGSession", # la bulle : la session est-elle à l'écran, et déverrouillée ?
     "CGWindow",
+    "libc", # CGDisplayIsAsleep
 ] }
 # Le trousseau de session (SecItem…). Déjà tiré par le TLS du système (native-tls) : aucun
 # crate de plus.
@@ -81,10 +85,12 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSDate", # avec NSRunLoop : laisser la voix finir, en ligne de commande
     "NSDictionary", # l'état d'un lecteur, seule clé lue de son annonce
     "NSDistributedNotificationCenter", # les annonces des lecteurs de musique connus
+    "NSEnumerator", # parcourir un tableau du système
     "NSError",
     "NSLocale",
     "NSGeometry",
     "NSNotification",
+    "NSProcessInfo", # la bulle : l'horloge des événements de la souris et du clavier
     "NSRange",
     "NSRunLoop",
     "NSString",
@@ -127,6 +133,7 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSMenuItem",
     "NSPanel",
     "NSParagraphStyle", # la bulle : couper n'importe où plutôt que cacher, toujours de gauche à droite
+    "NSPasteboard", # la bulle : copier une commande telle quelle
     "NSPopUpButton",
     "NSPopUpButtonCell",
     "NSResponder",

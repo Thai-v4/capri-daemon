@@ -8,7 +8,10 @@
 //!
 //! La bulle n'est là que si Capri l'est, immobile, et qu'on ne se parle pas. Sinon la demande attend,
 //! et reste de toute façon dans Claude. Elle suit Capri quand celle-ci change de place, sauf si la
-//! souris est sur elle ou si elle a le clavier : elle ne bouge jamais sous un geste.
+//! souris est sur elle ou si elle a le clavier : elle ne bouge jamais sous un geste. Redevenue visible
+//! (écran déverrouillé, rallumé), elle est reposée loin de la souris, qui a pu bouger entre-temps.
+//!
+//! Une demande trop longue pour être montrée entière et lue (`Bubble::is_showable`) reste dans Claude.
 //!
 //! Le journal dit qu'une demande est arrivée et ce qu'elle est devenue, **jamais ce qu'elle
 //! contient**. Rien n'en est gardé une fois répondu.
@@ -57,8 +60,12 @@ pub struct AnswersView {
     window: BubbleWindow,
     /// Où elle était quand la bulle s'est posée.
     beside: Vec2,
-    /// Combien d'autres demandes la bulle annonce : recomposée seulement si cela change.
+    /// La demande de tête telle que la bulle la montre : composée une fois, jamais à chaque pas.
+    bubble: Option<Bubble>,
+    /// Combien d'autres demandes elle annonce.
     others: usize,
+    /// Elle n'était pas visible, ou macOS l'a déplacée : à reposer loin de la souris.
+    adrift: bool,
     /// Combien de pas attendre avant de lui chercher de nouveau une place.
     pause: u32,
     /// Les sessions que des refus viennent d'arrêter, à dire au bandeau.
@@ -114,7 +121,9 @@ impl AnswersView {
             desk: Desk::default(),
             window,
             beside: Vec2::ZERO,
+            bubble: None,
             others: 0,
+            adrift: false,
             pause: 0,
             stopped: Vec::new(),
             endpoint,
@@ -180,6 +189,9 @@ impl AnswersView {
     /// Un pas : la bulle montre la première demande, près de Capri, ou se cache.
     pub fn step(&mut self, stage: &Stage, events: &[Message]) {
         self.sort_out(events);
+        if self.desk.is_empty() && self.bubble.take().is_some() {
+            self.window.forget(); // rien n'est gardé d'une demande finie
+        }
         let front = self.desk.front();
         let Some((id, ask, others)) = front.filter(|_| stage.free) else {
             if self.window.shown().is_some() {
@@ -187,6 +199,18 @@ impl AnswersView {
             }
             return;
         };
+        let bubble = match self.bubble.take().filter(|bubble| bubble.id == id) {
+            Some(bubble) => self.bubble.insert(Bubble { others, ..bubble }),
+            None => {
+                self.pause = 0;
+                self.bubble.insert(bubble_of(ask, id, others, self.home.as_deref()))
+            }
+        };
+        if !bubble.is_showable() {
+            log::info!("demande trop longue pour une bulle : laissée à Claude");
+            drop(self.desk.take(id));
+            return;
+        }
         let scale = stage.overlay.scale_factor() as f32;
         let too_big = Cell::new(false);
         let place = |size: Vec2| {
@@ -202,9 +226,8 @@ impl AnswersView {
             // pas de place la dernière fois (la souris est là où elle irait) : on réessaie bientôt
             self.pause = self.pause.saturating_sub(1);
             if stage.still && self.pause == 0 {
-                let bubble = bubble_of(ask, id, others, self.home.as_deref());
-                if self.window.present(&bubble, stage.overlay, place) {
-                    (self.beside, self.others) = (stage.her.min, others);
+                if self.window.present(bubble, stage.overlay, place) {
+                    (self.beside, self.others, self.adrift) = (stage.her.min, others, false);
                 } else if too_big.get() {
                     // jamais montrée à moitié : elle reste dans Claude, et la suivante prend son tour
                     log::info!("demande trop grande pour cet écran : laissée à Claude");
@@ -217,18 +240,25 @@ impl AnswersView {
         }
         if self.others != others {
             self.others = others;
-            self.window.present(&bubble_of(ask, id, others, self.home.as_deref()), stage.overlay, place);
+            self.window.present(bubble, stage.overlay, place);
+        }
+        if self.window.tick() {
+            self.adrift = true;
+            return;
         }
         let moved = (stage.her.min - self.beside).length() > FOLLOW_POINTS * scale;
-        if moved && stage.still && !self.holds(stage) {
+        if stage.still && (self.adrift || (moved && !self.holds(stage))) {
             self.beside = stage.her.min;
             let rect = self.window.rect(stage.overlay);
             match place(rect.size) {
                 Some(at) if (at - rect.min).length() > 1.0 => self.window.move_to(stage.overlay, at),
-                _ => {}
+                Some(_) => {}
+                // elle reviendra dès qu'elle aura une place loin de la souris
+                None if self.adrift => self.window.hide(),
+                None => {}
             }
+            self.adrift = false;
         }
-        self.window.tick();
     }
 
     /// Est-on en train de s'en servir : la souris sur elle ou tout près, ou le clavier ? Capri ne
@@ -298,10 +328,6 @@ fn listen(endpoint: &Endpoint, hook: PathBuf) -> Result<Receiver<(Ask, AskLine)>
 
 /// Ce que la bulle montre de cette demande : tout ce que l'outil recevra, ou les questions.
 pub fn bubble_of(ask: &Ask, id: u64, others: usize, home: Option<&str>) -> Bubble {
-    let agent = ask.agent_id.as_ref().map(|_| match ask.agent_type.as_deref() {
-        Some(kind) => format!("sous-agent {kind}"),
-        None => "un sous-agent".to_owned(),
-    });
     let (heading, origin, content) = match ask.questions() {
         Some(questions) => {
             let heading = match questions.len() {
@@ -311,6 +337,7 @@ pub fn bubble_of(ask: &Ask, id: u64, others: usize, home: Option<&str>) -> Bubbl
             let questions = questions
                 .into_iter()
                 .map(|question| Question {
+                    header: Text::of(&question.header),
                     text: Text::of(&question.text),
                     multiple: question.multiple,
                     choices: question
@@ -320,12 +347,11 @@ pub fn bubble_of(ask: &Ask, id: u64, others: usize, home: Option<&str>) -> Bubbl
                         .collect(),
                 })
                 .collect();
-            (heading, agent, Content::Questions(questions))
+            (heading, None, Content::Questions(questions))
         }
         None => {
-            let tool = format!("outil {}", ask.tool);
-            let origin = agent.map_or_else(|| tool.clone(), |agent| format!("{tool}  ·  {agent}"));
-            (heading(&ask.tool).to_owned(), Some(origin), Content::Permission { fields: fields(ask) })
+            let tool = Text::label("outil ").then(Text::code(&ask.tool));
+            (heading(&ask.tool).to_owned(), Some(tool), Content::Permission { fields: fields(ask) })
         }
     };
     let path = match home.and_then(|home| Path::new(&ask.cwd).strip_prefix(home).ok()) {
@@ -336,9 +362,9 @@ pub fn bubble_of(ask: &Ask, id: u64, others: usize, home: Option<&str>) -> Bubbl
     Bubble {
         id,
         heading,
-        project: Text::of(file_name(&ask.cwd)),
-        path: Text::of(&path),
-        origin: origin.as_deref().map(Text::of),
+        project: Text::code(file_name(&ask.cwd)),
+        path: Text::code(&path),
+        origin,
         others,
         content,
     }
@@ -355,21 +381,26 @@ fn heading(tool: &str) -> &'static str {
     }
 }
 
-/// Tous les champs, sans exception : ce qu'on autorise est ce qu'on a vu. La commande d'abord, sans
-/// étiquette ; les autres dans l'ordre de Claude, sous leur nom.
+/// Tous les champs, sans exception : ce qu'on autorise est ce qu'on a vu, au caractère près. La
+/// commande d'abord, sans étiquette ; les autres dans l'ordre de Claude, sous leur nom.
 fn fields(ask: &Ask) -> Vec<Field> {
     let shown = |value: &serde_json::Value| match value {
-        serde_json::Value::String(text) => Text::of(text),
-        other => Text::of(&serde_json::to_string_pretty(other).unwrap_or_else(|_| other.to_string())),
+        serde_json::Value::String(text) => Text::code(text),
+        other => Text::code(&serde_json::to_string_pretty(other).unwrap_or_else(|_| other.to_string())),
     };
     let command = ask.input.get("command");
     let first = command.map(|command| Field { name: Text::default(), value: shown(command) });
-    let rest = ask.input.iter().filter(|(name, _)| *name != "command").map(|(name, value)| Field {
-        name: match name.as_str() {
-            "description" => Text::of("description (écrite par Claude)"),
-            _ => Text::of(name),
-        },
-        value: shown(value),
+    // une phrase, que rien n'exécute : la seule chose ici qui se lise comme de la prose
+    let is_prose = |name: &str| name == "description" && matches!(ask.tool.as_str(), "Bash" | "PowerShell");
+    let rest = ask.input.iter().filter(|(name, _)| *name != "command").map(|(name, value)| match value {
+        serde_json::Value::String(text) if is_prose(name) => {
+            Field { name: Text::label("description (écrite par Claude)"), value: Text::of(text) }
+        }
+        // le texte « 3 » et le nombre 3, que l'outil ne lirait pas pareil, se montreraient pareil
+        serde_json::Value::String(text) if serde_json::from_str::<serde_json::Value>(text).is_ok() => {
+            Field { name: Text::code(name).then(Text::label(" (texte)")), value: shown(value) }
+        }
+        _ => Field { name: Text::code(name), value: shown(value) },
     });
     first.into_iter().chain(rest).collect()
 }
@@ -380,15 +411,11 @@ mod tests {
 
     use super::*;
 
-    fn ask(tool: &str, input: Value, agent: bool) -> Ask {
-        let mut entry = json!({
+    fn ask(tool: &str, input: Value) -> Ask {
+        let entry = json!({
             "session_id": "s", "cwd": "/Users/moi/dev/projet", "hook_event_name": "PermissionRequest",
             "tool_name": tool, "tool_input": input,
         });
-        if agent {
-            entry["agent_id"] = json!("a1");
-            entry["agent_type"] = json!("Explore");
-        }
         Ask::from_hook(&entry.to_string(), 0, None).expect("une demande")
     }
 
@@ -403,16 +430,15 @@ mod tests {
 
     #[test]
     fn everything_the_tool_will_get_is_shown_the_command_first() {
-        let input =
-            json!({ "description": "Liste", "command": "ls -la\nrm x", "dangerouslyDisableSandbox": true });
-        let bubble = bubble_of(&ask("Bash", input, true), 7, 2, Some("/Users/moi"));
+        let input = json!({ "description": "Liste tout", "command": "ls -la\nrm x", "dangerouslyDisableSandbox": true });
+        let bubble = bubble_of(&ask("Bash", input), 7, 2, Some("/Users/moi"));
         assert_eq!((bubble.id, bubble.others), (7, 2));
         assert_eq!(bubble.heading, "Claude veut lancer une commande");
         assert_eq!((bubble.project.shown(), bubble.path.shown()), ("projet".into(), "~/dev/projet".into()));
-        assert_eq!(bubble.origin.as_ref().unwrap().shown(), "outil Bash  ·  sous-agent Explore");
+        assert_eq!(bubble.origin.as_ref().unwrap().shown(), "outil Bash");
         let expected = [
-            ("", "ls -la⏎\nrm x"),
-            ("description (écrite par Claude)", "Liste"),
+            ("", "ls·-la⏎\nrm·x"),
+            ("description (écrite par Claude)", "Liste tout"),
             ("dangerouslyDisableSandbox", "true"),
         ];
         assert_eq!(shown(&bubble), expected.map(|(name, value)| (name.to_owned(), value.to_owned())));
@@ -421,7 +447,7 @@ mod tests {
     #[test]
     fn an_unknown_tool_hides_nothing() {
         let input = json!({ "b": { "c": [1, "\u{202E}x"] }, "a": "", "command": 3 });
-        let bubble = bubble_of(&ask("mcp__serveur__outil", input, false), 1, 0, None);
+        let bubble = bubble_of(&ask("mcp__serveur__outil", input), 1, 0, None);
         assert_eq!(bubble.heading, "Claude veut utiliser un outil");
         assert_eq!(bubble.path.shown(), "/Users/moi/dev/projet");
         let fields = shown(&bubble);
@@ -430,6 +456,14 @@ mod tests {
         assert!(fields[1].1.contains("⟦U+202E⟧x"), "{fields:?}");
         assert_eq!(fields[2], ("a".to_owned(), String::new()));
         assert_eq!(bubble.hidden(), 1);
+        // une « description » que cet outil-là reçoit pour de bon se lit au caractère près
+        let input = json!({ "description": "a b" });
+        let bubble = bubble_of(&ask("mcp__serveur__outil", input), 1, 0, None);
+        assert_eq!(shown(&bubble), [("description".to_owned(), "a·b".to_owned())]);
+        // ni un texte pour un nombre
+        let of = |input| shown(&bubble_of(&ask("mcp__serveur__outil", input), 1, 0, None));
+        assert_eq!(of(json!({ "n": 3 })), [("n".to_owned(), "3".to_owned())]);
+        assert_eq!(of(json!({ "n": "3" })), [("n (texte)".to_owned(), "3".to_owned())]);
     }
 
     #[test]
@@ -437,12 +471,13 @@ mod tests {
         let input = json!({ "questions": [
             { "question": "Ville ?", "header": "h", "multiSelect": true,
               "options": [{ "label": "Paris", "description": "p" }, { "label": "Lyon" }] }] });
-        let bubble = bubble_of(&ask("AskUserQuestion", input, false), 1, 0, None);
+        let bubble = bubble_of(&ask("AskUserQuestion", input), 1, 0, None);
         assert_eq!(bubble.heading, "Claude te pose une question");
         assert_eq!(bubble.origin, None);
         assert!(!bubble.answers_at_once());
         let Content::Questions(questions) = &bubble.content else { panic!() };
         let labels: Vec<_> = questions[0].choices.iter().map(|choice| choice.label.shown()).collect();
+        assert_eq!(questions[0].header.shown(), "h");
         assert!(questions[0].multiple && labels == ["Paris", "Lyon"]);
     }
 }

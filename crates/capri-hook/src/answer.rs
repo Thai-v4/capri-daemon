@@ -23,11 +23,6 @@ pub const LIFETIME: Duration = Duration::from_secs(ANSWER_FOR_SECS);
 /// L'état de la session passe à « attend l'utilisateur » en même temps que ce hook est lancé
 /// (mesuré : 20 ms d'écart). Passé ce délai, personne n'attend : on ne dérange pas Capri.
 const WAITING_WITHIN: Duration = Duration::from_millis(500);
-/// Pour un sous-agent en arrière-plan, Claude Code **n'affiche rien tant qu'un hook attend**
-/// (essayé, 2.1.358) : ce hook ferait disparaître la demande au lieu de la doubler. L'état ne passe
-/// alors pas à « attend », et on s'en va presque aussitôt : la demande s'affiche dans Claude.
-const AGENT_WAITING_WITHIN: Duration = Duration::from_millis(100);
-const _: () = assert!(AGENT_WAITING_WITHIN.as_millis() * 4 < WAITING_WITHIN.as_millis());
 const SEND_TIMEOUT: Duration = Duration::from_secs(1);
 /// Entre deux lectures de cet état, pendant qu'on attend la réponse.
 const LOOK_EVERY: Duration = Duration::from_millis(200);
@@ -56,10 +51,9 @@ pub fn run() -> Result<&'static str, String> {
     let Some(line) = ask.encode() else { return Ok("demande trop longue, laissée à Claude") };
 
     let session = Session::parent(&ask.session)?;
-    let within = if ask.agent_id.is_some() { AGENT_WAITING_WITHIN } else { WAITING_WITHIN };
     let started = Instant::now();
     while session.awaits() != Some(true) {
-        if started.elapsed() > within {
+        if started.elapsed() > WAITING_WITHIN {
             return Ok("Claude n'attend personne : demande laissée à Claude");
         }
         std::thread::sleep(Duration::from_millis(20));

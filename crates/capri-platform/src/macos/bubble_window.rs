@@ -4,7 +4,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::SystemTime;
 
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -16,16 +16,18 @@ use objc2_app_kit::{
     NSBackgroundColorAttributeName, NSBackingStoreType, NSBezierPath, NSBorderType, NSButton, NSColor,
     NSEvent, NSEventModifierFlags, NSFont, NSFontAttributeName, NSFontWeightMedium, NSFontWeightRegular,
     NSFontWeightSemibold, NSForegroundColorAttributeName, NSLineBreakMode, NSMutableParagraphStyle, NSPanel,
-    NSParagraphStyleAttributeName, NSScrollView, NSScrollerStyle, NSStatusWindowLevel,
-    NSStringDrawingOptions, NSTextField, NSTextView, NSView, NSWindowCollectionBehavior, NSWindowStyleMask,
-    NSWritingDirection,
+    NSParagraphStyleAttributeName, NSPasteboard, NSPasteboardTypeString, NSScrollView, NSScrollerStyle,
+    NSStatusWindowLevel, NSStringDrawingOptions, NSTextField, NSTextView, NSView, NSWindow,
+    NSWindowCollectionBehavior, NSWindowOcclusionState, NSWindowStyleMask, NSWritingDirection,
 };
+use objc2_core_foundation::{CFBoolean, CFDictionary, CFString, CFType};
+use objc2_core_graphics::{CGDisplayIsAsleep, CGMainDisplayID, CGSessionCopyCurrentDictionary};
 use objc2_foundation::{
     NSAttributedString, NSAttributedStringKey, NSDictionary, NSMutableAttributedString, NSNumber, NSPoint,
-    NSRect, NSSize, NSString,
+    NSProcessInfo, NSRange, NSRect, NSSize, NSString,
 };
 
-use capri_core::bubble::{Bubble, Content, Guard, Picks, Press, Question, Reply, Text};
+use capri_core::bubble::{Bubble, Content, GAP, Guard, Picks, Press, Question, Reply, SPACE, Sight, Text};
 use capri_core::geom::{Rect, Vec2};
 use capri_core::intro::glitch::VIOLET;
 
@@ -44,6 +46,10 @@ const MOST_TEXT: f64 = 230.0;
 const MOST_CHOICES: f64 = 340.0;
 const BUTTON_HEIGHT: f64 = 32.0;
 const INSET: f64 = 10.0;
+/// La marge de la commande, où se signale une ligne coupée par la bulle, et ce signe. Dans le texte
+/// lui-même, il porterait son numéro.
+const MARGIN: f64 = 14.0;
+const BREAK: &str = "↪";
 
 /// Une couleur sRGB.
 type Ink = [u8; 4];
@@ -54,6 +60,8 @@ const INK: Ink = [250, 246, 255, 255];
 const QUIET: Ink = [184, 174, 208, 255];
 const WARNING: Ink = [255, 184, 108, 255];
 const MARK_FILL: Ink = [104, 52, 8, 255];
+/// Une espace rendue visible : assez pâle pour lire les mots, assez claire pour la compter.
+const FAINT: Ink = [122, 110, 158, 255];
 const REFUSE: Ink = [255, 122, 146, 255];
 
 fn color([r, g, b, a]: Ink) -> Retained<NSColor> {
@@ -78,7 +86,8 @@ enum Role {
 
 /// Ce que les vues partagent. Tout se passe sur le thread principal.
 struct Shared {
-    clock: Instant,
+    /// La bulle est montrée, et sa demande n'a pas encore de réponse.
+    open: Cell<bool>,
     guard: Cell<Guard>,
     /// L'appui de souris en cours, s'il a commencé quand la garde le permettait.
     press: Cell<Option<Press>>,
@@ -89,11 +98,53 @@ struct Shared {
     picks: RefCell<Picks>,
     replies: RefCell<Vec<(u64, Reply)>>,
     scroll: RefCell<Option<Retained<NSScrollView>>>,
+    /// Rendue en images : une fenêtre jamais montrée, tenue pour visible.
+    #[cfg(debug_assertions)]
+    staged: Cell<bool>,
+}
+
+/// L'heure, sur l'horloge de `NSEvent.timestamp` : les secondes depuis le démarrage, veille exclue.
+fn now() -> f64 {
+    NSProcessInfo::processInfo().systemUptime()
+}
+
+/// L'utilisateur peut-il voir cette fenêtre ? macOS la dit visible (ni recouverte, ni derrière l'écran
+/// verrouillé), l'écran est allumé, et sa session est celle qu'il a devant lui.
+fn is_seen(window: &NSWindow) -> bool {
+    window.occlusionState().contains(NSWindowOcclusionState::Visible)
+        && !CGDisplayIsAsleep(CGMainDisplayID())
+        && session_is_seen()
+}
+
+/// Sa session est-elle à l'écran, et déverrouillée ? Au moindre doute, non.
+fn session_is_seen() -> bool {
+    let Some(session) = CGSessionCopyCurrentDictionary() else { return false };
+    // SAFETY: les clés de ce dictionnaire sont des CFString (`CGSession.h`) et ses valeurs des objets
+    // CoreFoundation ; chaque valeur est vérifiée (`downcast`) avant usage.
+    let session: &CFDictionary<CFString, CFType> = unsafe { session.cast_unchecked() };
+    let says = |key: &'static str| {
+        let value = session.get(&CFString::from_static_str(key));
+        value.and_then(|value| value.downcast::<CFBoolean>().ok()).is_some_and(|value| value.as_bool())
+    };
+    // la première clé est `kCGSessionOnConsoleKey`, de l'en-tête. La seconde n'est pas documentée : elle
+    // ne fait que refuser plus tôt, et son absence ne change rien
+    says("kCGSSessionOnConsoleKey") && !says("CGSSessionScreenIsLocked")
 }
 
 impl Shared {
-    fn now(&self) -> f64 {
-        self.clock.elapsed().as_secs_f64()
+    fn is_seen(&self, window: Option<&NSWindow>) -> bool {
+        #[cfg(debug_assertions)]
+        if self.staged.get() {
+            return true;
+        }
+        window.is_some_and(is_seen)
+    }
+
+    fn guard(&self, change: impl FnOnce(&mut Guard) -> bool) -> bool {
+        let mut guard = self.guard.get();
+        let changed = change(&mut guard);
+        self.guard.set(guard);
+        changed
     }
 
     /// Ce que répondrait ce bouton maintenant ; `None` s'il ne répond rien (il coche, il défile).
@@ -117,15 +168,17 @@ impl Shared {
             _ => true,
         };
         let guard = self.guard.get();
-        ready && self.reply_of(role).is_none_or(|reply| guard.allows(&reply, self.now()))
+        ready && self.reply_of(role).is_none_or(|reply| guard.allows(&reply, now()))
     }
 
-    /// Un bouton de la demande `id` vient d'être pressé : par la souris si un bouton la suit, sinon
-    /// par le clavier ou par VoiceOver. Un bouton ne vaut que pour la demande pour laquelle il a été
-    /// fait : tenu pendant qu'une autre prend la place, il ne répond à rien.
-    fn act(&self, id: u64, role: &Role) {
+    /// Un bouton de la demande `id` vient d'être pressé, à l'instant `at` : par la souris si un bouton la
+    /// suit, sinon par le clavier ou par VoiceOver. Un bouton ne vaut que pour la demande pour laquelle
+    /// il a été fait : tenu pendant qu'une autre prend la place, il ne répond à rien. `seen` : la bulle
+    /// est visible en ce moment même.
+    fn act(&self, id: u64, role: &Role, at: f64, seen: bool) {
         let press = self.press.take();
-        if self.bubble.borrow().as_ref().is_none_or(|bubble| bubble.id != id) {
+        let mine = self.bubble.borrow().as_ref().is_some_and(|bubble| bubble.id == id);
+        if !mine || !self.open.get() || !seen {
             return;
         }
         let Some(reply) = self.reply_of(role) else {
@@ -137,18 +190,20 @@ impl Shared {
         };
         let guard = self.guard.get();
         let accepted = if self.tracking.get() {
-            press.is_some_and(|press| guard.release(press, &reply, self.now()))
+            press.is_some_and(|press| guard.release(press, &reply, at))
         } else {
-            guard.allows(&reply, self.now())
+            guard.allows(&reply, at)
         };
         if accepted && self.is_live(role) {
             self.answer(reply);
         }
     }
 
-    /// Rapporte cette réponse. Une demande n'en a qu'une : la bulle ne montre plus rien ensuite.
+    /// Rapporte cette réponse. Une demande n'en a qu'une : la bulle n'en accepte plus ensuite.
     fn answer(&self, reply: Reply) {
-        if let Some(bubble) = self.bubble.borrow_mut().take() {
+        if let Some(bubble) = self.bubble.borrow().as_ref()
+            && self.open.replace(false)
+        {
             self.replies.borrow_mut().push((bubble.id, reply));
         }
     }
@@ -319,12 +374,14 @@ define_class!(
             true
         }
 
-        /// Un appui n'est suivi que si la garde le permet **au moment où il commence** : un clic déjà
-        /// en route quand la bulle arrive ne presse rien, même relâché plus tard.
+        /// Un appui n'est suivi que si la garde le permet **au moment où il a été fait** (l'heure de
+        /// l'événement, pas celle où il est traité) : un clic déjà en route quand la bulle arrive ne
+        /// presse rien, même si Capri était figée, même relâché plus tard.
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
             let ButtonIvars { shared, role, .. } = self.ivars();
-            let press = shared.guard.get().press(shared.now());
+            let seen = shared.is_seen(self.window().as_deref());
+            let press = shared.guard.get().press(event.timestamp()).filter(|_| seen);
             if press.is_none() && *role != Role::More {
                 return;
             }
@@ -353,7 +410,7 @@ define_class!(
                 | NSEventModifierFlags::Shift;
             let space = event.charactersIgnoringModifiers().is_some_and(|key| key.to_string() == " ");
             if space && !event.isARepeat() && !event.modifierFlags().intersects(held) {
-                self.ivars().press_by_key(self);
+                self.press_by_key(event.timestamp());
                 return;
             }
             if !space {
@@ -365,7 +422,7 @@ define_class!(
         #[unsafe(method(capriPressed:))]
         fn pressed(&self, _sender: Option<&AnyObject>) {
             let ButtonIvars { shared, id, role, .. } = self.ivars();
-            shared.act(*id, role);
+            shared.act(*id, role, now(), shared.is_seen(self.window().as_deref()));
             self.redraw();
         }
 
@@ -376,16 +433,127 @@ define_class!(
     }
 );
 
-impl ButtonIvars {
-    /// Le même geste que VoiceOver : aucun appui de souris n'est en cours.
-    fn press_by_key(&self, button: &BubbleButton) {
-        self.shared.press.set(None);
-        self.shared.act(self.id, &self.role);
-        button.redraw();
+define_class!(
+    /// Du texte dont la bulle coupe les lignes elle-même : chaque coupure est signalée en marge. Une
+    /// espace y est un point ; ce qu'on copie et ce que lit VoiceOver retrouvent l'espace.
+    //
+    // SAFETY:
+    // - `NSTextView` accepte d'être sous-classé ; chaque méthode surchargée appelle la sienne ou la
+    //   remplace par un résultat du même type, et aucune ne garde d'état.
+    // - `CodeView` n'implémente pas `Drop`.
+    #[unsafe(super(NSTextView))]
+    #[name = "CapriBubbleText"]
+    struct CodeView;
+
+    impl CodeView {
+        /// Avec le fond : `drawRect:` de `NSTextView` ne laisse rien dessiner dans la marge.
+        #[unsafe(method(drawViewBackgroundInRect:))]
+        fn draw_background(&self, dirty: NSRect) {
+            // SAFETY: appelle l'implémentation de `NSTextView`, avec le même rectangle.
+            let _: () = unsafe { msg_send![super(self), drawViewBackgroundInRect: dirty] };
+            self.draw_breaks(dirty);
+        }
+
+        #[unsafe(method_id(accessibilityValue))]
+        fn accessibility_value(&self) -> Option<Retained<NSString>> {
+            Some(NSString::from_str(&spaced(&self.string().to_string())))
+        }
+
+        #[unsafe(method_id(accessibilityStringForRange:))]
+        fn accessibility_string(&self, range: NSRange) -> Option<Retained<NSString>> {
+            self.part(range).map(|text| NSString::from_str(&spaced(&text)))
+        }
+
+        #[unsafe(method_id(accessibilityAttributedStringForRange:))]
+        fn accessibility_attributed(&self, range: NSRange) -> Option<Retained<NSAttributedString>> {
+            self.part(range).map(|text| NSAttributedString::from_nsstring(&NSString::from_str(&spaced(&text))))
+        }
+
+        /// ⌘C : les espaces, tabulations et retours d'origine. Les numéros, eux, restent : on ne colle pas
+        /// un caractère trompeur sans le voir.
+        #[unsafe(method(copy:))]
+        fn copy(&self, _sender: Option<&AnyObject>) {
+            let Some(text) = self.part(self.selectedRange()).filter(|text| !text.is_empty()) else { return };
+            let text = spaced(&text).replace(['⏎', '⇥'], "");
+            let board = NSPasteboard::generalPasteboard();
+            board.clearContents();
+            // SAFETY: une constante d'AppKit, une chaîne que le système garde en vie.
+            board.setString_forType(&NSString::from_str(&text), unsafe { NSPasteboardTypeString });
+        }
+    }
+);
+
+fn spaced(text: &str) -> String {
+    text.replace(SPACE, " ")
+}
+
+impl CodeView {
+    fn create(mtm: MainThreadMarker, width: f64) -> Retained<Self> {
+        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, 10.0));
+        let this = mtm.alloc::<Self>().set_ivars(());
+        // SAFETY: initialiseur de `NSTextView` qui fait tout son texte lui-même, et prend un NSRect,
+        // appelé sur le thread principal.
+        unsafe { msg_send![super(this), initWithFrame: frame] }
+    }
+
+    /// Ce morceau du texte ; `None` s'il en sort.
+    fn part(&self, range: NSRange) -> Option<String> {
+        let text = self.string();
+        (range.location.checked_add(range.length)? <= text.length())
+            .then(|| text.substringWithRange(range).to_string())
+    }
+
+    /// Où commencent, dans ce rectangle, les lignes que Claude n'a pas écrites : le bas de chacune.
+    fn breaks(&self, inside: NSRect) -> Vec<f64> {
+        // SAFETY: ces objets appartiennent à la vue, qui vit pendant tout cet appel, sur le thread
+        // principal.
+        let Some((layout, container)) = (unsafe { self.layoutManager().zip(self.textContainer()) }) else {
+            return Vec::new();
+        };
+        let text = self.string();
+        let top = self.textContainerOrigin().y;
+        let inside = NSRect::new(NSPoint::new(0.0, inside.origin.y - top), inside.size);
+        let glyphs = layout.glyphRangeForBoundingRect_inTextContainer(inside, &container);
+        let (mut at, end) = (glyphs.location, glyphs.location + glyphs.length);
+        let mut breaks = Vec::new();
+        while at < end {
+            let mut line = NSRange::new(at, 0);
+            // SAFETY: `line` est à nous, et vit pendant l'appel, qui y écrit.
+            let rect = unsafe { layout.lineFragmentRectForGlyphAtIndex_effectiveRange(at, &mut line) };
+            let first = layout.characterIndexForGlyphAtIndex(line.location);
+            if first > 0 && text.characterAtIndex(first - 1) != u16::from(b'\n') {
+                breaks.push(rect.origin.y + rect.size.height + top);
+            }
+            at = (line.location + line.length).max(at + 1);
+        }
+        breaks
+    }
+
+    fn draw_breaks(&self, dirty: NSRect) {
+        use objc2_app_kit::NSStringDrawing;
+        // SAFETY: deux constantes d'AppKit, des chaînes que le système garde en vie.
+        let keys = unsafe { [NSFontAttributeName, NSForegroundColorAttributeName] };
+        let (font, ink) = (font(11.0, true), color(WARNING));
+        let attributes = NSDictionary::from_slices(&keys, &[&*font as &AnyObject, &*ink as &AnyObject]);
+        for bottom in self.breaks(dirty) {
+            // SAFETY: chaque attribut a une valeur du type qu'AppKit attend (police, couleur).
+            unsafe {
+                NSString::from_str(BREAK)
+                    .drawAtPoint_withAttributes(NSPoint::new(5.0, bottom - 17.0), Some(&attributes));
+            }
+        }
     }
 }
 
 impl BubbleButton {
+    /// Le même geste que VoiceOver : aucun appui de souris n'est en cours.
+    fn press_by_key(&self, at: f64) {
+        let ButtonIvars { shared, id, role, .. } = self.ivars();
+        shared.press.set(None);
+        shared.act(*id, role, at, shared.is_seen(self.window().as_deref()));
+        self.redraw();
+    }
+
     /// Un bouton de cette largeur (ou de celle de son titre), haut comme il faut.
     fn create(
         mtm: MainThreadMarker,
@@ -527,7 +695,7 @@ impl BubbleButton {
                 faded.addAttribute_value_range(
                     NSForegroundColorAttributeName,
                     &color([INK[0], INK[1], INK[2], 120]),
-                    objc2_foundation::NSRange::new(0, faded.length()),
+                    NSRange::new(0, faded.length()),
                 );
             }
         }
@@ -651,21 +819,36 @@ fn font(size: f64, bold: bool) -> Retained<NSFont> {
 
 /// Ce texte et ses marques, bien visibles, dans cette police.
 fn revealed(into: &NSMutableAttributedString, text: &Text, font: &NSFont, ink: Ink, anywhere: bool) {
+    let faint = color(FAINT);
     for piece in text.pieces() {
         let (ink, fill) = if piece.mark { (WARNING, Some(MARK_FILL)) } else { (ink, None) };
+        let mut at = into.length();
         into.appendAttributedString(&styled(&piece.text, font, ink, fill, anywhere));
+        for c in piece.text.chars() {
+            if c == SPACE && !piece.mark {
+                // SAFETY: l'attribut et sa valeur (une couleur) sont du type qu'AppKit attend, sur un
+                // caractère qui vient d'être ajouté.
+                unsafe {
+                    into.addAttribute_value_range(
+                        NSForegroundColorAttributeName,
+                        &faint,
+                        NSRange::new(at, 1),
+                    );
+                }
+            }
+            at += c.len_utf16();
+        }
     }
 }
 
 /// La plaque sur laquelle on écrit la commande.
-fn text_view(mtm: MainThreadMarker, content: &NSAttributedString, width: f64) -> Retained<NSTextView> {
-    let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, 10.0));
-    let view = NSTextView::initWithFrame(mtm.alloc(), frame);
+fn text_view(mtm: MainThreadMarker, content: &NSAttributedString, width: f64) -> Retained<CodeView> {
+    let view = CodeView::create(mtm, width);
     view.setEditable(false);
     view.setSelectable(true);
     view.setDrawsBackground(true);
     view.setBackgroundColor(&color(WELL));
-    view.setTextContainerInset(NSSize::new(6.0, INSET));
+    view.setTextContainerInset(NSSize::new(MARGIN, INSET));
     view.setHorizontallyResizable(false);
     view.setVerticallyResizable(true);
     // SAFETY: ces objets appartiennent à la vue, qui vit pendant tout ce bloc, sur le thread principal.
@@ -687,8 +870,15 @@ pub struct BubbleWindow {
     mtm: MainThreadMarker,
     panel: Retained<BubblePanel>,
     shared: Rc<Shared>,
-    /// La demande montrée, et sa taille.
+    /// La demande montrée.
     shown: Cell<Option<u64>>,
+    /// La demande composée, montrée ou non, et sa taille : la refaire à chaque essai de lui trouver une
+    /// place figerait Capri.
+    built: Cell<Option<(u64, NSSize)>>,
+    /// Où on l'a posée. Ailleurs, c'est macOS qui l'a déplacée (un écran débranché).
+    posed: Cell<NSRect>,
+    /// L'heure du mur au dernier pas : elle avance pendant une veille, pas celle des événements.
+    woke: Cell<SystemTime>,
     buttons: RefCell<Vec<Retained<BubbleButton>>>,
     others: RefCell<Option<Retained<NSTextField>>>,
     /// « Fais défiler… », tant que le texte n'a pas été vu jusqu'au bout.
@@ -699,14 +889,16 @@ impl BubbleWindow {
     pub fn new() -> Result<Self, BubbleError> {
         let mtm = MainThreadMarker::new().ok_or(BubbleError::NotMainThread)?;
         let shared = Rc::new(Shared {
-            clock: Instant::now(),
-            guard: Cell::new(Guard::new(0.0)),
+            open: Cell::new(false),
+            guard: Cell::new(Guard::new(now())),
             press: Cell::new(None),
             tracking: Cell::new(false),
             bubble: RefCell::new(None),
             picks: RefCell::new(Picks::default()),
             replies: RefCell::new(Vec::new()),
             scroll: RefCell::new(None),
+            #[cfg(debug_assertions)]
+            staged: Cell::new(false),
         });
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(WIDTH + GHOST, 100.0));
         let style = NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel;
@@ -747,6 +939,9 @@ impl BubbleWindow {
             panel,
             shared,
             shown: Cell::new(None),
+            built: Cell::new(None),
+            posed: Cell::new(frame),
+            woke: Cell::new(SystemTime::now()),
             buttons: RefCell::new(Vec::new()),
             others: RefCell::new(None),
             hint: RefCell::new(None),
@@ -764,18 +959,17 @@ impl BubbleWindow {
             return true;
         }
         let had_keyboard = self.has_keyboard();
-        let size = self.build(bubble);
+        let size = self.composed(bubble);
+        self.set_others(bubble);
         let scale = overlay.scale_factor();
         let Some(at) = place(Vec2::new((size.width * scale) as f32, (size.height * scale) as f32)) else {
             self.hide();
             return false;
         };
         self.panel.setFrame_display(NSRect::new(self.origin(overlay, at, size), size), true);
-        let mut guard = self.shared.guard.get();
-        guard.renew(self.shared.now());
-        self.shared.guard.set(guard);
+        self.shared.open.set(true);
         self.shown.set(Some(bubble.id));
-        self.tick();
+        self.restart();
         self.panel.orderFrontRegardless();
         if had_keyboard {
             // elle garde le clavier qu'on lui avait donné, mais plus sur un bouton
@@ -797,15 +991,37 @@ impl BubbleWindow {
     pub fn move_to(&self, overlay: &Overlay, at: Vec2) {
         let size = self.panel.frame().size;
         self.panel.setFrameOrigin(self.origin(overlay, at, size));
-        let mut guard = self.shared.guard.get();
-        guard.moved(self.shared.now());
-        self.shared.guard.set(guard);
+        self.restart();
+    }
+
+    /// Tout recommence d'ici : le délai, la souris, et la lecture, depuis le haut.
+    fn restart(&self) {
+        self.posed.set(self.panel.frame());
+        self.woke.set(SystemTime::now());
+        self.shared.scroll_to(0.0);
+        self.shared.guard(|guard| {
+            guard.restart(now());
+            true
+        });
+        self.refresh();
     }
 
     pub fn hide(&self) {
         self.shown.set(None);
-        self.shared.bubble.borrow_mut().take();
+        self.shared.open.set(false);
         self.panel.orderOut(None);
+    }
+
+    pub fn forget(&self) {
+        self.hide();
+        if self.built.take().is_some() {
+            self.shared.bubble.borrow_mut().take();
+            self.shared.scroll.borrow_mut().take();
+            self.buttons.borrow_mut().clear();
+            self.others.borrow_mut().take();
+            self.hint.borrow_mut().take();
+            self.panel.setContentView(None);
+        }
     }
 
     pub fn shown(&self) -> Option<u64> {
@@ -820,23 +1036,32 @@ impl BubbleWindow {
         Rect::new(Vec2::new(x as f32, y as f32), size)
     }
 
-    pub fn tick(&self) {
+    pub fn tick(&self) -> bool {
         if self.shown.get().is_none() {
-            return;
+            return false;
         }
         let mouse = self.panel.convertPointFromScreen(NSEvent::mouseLocation());
-        let on_button = self.buttons.borrow().iter().any(|button| {
+        let on_buttons = self.buttons.borrow().iter().any(|button| {
             let rect = button.convertRect_toView(button.bounds(), None);
             let (dx, dy) = (mouse.x - rect.origin.x, mouse.y - rect.origin.y);
             (0.0..=rect.size.width).contains(&dx) && (0.0..=rect.size.height).contains(&dy)
         });
-        let mut guard = self.shared.guard.get();
-        guard.pointer(on_button);
-        if self.shared.reach().is_none_or(|(bottom, height)| bottom >= height - 2.0) {
-            guard.seen_end();
+        let wall = SystemTime::now();
+        let awake = wall.duration_since(self.woke.replace(wall)).is_ok_and(|gone| gone.as_secs_f64() <= GAP);
+        let stayed = self.panel.frame() == self.posed.get();
+        let visible = stayed && awake && self.shared.is_seen(Some(&self.panel));
+        let sight = Sight { visible, on_buttons, at_end: self.at_end() };
+        let lost = self.shared.guard(|guard| guard.tick(now(), sight));
+        if lost {
+            self.restart();
+        } else {
+            self.refresh();
         }
-        self.shared.guard.set(guard);
-        self.refresh();
+        lost
+    }
+
+    fn at_end(&self) -> bool {
+        self.shared.reach().is_none_or(|(bottom, height)| bottom >= height - 2.0)
     }
 
     /// L'aspect des boutons suit ce qu'ils feraient ; redessinés seulement s'ils changent.
@@ -908,8 +1133,17 @@ impl BubbleWindow {
         label
     }
 
+    /// Sa taille pour cette demande, composée seulement si elle ne l'est pas déjà.
+    fn composed(&self, bubble: &Bubble) -> NSSize {
+        match self.built.get() {
+            Some((id, size)) if id == bubble.id => size,
+            _ => self.build(bubble),
+        }
+    }
+
     /// Refait son contenu pour cette demande. Rend sa taille.
     fn build(&self, bubble: &Bubble) -> NSSize {
+        self.shared.open.set(false);
         *self.shared.bubble.borrow_mut() = Some(bubble.clone());
         self.shared.press.set(None);
         let (questions, boxed) = match &bubble.content {
@@ -974,7 +1208,7 @@ impl BubbleWindow {
                     view = text_view(self.mtm, &text, inner - SCROLLER);
                 }
                 view.setAccessibilityLabel(Some(&NSString::from_str("Ce que Claude veut lancer")));
-                (Retained::into_super(Retained::into_super(view)), MOST_TEXT)
+                (Retained::into_super(Retained::into_super(Retained::into_super(view))), MOST_TEXT)
             }
             Content::Questions(questions) => {
                 let mut view = self.questions(questions, boxed, inner, &mut buttons);
@@ -1069,6 +1303,7 @@ impl BubbleWindow {
         self.panel.recalculateKeyViewLoop();
         *self.buttons.borrow_mut() = buttons;
         *self.others.borrow_mut() = Some(others);
+        self.built.set(Some((bubble.id, size)));
         size
     }
 
@@ -1102,6 +1337,10 @@ impl BubbleWindow {
                 y += 12.0;
             }
             let text = NSMutableAttributedString::new();
+            if !question.header.is_empty() {
+                revealed(&text, &question.header, &font(11.0, true), BORDER, false);
+                text.appendAttributedString(&styled("\n", &font(11.0, true), BORDER, None, false));
+            }
             revealed(&text, &question.text, &font(13.5, true), INK, false);
             if question.multiple {
                 text.appendAttributedString(&styled(
@@ -1155,9 +1394,35 @@ impl BubbleWindow {
         app.setActivationPolicy(objc2_app_kit::NSApplicationActivationPolicy::Prohibited);
         let window = Self::new()?;
         window.build(bubble);
-        // telle qu'elle est une fois le délai passé
-        window.shared.guard.set(Guard::new(-10.0));
+        window.shared.staged.set(true);
+        window.shared.open.set(true);
+        window.shown.set(Some(bubble.id));
+        window.settle();
         Ok(window)
+    }
+
+    /// Telle qu'elle est une fois le délai passé, à ce qu'on voit de son texte.
+    #[cfg(debug_assertions)]
+    fn settle(&self) {
+        let sight = Sight {
+            visible: self.shared.is_seen(Some(&self.panel)),
+            on_buttons: false,
+            at_end: self.at_end(),
+        };
+        self.run(now() - 1.5, now(), sight);
+        self.refresh();
+    }
+
+    /// Les pas de la boucle entre ces deux instants, comme s'ils avaient eu lieu.
+    #[cfg(debug_assertions)]
+    fn run(&self, from: f64, to: f64, sight: Sight) {
+        self.shared.guard(|guard| {
+            guard.restart(from);
+            for step in 0..=20 {
+                guard.tick(from + (to - from) * f64::from(step) / 20.0, sight);
+            }
+            true
+        });
     }
 
     #[cfg(debug_assertions)]
@@ -1166,12 +1431,7 @@ impl BubbleWindow {
         let (_, height) = self.shared.reach()?;
         let seen = self.shared.scroll.borrow().as_ref()?.contentSize().height;
         self.shared.scroll_to(if end { height - seen } else { 0.0 });
-        let mut guard = self.shared.guard.get();
-        if end || height <= seen + 2.0 {
-            guard.seen_end();
-        }
-        self.shared.guard.set(guard);
-        self.refresh();
+        self.settle();
         let view = self.panel.contentView()?;
         view.layoutSubtreeIfNeeded();
         let bounds = view.bounds();
@@ -1196,6 +1456,19 @@ impl BubbleWindow {
             if let Some((_, height)) = self.shared.reach() {
                 self.shared.scroll_to(height);
             }
+            return true;
+        }
+        // ce que ferait macOS, sans nous prévenir
+        match what {
+            "masquer" => self.panel.orderOut(None),
+            "remontrer" => self.panel.orderFrontRegardless(),
+            "déplacer" => {
+                let at = self.panel.frame().origin;
+                self.panel.setFrameOrigin(NSPoint::new(at.x - 40.0, at.y));
+            }
+            _ => {}
+        }
+        if matches!(what, "masquer" | "remontrer" | "déplacer") {
             return true;
         }
         let (title, by_mouse) = match (what.strip_prefix("souris "), what.strip_prefix("tenir ")) {
@@ -1293,6 +1566,10 @@ impl BubbleWindow {
     /// La touche `key`, envoyée au bouton de ce titre comme s'il avait été atteint avec Tab. Rend ce
     /// que la bulle a répondu.
     pub fn press_key(&self, title: &str, key: &str) -> Option<Reply> {
+        self.press_key_at(title, key, now())
+    }
+
+    fn press_key_at(&self, title: &str, key: &str, at: f64) -> Option<Reply> {
         use objc2_app_kit::NSEventType;
         let button =
             self.buttons.borrow().iter().find(|button| button.title().to_string() == title).cloned()?;
@@ -1302,7 +1579,7 @@ impl BubbleWindow {
         let key = NSString::from_str(key);
         let event = |kind| {
             NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
-                kind, NSPoint::new(0.0, 0.0), NSEventModifierFlags::empty(), 0.0, self.panel.windowNumber(), None, &key, &key, false, code,
+                kind, NSPoint::new(0.0, 0.0), NSEventModifierFlags::empty(), at, self.panel.windowNumber(), None, &key, &key, false, code,
             )
         };
         // une fenêtre qui n'est pas la fenêtre clé ne transmet pas les touches : on suit ici le même
@@ -1312,6 +1589,89 @@ impl BubbleWindow {
             button.keyDown(&down);
             button.keyUp(&up);
         }
+        self.drain().pop().map(|(_, reply)| reply)
+    }
+
+    /// Un clic fait sur « `title` » `clicked` secondes après l'apparition, alors que Capri est figée
+    /// `stall` secondes juste après ; `late` : la boucle a repris avant que le clic ne soit traité.
+    /// Ce que la bulle répond.
+    pub fn click_while_frozen(&self, title: &str, clicked: f64, stall: f64, late: bool) -> Option<Reply> {
+        let shown = now() - stall;
+        let sight = Sight { visible: true, on_buttons: false, at_end: true };
+        self.shared.guard(|guard| {
+            guard.restart(shown);
+            guard.tick(shown, sight);
+            late && guard.tick(now(), sight)
+        });
+        self.click_at(title, shown + clicked)
+    }
+
+    /// Le même clic, la boucle ayant tourné tout du long.
+    pub fn click_in_time(&self, title: &str) -> Option<Reply> {
+        self.settle();
+        self.click_at(title, now())
+    }
+
+    /// Combien de lignes de la commande sont signalées comme coupées par la bulle.
+    pub fn marked_breaks(&self) -> usize {
+        let text = self.shared.scroll.borrow().as_ref().and_then(|scroll| scroll.documentView());
+        text.and_then(|text| text.downcast::<CodeView>().ok())
+            .map_or(0, |text| text.breaks(text.bounds()).len())
+    }
+
+    /// Un clic, puis Espace, faits `made` secondes après l'apparition et traités à `handled`, la boucle
+    /// ayant tourné tout du long.
+    pub fn answer_late(&self, title: &str, made: f64, handled: f64) -> Option<Reply> {
+        let shown = now() - handled;
+        self.run(shown, now(), Sight { visible: true, on_buttons: false, at_end: true });
+        self.click_at(title, shown + made).or_else(|| self.press_key_at(title, " ", shown + made))
+    }
+
+    /// Cachée faute de place, puis de nouveau demandée : est-elle refaite ?
+    pub fn is_recomposed(&self, bubble: &Bubble) -> bool {
+        let content = || self.panel.contentView().map(|view| Retained::as_ptr(&view));
+        let before = content();
+        self.hide();
+        self.composed(bubble);
+        content() != before
+    }
+
+    /// Un clic et le clavier, après un long moment où personne ne pouvait voir la bulle.
+    pub fn answer_unseen(&self, title: &str) -> Option<Reply> {
+        self.shared.staged.set(false);
+        self.settle();
+        let reply = self.click_at(title, now()).or_else(|| self.press_key(title, " "));
+        self.shared.staged.set(true);
+        reply
+    }
+
+    /// Prête à répondre, puis déplacée par macOS lui-même : ce que donne un clic au pas suivant.
+    pub fn click_once_moved(&self, title: &str) -> Option<Reply> {
+        self.settle();
+        self.woke.set(SystemTime::now());
+        self.posed.set(self.panel.frame());
+        let at = self.panel.frame().origin;
+        self.panel.setFrameOrigin(NSPoint::new(at.x + 37.0, at.y + 41.0));
+        assert!(self.tick(), "un déplacement se voit au pas suivant");
+        self.click_at(title, now())
+    }
+
+    fn click_at(&self, title: &str, at: f64) -> Option<Reply> {
+        use objc2_app_kit::{NSApplication, NSEventType};
+        let button =
+            self.buttons.borrow().iter().find(|button| button.title().to_string() == title).cloned()?;
+        let bounds = button.bounds();
+        let middle = NSPoint::new(bounds.size.width / 2.0, bounds.size.height / 2.0);
+        let place = button.convertPoint_toView(middle, None);
+        let event = |kind, at| {
+            NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+                kind, place, NSEventModifierFlags::empty(), at, self.panel.windowNumber(), None, 0, 1, 1.0,
+            )
+        };
+        let (down, up) =
+            (event(NSEventType::LeftMouseDown, at)?, event(NSEventType::LeftMouseUp, at + 0.05)?);
+        NSApplication::sharedApplication(self.mtm).postEvent_atStart(&up, true);
+        button.mouseDown(&down);
         self.drain().pop().map(|(_, reply)| reply)
     }
 
@@ -1327,7 +1687,7 @@ impl BubbleWindow {
         let at = button.convertPoint_toView(middle, None);
         let event = |kind| {
             NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
-                kind, at, NSEventModifierFlags::empty(), 0.0, self.panel.windowNumber(), None, 0, 1, 1.0,
+                kind, at, NSEventModifierFlags::empty(), now(), self.panel.windowNumber(), None, 0, 1, 1.0,
             )
         };
         let (Some(down), Some(up)) = (event(NSEventType::LeftMouseDown), event(NSEventType::LeftMouseUp))

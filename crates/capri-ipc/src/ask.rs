@@ -7,15 +7,16 @@
 //! entre la demande et sa réponse : répondre à une autre demande est impossible, et une demande dont
 //! le hook est parti ne peut plus recevoir de réponse.
 //!
-//! **Qui parle ?** Chacun vérifie l'autre avant d'écrire ou de lire quoi que ce soit : le même
-//! utilisateur (`getpeereid`), et **le programme attendu** (son processus, `LOCAL_PEERPID` de
-//! `<sys/un.h>`, puis son fichier, `proc_pidpath` de `<libproc.h>`). Capri n'écoute que le
-//! `capri-hook` rangé à côté d'elle, et le hook ne croit que la `capri` rangée à côté de lui.
+//! **Qui parle ?** Chacun regarde l'autre avant d'écrire ou de lire quoi que ce soit : le même
+//! utilisateur (`getpeereid`), et le programme attendu, rangé à côté de lui (son processus,
+//! `LOCAL_PEERPID` de `<sys/un.h>`, puis son fichier, `proc_pidpath` de `<libproc.h>`).
 //!
-//! Ce que cela n'empêche pas : un programme déjà lancé par le même utilisateur peut exécuter
-//! lui-même `capri-hook` avec une fausse demande (il n'obtient que la réponse à cette demande-là),
-//! et, comme pour tout le reste de la session, modifier les programmes ou les réglages. macOS ne
-//! sépare pas les programmes d'un même utilisateur.
+//! Ce que cela arrête : un autre compte, une erreur (une autre Capri, un autre programme sur cette
+//! socket), une imitation simple. **Ce que cela n'arrête pas : un programme malveillant du même
+//! compte.** Il peut ouvrir la socket, devenir ensuite le vrai `capri` (`exec`) et laisser un processus
+//! fils répondre à sa place : le hook voit alors le bon programme en face (démontré). Il peut aussi
+//! lancer `capri-hook` avec une fausse demande, et, sans passer par ici, lancer la commande lui-même ou
+//! modifier les programmes et les réglages. macOS ne sépare pas les programmes d'un même utilisateur.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
