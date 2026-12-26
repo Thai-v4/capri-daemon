@@ -23,6 +23,7 @@ use capri_chat::settings::{
     Task,
 };
 use capri_chat::{Place, persona};
+use capri_claude::answer::AnswerSettings;
 use capri_claude::mirror::MirrorSettings;
 use capri_core::form::{Form, FormEvent, Pixels};
 use capri_net::Client;
@@ -40,6 +41,8 @@ pub enum Change {
     Hook,
     /// Sa timidité vient d'être écrite : elle vaut dès le pas suivant.
     Shyness(capri_core::roam::Shyness),
+    /// On peut maintenant répondre à Claude Code depuis Capri, ou plus.
+    Answers(bool),
 }
 
 /// Où sont les fichiers de Claude Code et le hook : les mêmes que pour `capri hook`.
@@ -392,7 +395,10 @@ impl Effects {
                     hook_setup::load_mirror(&directory).map(|mirror| mirror.enabled).map_err(text)
                 });
                 let style = self.claude.styles.clone().and_then(|styles| style_file(&styles));
-                send(Outcome::ClaudeLoaded { hook, mirror, style });
+                let answers = self.directory.clone().and_then(|directory| {
+                    hook_setup::load_answers(&directory).map(|answers| answers.enabled).map_err(text)
+                });
+                send(Outcome::ClaudeLoaded { hook, mirror, style, answers });
             }
             Effect::ChangeHook { plug } => {
                 log::info!(
@@ -412,6 +418,17 @@ impl Effects {
                     })
                     .map(|_| enabled);
                 send(Outcome::MirrorSaved(saved));
+            }
+            Effect::SaveAnswers(enabled) => {
+                log::info!(
+                    "réglages : répondre à Claude Code depuis Capri, {}",
+                    if enabled { "activé" } else { "désactivé" }
+                );
+                let result = self.change_answers(enabled);
+                // ce que dit le fichier après coup, panne comprise ; dans le doute, c'est éteint
+                let now = self.answers();
+                send(Outcome::AnswersSaved(result));
+                return Some(Change::Answers(now));
             }
             Effect::InstallStyle => {
                 log::info!("réglages : installation du style Capri");
@@ -446,6 +463,39 @@ impl Effects {
         None
     }
 
+    /// Peut-on répondre depuis Capri, d'après son fichier ? Au moindre doute, non.
+    fn answers(&self) -> bool {
+        self.directory
+            .as_ref()
+            .is_ok_and(|directory| hook_setup::load_answers(directory).is_ok_and(|answers| answers.enabled))
+    }
+
+    /// Permet, ou non, de répondre à Claude Code depuis Capri. Le réglage (que relisent le hook et
+    /// l'app) est le dernier écrit quand on allume, le premier quand on éteint : une panne au milieu
+    /// laisse toujours la fonction éteinte.
+    fn change_answers(&self, on: bool) -> Result<(bool, HookChange), String> {
+        let directory = self.directory.clone()?;
+        let save = || hook_setup::save_answers(&directory, AnswerSettings { enabled: on }).map_err(text);
+        if !on {
+            save()?;
+        }
+        let (file, hook) = (self.claude.settings_file.clone()?, self.claude.hook.clone()?);
+        if on && hook_state(&file)?.status.is_installed() && !hook.is_file() {
+            return Err(format!(
+                "{} est introuvable : il doit se trouver à côté de Capri, et sans lui Claude Code ne peut \
+                 rien lui demander.",
+                hook.display()
+            ));
+        }
+        let outcome = hook_setup::set_answers(&file, &hook, on).map_err(text)?;
+        if on {
+            save()?;
+        }
+        let state = hook_state(&file)?;
+        let backup = outcome.backup.map(|backup| backup.display().to_string());
+        Ok((on, HookChange { state, changed: outcome.changed, backup }))
+    }
+
     /// Branche ou débranche Claude Code comme `capri hook install | uninstall`, puis relit où il en
     /// est. Sans le binaire `capri-hook`, il n'y a rien à brancher.
     fn change_hook(&self, plug: bool) -> Result<HookChange, String> {
@@ -459,7 +509,7 @@ impl Effects {
                     hook.display()
                 ));
             }
-            hook_setup::install(&file, &hook, false)
+            hook_setup::install(&file, &hook, self.answers(), false)
         } else {
             hook_setup::uninstall(&file, false)
         }
@@ -908,6 +958,57 @@ mod tests {
 
     /// Un `settings.json` comme on en trouve en vrai, avec le hook d'un autre outil.
     const CLAUDE_SETTINGS: &str = "{\n  \"theme\": \"dark\",\n  \"hooks\": {\n    \"Stop\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"/opt/autre/notify.sh\"\n          }\n        ]\n      }\n    ]\n  }\n}\n";
+
+    #[test]
+    fn answering_from_capri_is_turned_on_last_and_off_first() {
+        use capri_chat::settings::claude as tab;
+
+        let directory = scratch_dir("repondre");
+        let settings_file = directory.join("claude").join("settings.json");
+        std::fs::create_dir_all(settings_file.parent().unwrap()).unwrap();
+        std::fs::write(&settings_file, CLAUDE_SETTINGS).unwrap();
+        let hook = directory.join("bin").join("capri-hook");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, "").unwrap();
+        let mut window = Harness::open(&directory, Arc::new(MemoryKeys::default()));
+        let on = || hook_setup::load_answers(&directory).is_ok_and(|answers| answers.enabled);
+        let hooked = || hook_setup::status(&settings_file).is_ok_and(|status| status.answers);
+        let toggle = |window: &mut Harness, checked| {
+            let event = FormEvent::Toggled { id: tab::ANSWERS.to_owned(), checked };
+            let tasks = window.settings.event(event);
+            let changes: Vec<Change> =
+                tasks.into_iter().filter_map(|task| window.effects.run(task)).collect();
+            window.settle();
+            changes
+        };
+
+        // brancher seul ne l'allume pas
+        window.press(tab::PLUG, None);
+        assert!(!on() && !hooked());
+        assert_eq!(toggle(&mut window, true), [Change::Answers(true)]);
+        assert!(on() && hooked());
+        // rebrancher le garde ; éteindre retire le hook que Claude attend, et lui seul
+        window.press(tab::UNPLUG, None);
+        window.press(tab::PLUG, None);
+        assert!(on() && hooked());
+        assert_eq!(toggle(&mut window, false), [Change::Answers(false)]);
+        assert!(!on() && !hooked() && hook_setup::status(&settings_file).unwrap().is_complete());
+
+        // un settings.json qu'on ne sait pas réécrire : la fonction reste éteinte, et on dit pourquoi
+        let plugged = std::fs::read_to_string(&settings_file).unwrap();
+        std::fs::write(&settings_file, plugged.replacen("\": ", "\" : ", 1)).unwrap();
+        assert_eq!(toggle(&mut window, true), [Change::Answers(false)]);
+        assert!(!on());
+        assert!(window.note(tab::ANSWERS_NOTE).contains("n'a pas été modifié"));
+        // et si c'est en éteignant, elle est éteinte quand même
+        std::fs::write(&settings_file, &plugged).unwrap();
+        assert_eq!(toggle(&mut window, true), [Change::Answers(true)]);
+        let answering = std::fs::read_to_string(&settings_file).unwrap();
+        std::fs::write(&settings_file, answering.replacen("\": ", "\" : ", 1)).unwrap();
+        assert_eq!(toggle(&mut window, false), [Change::Answers(false)]);
+        assert!(!on(), "le hook encore là ne transmet plus rien");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
 
     #[test]
     fn the_claude_code_tab_does_what_capri_hook_does_with_the_same_files() {

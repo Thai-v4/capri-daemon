@@ -24,6 +24,9 @@
 //! fenêtre de réglages ([`SettingsWindow`]), qui affiche un formulaire décrit par
 //! `capri_core::form` sans rien savoir de ce qu'il règle.
 //!
+//! Et la bulle où l'on répond à Claude Code ([`BubbleWindow`]), qui affiche ce que décrit
+//! `capri_core::bubble` et n'en laisse passer que des gestes volontaires. macOS seulement.
+//!
 //! Et son inscription à l'ouverture de session ([`login`] : un agent de lancement de macOS, dans
 //! un dossier passé en paramètre), et le lancement d'Ollama quand c'est son cerveau sur cette
 //! machine ([`launch`] : un programme par son chemin absolu, détaché, jamais arrêté ; une app par
@@ -45,6 +48,7 @@ use raw_window_handle::{HandleError, HasDisplayHandle, HasWindowHandle, WindowHa
 use winit::event::{MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoopBuilder};
 
+mod bubble_window;
 pub mod codesign;
 pub mod console;
 pub mod desk;
@@ -57,6 +61,7 @@ pub mod settings_window;
 pub mod setup;
 pub mod terminal;
 mod voice;
+pub use bubble_window::{BubbleError, BubbleWindow};
 pub use ear::{Access, Ear, EarError, EarEvent, EarStatus, Permission};
 pub use settings_window::{SettingsWindow, SettingsWindowError};
 #[cfg(debug_assertions)]

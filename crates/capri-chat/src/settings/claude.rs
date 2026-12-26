@@ -8,11 +8,14 @@
 //! - le style n'est écrit que sur l'appui du bouton, jamais par-dessus un fichier qui n'est pas le
 //!   nôtre ; Capri ne l'active pas : la rubrique dit quoi taper dans Claude Code ;
 //! - le miroir est désactivé tant que la case n'est pas cochée, et la rubrique dit ce qu'il fait
-//!   avant qu'on la coche, et ce qui lui manque encore pour qu'une phrase arrive.
+//!   avant qu'on la coche, et ce qui lui manque encore pour qu'une phrase arrive ;
+//! - répondre depuis Capri (`capri_claude::answer`) est désactivé de même, et la rubrique dit ce
+//!   qui est lu avant qu'on l'allume.
 //!
 //! Rien ici ne renvoie à une commande de terminal : `/output-style Capri` se tape dans Claude
 //! Code.
 
+use capri_claude::answer;
 use capri_claude::mirror;
 use capri_claude::settings::ALL_HOOKS_DISABLED;
 use capri_claude::style::{self, StyleState};
@@ -38,9 +41,13 @@ pub const STYLE_NOTE: &str = "claude.style.note";
 pub const MIRROR: &str = "claude.mirror";
 pub const MIRROR_ABOUT: &str = "claude.mirror.about";
 pub const MIRROR_NOTE: &str = "claude.mirror.note";
+pub const ANSWERS: &str = "claude.answers";
+pub const ANSWERS_ABOUT: &str = "claude.answers.about";
+pub const ANSWERS_NOTE: &str = "claude.answers.note";
 
-// Ses cartes : le branchement, le style, le miroir.
+// Ses cartes : le branchement, répondre depuis Capri, le style, le miroir.
 pub const CARD_HOOK: &str = "claude.card.hook";
+pub const CARD_ANSWERS: &str = "claude.card.answers";
 pub const CARD_STYLE: &str = "claude.card.style";
 pub const CARD_MIRROR: &str = "claude.card.mirror";
 
@@ -54,10 +61,12 @@ pub struct ClaudeRubric {
     hook: Option<Result<HookState, String>>,
     mirror: Option<Result<bool, String>>,
     style: Option<Result<StyleFile, String>>,
+    answers: Option<Result<bool, String>>,
     /// Ce qu'a donné le dernier appui, sous chaque partie.
     hook_note: Option<(Tone, String)>,
     style_note: Option<(Tone, String)>,
     mirror_note: Option<(Tone, String)>,
+    answers_note: Option<(Tone, String)>,
 }
 
 impl ClaudeRubric {
@@ -75,6 +84,24 @@ impl ClaudeRubric {
 
     fn mirror_on(&self) -> Option<bool> {
         self.mirror.as_ref().and_then(|mirror| mirror.as_ref().ok()).copied()
+    }
+
+    fn answers_on(&self) -> Option<bool> {
+        self.answers.as_ref().and_then(|answers| answers.as_ref().ok()).copied()
+    }
+
+    /// Ce que dit la note sous « Répondre depuis Capri » : une panne, ce qui manque, ou le dernier
+    /// changement.
+    fn answers_line(&self) -> Option<(Tone, String)> {
+        if let Some(Err(problem)) = &self.answers {
+            return Some((Tone::Bad, problem.clone()));
+        }
+        let unplugged = self.hook_state().is_some_and(|state| !state.status.is_installed());
+        if self.answers_on() == Some(true) && unplugged && !matches!(self.answers_note, Some((Tone::Bad, _)))
+        {
+            return Some((Tone::Warning, answer::NOT_PLUGGED.to_owned()));
+        }
+        self.answers_note.clone()
     }
 
     /// Ce que dit la ligne du branchement.
@@ -206,6 +233,23 @@ impl Rubric for ClaudeRubric {
         rows.extend(note(HOOK_NOTE, self.hook_note.as_ref()));
         let hook = Card::new(CARD_HOOK, std::mem::take(&mut rows));
 
+        // répondre depuis Capri
+        let idle = !matches!(self.answers_note, Some((Tone::Busy, _)));
+        rows.push(Row::new(
+            ANSWERS,
+            "Répondre",
+            Control::Check {
+                title: "Répondre à Claude depuis Capri".to_owned(),
+                checked: self.answers_on() == Some(true),
+                enabled: idle && self.answers_on().is_some(),
+            },
+        ));
+        rows.push(Row::new(ANSWERS_ABOUT, "", Control::Text { text: answer::ABOUT.to_owned() }));
+        if let Some(line) = self.answers_line() {
+            rows.extend(note(ANSWERS_NOTE, Some(&line)));
+        }
+        let answering = Card::new(CARD_ANSWERS, std::mem::take(&mut rows));
+
         // le style
         rows.push(Row::new(STYLE_ABOUT, "Style « Capri »", Control::Text { text: style::ABOUT.to_owned() }));
         let (tone, text) = self.style_line();
@@ -246,7 +290,7 @@ impl Rubric for ClaudeRubric {
         if let Some(line) = self.mirror_line() {
             rows.extend(note(MIRROR_NOTE, Some(&line)));
         }
-        vec![hook, styling, Card::new(CARD_MIRROR, rows)]
+        vec![hook, answering, styling, Card::new(CARD_MIRROR, rows)]
     }
 
     fn open(&mut self) -> Vec<Effect> {
@@ -280,13 +324,22 @@ impl Rubric for ClaudeRubric {
                 self.mirror_note = Some((Tone::Busy, BUSY.to_owned()));
                 vec![Effect::SaveMirror(checked)]
             }
+            FormEvent::Toggled { id, checked } if id == ANSWERS => {
+                let busy = matches!(self.answers_note, Some((Tone::Busy, _)));
+                if busy || self.answers_on().is_none_or(|on| on == checked) {
+                    return Vec::new();
+                }
+                self.answers_note = Some((Tone::Busy, BUSY.to_owned()));
+                vec![Effect::SaveAnswers(checked)]
+            }
             _ => Vec::new(),
         }
     }
 
     fn done(&mut self, outcome: Outcome) -> Vec<Effect> {
         match outcome {
-            Outcome::ClaudeLoaded { hook, mirror, style } => {
+            Outcome::ClaudeLoaded { hook, mirror, style, answers } => {
+                self.answers = Some(answers);
                 self.hook = Some(hook);
                 self.mirror = Some(mirror);
                 self.style = Some(style);
@@ -317,6 +370,22 @@ impl Rubric for ClaudeRubric {
                 self.mirror_note = Some((Tone::Good, text.to_owned()));
             }
             Outcome::MirrorSaved(Err(problem)) => self.mirror_note = Some((Tone::Bad, problem)),
+            Outcome::AnswersSaved(Ok((enabled, change))) => {
+                self.answers = Some(Ok(enabled));
+                self.hook = Some(Ok(change.state));
+                let mut text = if enabled { answer::TURNED_ON } else { answer::TURNED_OFF }.to_owned();
+                if let Some(backup) = change.backup {
+                    text.push_str(&format!(
+                        " L'original des réglages de Claude Code est sauvegardé : {backup}."
+                    ));
+                }
+                self.answers_note = Some((Tone::Good, text));
+            }
+            Outcome::AnswersSaved(Err(problem)) => {
+                self.answers_note = Some((Tone::Bad, problem));
+                // ce qui a été fait avant la panne : on le relit
+                return vec![Effect::LoadClaude];
+            }
             Outcome::StyleInstalled(Ok((found, done))) => {
                 self.style_note = Some((Tone::Good, style::installed(done, &found.file)));
                 self.style = Some(Ok(found));
@@ -351,7 +420,7 @@ mod tests {
         let commands = if installed { vec!["/Applications/Capri/capri-hook".to_owned()] } else { Vec::new() };
         HookState {
             file: SETTINGS.to_owned(),
-            status: Status { events, commands, all_hooks_disabled: false },
+            status: Status { events, commands, all_hooks_disabled: false, answers: false },
             missing_binary: false,
         }
     }
@@ -367,6 +436,7 @@ mod tests {
             hook: Ok(hook_state),
             mirror: Ok(mirror),
             style: Ok(style_file(style)),
+            answers: Ok(false),
         });
         rubric
     }
@@ -470,6 +540,7 @@ mod tests {
             hook: Err("settings.json n'est pas du JSON valide".into()),
             mirror: Ok(false),
             style: Ok(style_file(StyleState::Absent)),
+            answers: Ok(false),
         });
         assert!(matches!(control(&rubric, HOOK), Some(Control::Note { tone: Tone::Bad, .. })));
         assert!(press(&mut rubric, PLUG).is_empty(), "rien à brancher dans un fichier illisible");
@@ -559,6 +630,7 @@ mod tests {
             hook: Ok(hook(true)),
             mirror: Err("claude-code.json : il compte pour désactivé".into()),
             style: Ok(style_file(StyleState::Absent)),
+            answers: Ok(false),
         });
         assert!(matches!(
             control(&rubric, MIRROR),
@@ -602,7 +674,7 @@ mod tests {
         let cards = rubric.cards();
         assert_eq!(
             cards.iter().map(|card| card.id.as_str()).collect::<Vec<_>>(),
-            [CARD_HOOK, CARD_STYLE, CARD_MIRROR]
+            [CARD_HOOK, CARD_ANSWERS, CARD_STYLE, CARD_MIRROR]
         );
         let ids: Vec<&str> = cards.iter().flat_map(|card| &card.rows).map(|row| row.id.as_str()).collect();
         assert_eq!(ids.first(), Some(&HOOK));
@@ -610,7 +682,7 @@ mod tests {
         let at = |wanted: &str| {
             ids.iter().position(|id| *id == wanted).unwrap_or_else(|| panic!("pas de ligne {wanted}"))
         };
-        assert!(at(STYLE_ABOUT) < at(MIRROR));
+        assert!(at(ANSWERS) < at(STYLE_ABOUT) && at(STYLE_ABOUT) < at(MIRROR));
         let primary = |id: &str| {
             cards.iter().flat_map(|card| &card.rows).find_map(|row| match &row.control {
                 Control::Buttons(buttons) => buttons.iter().find(|button| button.id == id).map(|b| b.primary),
@@ -621,5 +693,45 @@ mod tests {
         assert_eq!(primary(INSTALL_STYLE), Some(true));
         assert_eq!(primary(UNPLUG), Some(false));
         assert_eq!(primary(REMOVE_STYLE), Some(false));
+    }
+
+    #[test]
+    fn answering_from_capri_is_off_until_asked_and_says_first_what_it_reads() {
+        let mut rubric = opened(hook(true), false, StyleState::Absent);
+        assert!(matches!(
+            control(&rubric, ANSWERS),
+            Some(Control::Check { checked: false, enabled: true, .. })
+        ));
+        let about = text(&rubric, ANSWERS_ABOUT);
+        for said in [
+            "commande entière",
+            "questions",
+            "rien n'est gardé",
+            "journal",
+            "cerveau",
+            "voix",
+            "lance vraiment",
+        ] {
+            assert!(about.contains(said), "« {said} » manque : {about}");
+        }
+        assert_eq!(control(&rubric, ANSWERS_NOTE), None);
+
+        let toggle = |checked| FormEvent::Toggled { id: ANSWERS.to_owned(), checked };
+        assert!(rubric.event(toggle(false)).is_empty(), "déjà éteint");
+        assert!(matches!(rubric.event(toggle(true)).as_slice(), [Effect::SaveAnswers(true)]));
+        assert!(rubric.event(toggle(true)).is_empty(), "une seule fois");
+        let change = |plugged| HookChange { state: hook(plugged), changed: plugged, backup: None };
+        rubric.done(Outcome::AnswersSaved(Ok((true, change(true)))));
+        assert!(matches!(control(&rubric, ANSWERS), Some(Control::Check { checked: true, .. })));
+        assert_eq!(text(&rubric, ANSWERS_NOTE), answer::TURNED_ON);
+
+        // allumé mais débranché : il manque quelque chose, et la rubrique dit quoi
+        rubric.done(Outcome::AnswersSaved(Ok((true, change(false)))));
+        assert_eq!(text(&rubric, ANSWERS_NOTE), answer::NOT_PLUGGED);
+        // une panne se voit, et l'état est relu
+        assert!(matches!(rubric.event(toggle(false)).as_slice(), [Effect::SaveAnswers(false)]));
+        let after = rubric.done(Outcome::AnswersSaved(Err("panne".to_owned())));
+        assert!(matches!(after.as_slice(), [Effect::LoadClaude]));
+        assert_eq!(text(&rubric, ANSWERS_NOTE), "panne");
     }
 }

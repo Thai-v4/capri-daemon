@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow, bail};
+use capri_claude::answer::{self, AnswerSettings};
 use capri_claude::mirror::{self, MirrorSettings};
 use capri_claude::places;
 use capri_claude::settings::{self, BACKUP_PREFIX, SettingsError, Status};
@@ -78,9 +79,44 @@ pub fn save_mirror(directory: &Path, settings: MirrorSettings) -> Result<PathBuf
     brain_setup::write_file(directory, mirror::SETTINGS_FILE, &settings.to_json())
 }
 
-pub fn install(settings_file: &Path, hook: &Path, dry_run: bool) -> Result<Outcome> {
+/// Peut-on répondre à Claude Code depuis Capri (`capri_claude::answer`) ? Sans fichier : non. Un
+/// fichier illisible est une erreur ici ; le hook et l'app le prennent pour « non ».
+pub fn load_answers(directory: &Path) -> Result<AnswerSettings> {
+    let file = directory.join(answer::SETTINGS_FILE);
+    let Some(text) = brain_setup::read_text(&file)? else { return Ok(AnswerSettings::default()) };
+    if text.len() as u64 > answer::MAX_SETTINGS_BYTES {
+        bail!("{} est trop gros : il compte pour désactivé", file.display());
+    }
+    AnswerSettings::from_json(&text).with_context(|| format!("{} : il compte pour désactivé", file.display()))
+}
+
+/// Le réglage, au moindre doute « non ».
+pub fn answers_enabled() -> bool {
+    brain_setup::config_dir()
+        .and_then(|directory| load_answers(&directory))
+        .inspect_err(|err| log::warn!("réponses à Claude Code désactivées : {err:#}"))
+        .is_ok_and(|settings| settings.enabled)
+}
+
+#[cfg(any(target_os = "macos", windows))]
+pub fn save_answers(directory: &Path, settings: AnswerSettings) -> Result<PathBuf> {
+    brain_setup::write_file(directory, answer::SETTINGS_FILE, &settings.to_json())
+}
+
+/// Branche Claude Code. `answers` : avec le second hook, celui qu'il attend pour qu'on réponde depuis
+/// Capri (`capri_claude::answer`), ou sans.
+pub fn install(settings_file: &Path, hook: &Path, answers: bool, dry_run: bool) -> Result<Outcome> {
     let hook = utf8(hook)?;
-    rewrite(settings_file, dry_run, |text| settings::install(text, hook))
+    rewrite(settings_file, dry_run, |text| {
+        settings::set_answers(&settings::install(text, hook)?, hook, answers)
+    })
+}
+
+/// Ajoute ou retire ce second hook, si Capri est branchée ; sinon rien n'est écrit.
+#[cfg(any(target_os = "macos", windows))]
+pub fn set_answers(settings_file: &Path, hook: &Path, on: bool) -> Result<Outcome> {
+    let hook = utf8(hook)?;
+    rewrite(settings_file, false, |text| settings::set_answers(text, hook, on))
 }
 
 /// Rebranche le hook sur `hook`, seulement s'il est déjà branché (`settings::follow`) : ce que
@@ -290,7 +326,7 @@ fn cli(action: &str, dry_run: bool) -> Result<()> {
     }
 
     let outcome = match action {
-        "install" => install(&settings_file, &hook_binary()?, dry_run)?,
+        "install" => install(&settings_file, &hook_binary()?, answers_enabled(), dry_run)?,
         _ => uninstall(&settings_file, dry_run)?,
     };
     let delta = outcome.lines_after as i64 - outcome.lines_before as i64;
@@ -507,7 +543,7 @@ mod tests {
         let file = dir.join("settings.json");
         std::fs::write(&file, ORIGINAL).unwrap();
 
-        let done = install(&file, &hook(), false).unwrap();
+        let done = install(&file, &hook(), false, false).unwrap();
         assert!(done.changed);
         assert_eq!(done.settings, file);
         let backup = done.backup.expect("une sauvegarde de l'original");
@@ -547,7 +583,7 @@ mod tests {
         assert!(backups(&dir).is_empty());
 
         // branché sur l'ancien chemin : il suit, avec sa sauvegarde ; l'autre outil reste intact
-        install(&file, &hook(), false).unwrap();
+        install(&file, &hook(), false, false).unwrap();
         let plugged = std::fs::read_to_string(&file).unwrap();
         let simulated = follow(&file, &moved, true).unwrap();
         assert!(simulated.changed && simulated.backup.is_none());
@@ -571,7 +607,7 @@ mod tests {
         let file = dir.join("settings.json");
         std::fs::write(&file, ORIGINAL).unwrap();
 
-        let simulated = install(&file, &hook(), true).unwrap();
+        let simulated = install(&file, &hook(), false, true).unwrap();
         assert!(simulated.changed && simulated.backup.is_none());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), ORIGINAL);
         assert!(backups(&dir).is_empty());
@@ -580,8 +616,8 @@ mod tests {
         assert!(!nothing.changed && nothing.backup.is_none());
         assert!(backups(&dir).is_empty(), "rien à débrancher : pas de sauvegarde inutile");
 
-        install(&file, &hook(), false).unwrap();
-        let again = install(&file, &hook(), false).unwrap();
+        install(&file, &hook(), false, false).unwrap();
+        let again = install(&file, &hook(), false, false).unwrap();
         assert!(!again.changed, "déjà branché sur ce binaire");
         assert_eq!(backups(&dir).len(), 1);
     }
@@ -591,7 +627,7 @@ mod tests {
         let dir = scratch_dir("absent");
         let file = dir.join("pas-encore/settings.json");
         assert!(!status(&file).unwrap().is_installed());
-        let done = install(&file, &hook(), false).unwrap();
+        let done = install(&file, &hook(), false, false).unwrap();
         assert!(done.changed && done.backup.is_none(), "rien à sauvegarder");
         assert!(status(&file).unwrap().is_complete());
         uninstall(&file, false).unwrap();
@@ -606,13 +642,13 @@ mod tests {
             ["{\n    \"theme\": \"dark\"\n}\n", "{ pas du json", "{\n  \"a\": 1, // commentaire\n}\n"]
         {
             std::fs::write(&file, content).unwrap();
-            let error = install(&file, &hook(), false).unwrap_err();
+            let error = install(&file, &hook(), false, false).unwrap_err();
             assert!(error.downcast_ref::<SettingsError>().is_some(), "{error:#}");
             assert_eq!(std::fs::read_to_string(&file).unwrap(), content);
             assert!(backups(&dir).is_empty());
         }
         std::fs::write(&file, [0xff, 0xfe, 0x00]).unwrap();
-        assert!(install(&file, &hook(), false).is_err());
+        assert!(install(&file, &hook(), false, false).is_err());
         assert_eq!(std::fs::read(&file).unwrap(), [0xff, 0xfe, 0x00]);
     }
 
@@ -639,7 +675,7 @@ mod tests {
         for stamp in 1..=8 {
             std::fs::write(dir.join(format!("{BACKUP_PREFIX}2026010{stamp}-000000")), "vieux").unwrap();
         }
-        install(&file, &hook(), false).unwrap();
+        install(&file, &hook(), false, false).unwrap();
         let kept = backups(&dir);
         assert_eq!(kept.len(), KEPT_BACKUPS);
         assert!(
@@ -668,7 +704,7 @@ mod tests {
         let link = dir.join("settings.json");
         std::os::unix::fs::symlink(&real, &link).unwrap();
 
-        let done = install(&link, &hook(), false).unwrap();
+        let done = install(&link, &hook(), false, false).unwrap();
         assert_eq!(done.settings, real, "c'est le vrai fichier qui est visé");
         assert!(
             std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(),

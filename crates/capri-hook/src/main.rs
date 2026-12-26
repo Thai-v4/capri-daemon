@@ -5,7 +5,8 @@
 //!
 //! Règle d'or : ne jamais gêner la session qu'il observe.
 //! - Rien sur la sortie standard : sur `SessionStart` et `UserPromptSubmit`, Claude Code
-//!   l'ajouterait au contexte de Claude.
+//!   l'ajouterait au contexte de Claude. Une seule exception : la réponse de l'utilisateur à une
+//!   demande de Claude Code, avec `--answer` (voir `answer.rs`, éteint par défaut).
 //! - Toujours le code de sortie 0 : tout autre code afficherait une erreur dans la session.
 //! - Une durée de vie bornée, même si l'entrée ne se ferme jamais ou si Capri est figée.
 //!
@@ -32,15 +33,18 @@ const SEND_TIMEOUT: Duration = Duration::from_millis(150);
 const LIFETIME: Duration = Duration::from_secs(2);
 const DEBUG_ENV: &str = "CAPRI_HOOK_DEBUG";
 
+mod answer;
+
 fn main() {
     // Une panique écrirait sur la sortie d'erreur et sortirait avec le code 101.
     std::panic::set_hook(Box::new(|_| {}));
-    std::thread::spawn(|| {
-        std::thread::sleep(LIFETIME);
+    let answering = std::env::args().any(|arg| arg == capri_claude::answer::ANSWER_ARG);
+    std::thread::spawn(move || {
+        std::thread::sleep(if answering { answer::LIFETIME } else { LIFETIME });
         std::process::exit(0);
     });
 
-    let outcome = std::panic::catch_unwind(run);
+    let outcome = std::panic::catch_unwind(if answering { answer::run } else { run });
     if std::env::var_os(DEBUG_ENV).is_some() {
         let report = match outcome {
             Ok(Ok(done)) => done.to_owned(),
@@ -79,17 +83,23 @@ fn run() -> Result<&'static str, String> {
 /// l'app (`capri_claude::places`). Au moindre doute (dossier introuvable, fichier absent, qui
 /// n'est pas un fichier ordinaire, trop gros ou illisible), non.
 fn mirror_enabled() -> bool {
-    let Ok(directory) = places::capri_dir(|name| std::env::var_os(name), places::System::CURRENT) else {
-        return false;
-    };
-    let file = directory.join(mirror::SETTINGS_FILE);
-    // un tube nommé à cette place bloquerait la lecture : seulement un fichier ordinaire
-    let Ok(meta) = std::fs::metadata(&file) else { return false };
-    if !meta.is_file() || meta.len() > mirror::MAX_SETTINGS_BYTES {
-        return false;
+    setting(mirror::SETTINGS_FILE, mirror::MAX_SETTINGS_BYTES)
+        .is_some_and(|text| MirrorSettings::from_json(&text).is_ok_and(|settings| settings.enabled))
+}
+
+/// Le texte de ce réglage de Capri, s'il se lit sans aucun doute.
+fn setting(name: &str, max: u64) -> Option<String> {
+    let directory = places::capri_dir(|name| std::env::var_os(name), places::System::CURRENT).ok()?;
+    read_small(&directory.join(name), max)
+}
+
+/// Le texte d'un petit fichier ordinaire. Un tube nommé à sa place bloquerait la lecture.
+fn read_small(file: &std::path::Path, max: u64) -> Option<String> {
+    let meta = std::fs::metadata(file).ok()?;
+    if !meta.is_file() || meta.len() > max {
+        return None;
     }
     let mut text = String::new();
-    let read = std::fs::File::open(&file)
-        .and_then(|handle| handle.take(mirror::MAX_SETTINGS_BYTES + 1).read_to_string(&mut text));
-    read.is_ok() && MirrorSettings::from_json(&text).is_ok_and(|settings| settings.enabled)
+    std::fs::File::open(file).and_then(|handle| handle.take(max + 1).read_to_string(&mut text)).ok()?;
+    Some(text)
 }

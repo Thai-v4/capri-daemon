@@ -76,6 +76,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "std",
     "block2", # le minuteur de la voix traitée
     "NSArray",
+    "NSAttributedString", # le texte de la bulle
     "NSBundle", # l'app a-t-elle le droit de demander le micro ?
     "NSDate", # avec NSRunLoop : laisser la voix finir, en ligne de commande
     "NSDictionary", # l'état d'un lecteur, seule clé lue de son annonce
@@ -84,6 +85,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSLocale",
     "NSGeometry",
     "NSNotification",
+    "NSRange",
     "NSRunLoop",
     "NSString",
     "NSThread", # les rappels de la voix traitée arrivent-ils sur le thread principal ?
@@ -94,9 +96,12 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",
     "block2", # la fenêtre de réglages : le fond d'une carte, choisi d'après l'apparence
+    "NSAccessibility", # la bulle : la dire à VoiceOver quand elle arrive
+    "NSAccessibilityConstants",
     "NSAccessibilityProtocols", # la fenêtre de réglages : le nom d'un interrupteur pour VoiceOver
     "NSAppearance", # la fenêtre de réglages : clair ou sombre (le fond d'une carte, ses images)
     "NSApplication", # NSApplicationDidChangeScreenParametersNotification
+    "NSAttributedString", # la bulle : la commande, ses marques d'une autre couleur
     "NSBezierPath", # la fenêtre de réglages : le portrait découpé en rond à l'affichage
     "NSBitmapImageRep", # la fenêtre de réglages rendue en images (version de débogage), son portrait
     "NSBox", # la fenêtre de réglages : cartes, filets, pastilles d'état, rubrique choisie
@@ -114,16 +119,21 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSImage", # la fenêtre de réglages : son portrait, les icônes des rubriques (symboles du système)
     "NSImageRep", # avec NSBitmapImageRep
     "NSImageView", # la fenêtre de réglages : les icônes des rubriques
+    "NSFontDescriptor", # la bulle : une police à chasse fixe pour la commande
     "NSLayoutConstraint", # la taille naturelle d'un contrôle (intrinsicContentSize)
+    "NSLayoutManager", # la bulle : la hauteur du texte entier
     "NSMenu", # les options d'une liste déroulante
     "NSMenuItem",
     "NSPanel",
+    "NSParagraphStyle", # la bulle : couper n'importe où plutôt que cacher, toujours de gauche à droite
     "NSPopUpButton",
     "NSPopUpButtonCell",
     "NSResponder",
     "NSRunningApplication", # un lecteur cru en lecture tourne-t-il encore ? (et la fenêtre d'essai)
     "NSScreen",
     "NSScrollView",
+    "NSScroller",
+    "NSStringDrawing", # la bulle : le texte de ses boutons
     "NSClipView",
     "NSSearchField",
     "NSSearchFieldCell",
@@ -132,6 +142,9 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSText", # l'éditeur d'un champ en cours de saisie
     "NSTextField",
     "NSTextFieldCell",
+    "NSTextContainer",
+    "NSTextStorage",
+    "NSTextView", # la bulle : la commande, à faire défiler et à sélectionner
     "NSView",
     "NSVisualEffectView", # la fenêtre de réglages : le matériau de sa barre latérale
     "NSWindow",

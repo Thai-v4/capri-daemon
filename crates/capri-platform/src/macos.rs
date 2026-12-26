@@ -345,6 +345,11 @@ impl Overlay {
         true
     }
 
+    /// Son cadre, en points, dans le repère d'AppKit.
+    pub(crate) fn frame(&self) -> NSRect {
+        self.panel.frame()
+    }
+
     pub fn hide_input(&self) {
         self.input.finish(false);
     }

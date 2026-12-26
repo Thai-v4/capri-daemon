@@ -127,6 +127,35 @@ pub fn open_app(app: &Path) -> Result<(), LaunchError> {
     Err(LaunchError::Unavailable)
 }
 
+/// Met au premier plan l'app de cet identifiant de bundle (`/usr/bin/open -b`), sur un geste de
+/// l'utilisateur : « Voir la session » dans la bulle où l'on répond à Claude Code. N'attend pas
+/// `open`. L'identifiant est vérifié par l'appelant (`capri_claude::answer::is_bundle_id`).
+pub fn bring_forward(bundle_id: &str) -> Result<(), LaunchError> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::process::{Command, Stdio};
+        let open = Path::new("/usr/bin/open");
+        let mut child = Command::new(open)
+            .args(["-b", bundle_id])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|source| LaunchError::Io { path: open.to_owned(), source })?;
+        let waiting =
+            std::thread::Builder::new().name("capri-session".to_owned()).spawn(move || child.wait());
+        if let Err(err) = waiting {
+            log::warn!("la fin d'open ne sera pas attendue : {err}");
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = bundle_id;
+        Err(LaunchError::Unavailable)
+    }
+}
+
 /// Montre le fichier `file` dans le Finder (`/usr/bin/open -R`), sans l'ouvrir. N'attend pas
 /// qu'`open` ait rendu la main : on l'appelle depuis la boucle d'affichage. Un échec d'`open`
 /// lui-même n'est connu qu'après : il est écrit dans le journal.

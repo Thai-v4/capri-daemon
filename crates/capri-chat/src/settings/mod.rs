@@ -88,6 +88,9 @@ pub enum Effect {
     ChangeHook { plug: bool },
     /// Activer ou désactiver le miroir (`capri hook mirror on|off`) : [`Outcome::MirrorSaved`].
     SaveMirror(bool),
+    /// Permettre, ou non, de répondre à Claude Code depuis Capri (`answers.json`, et le second hook
+    /// dans `settings.json` si Capri est branchée) : [`Outcome::AnswersSaved`].
+    SaveAnswers(bool),
     /// Installer le style de sortie (`capri hook style install`) : [`Outcome::StyleInstalled`].
     InstallStyle,
     /// Le retirer (`capri hook style uninstall`) : [`Outcome::StyleRemoved`].
@@ -174,6 +177,8 @@ pub enum Outcome {
         hook: Result<HookState, String>,
         mirror: Result<bool, String>,
         style: Result<StyleFile, String>,
+        /// Peut-on répondre à Claude Code depuis Capri ?
+        answers: Result<bool, String>,
     },
     HookChanged {
         plug: bool,
@@ -181,6 +186,8 @@ pub enum Outcome {
     },
     /// Le miroir est maintenant activé (`true`) ou désactivé.
     MirrorSaved(Result<bool, String>),
+    /// On peut maintenant répondre depuis Capri (`true`), ou plus ; et le branchement relu.
+    AnswersSaved(Result<(bool, HookChange), String>),
     StyleInstalled(Result<(StyleFile, Installed), String>),
     StyleRemoved(Result<(StyleFile, Removed), String>),
     ShynessLoaded(Result<Shyness, String>),

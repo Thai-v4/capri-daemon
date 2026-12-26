@@ -166,6 +166,10 @@ pub struct Feed {
     /// Origine de l'horloge du suivi.
     origin: Instant,
     endpoint: Endpoint,
+    /// Les événements depuis le dernier relevé, pour la bulle où l'on répond (`answers_view`) :
+    /// seulement si elle est allumée.
+    heard: Vec<Message>,
+    keep_heard: bool,
 }
 
 impl Drop for Feed {
@@ -234,6 +238,8 @@ impl Feed {
             failed: false,
             origin: Instant::now(),
             endpoint,
+            heard: Vec::new(),
+            keep_heard: false,
         })
     }
 
@@ -263,6 +269,9 @@ impl Feed {
                 _ => {}
             }
             self.tracker.apply(&message, now_ms);
+            if self.keep_heard {
+                self.heard.push(message);
+            }
             any = true;
         }
         any
@@ -291,6 +300,17 @@ impl Feed {
             failed: std::mem::take(&mut self.failed),
             waiting: self.tracker.awaits_the_user(now_ms),
         }
+    }
+
+    /// Garder, ou non, les événements pour la bulle.
+    pub fn keep_heard(&mut self, keep: bool) {
+        self.keep_heard = keep;
+        self.heard.clear();
+    }
+
+    /// Les événements depuis le dernier appel, s'ils sont gardés.
+    pub fn take_heard(&mut self) -> Vec<Message> {
+        std::mem::take(&mut self.heard)
     }
 
     /// Oublie ce que Claude Code a fait depuis le dernier relevé, sans l'avoir relevé (elle n'est pas

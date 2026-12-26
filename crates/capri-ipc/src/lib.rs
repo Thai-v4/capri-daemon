@@ -1,4 +1,5 @@
-//! Le transport local entre `capri-hook` et Capri : des lignes de texte, dans un seul sens.
+//! Le transport local entre `capri-hook` et Capri : des lignes de texte, dans un seul sens ; et, à
+//! part, le canal où le hook attend la réponse de l'utilisateur (`ask.rs`, macOS seulement).
 //!
 //! Avec `capri-platform`, c'est la seconde (et dernière) couche qui parle au système. Elle est à
 //! part parce que `capri-hook` la charge à chaque événement de Claude Code : elle ne doit entraîner
@@ -17,6 +18,9 @@
 
 use std::path::PathBuf;
 use std::time::Duration;
+
+mod ask;
+pub use ask::{AskClient, AskLine, AskListener, Heard, answers_endpoint};
 
 #[cfg(unix)]
 mod unix;
@@ -46,6 +50,10 @@ pub enum IpcError {
     AlreadyRunning,
     #[error("Capri n'écoute pas")]
     NotRunning,
+    #[error("ce n'est pas Capri qui écoute là")]
+    NotCapri,
+    #[error("pas encore de réponse possible depuis Capri sur ce système")]
+    Unavailable,
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }

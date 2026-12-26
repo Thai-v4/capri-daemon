@@ -27,8 +27,8 @@ const UPDATE_FILE: &str = "update.json";
 
 /// Les répétitions de la vraie app (version de débogage) : pendant l'une d'elles, elle ne regarde
 /// pas les versions, même sans `CAPRI_CONFIG_DIR`. Un essai vérifie que la liste suit le code.
-pub const REHEARSALS: [&str; 3] =
-    ["CAPRI_SETTINGS_REHEARSAL", "CAPRI_PERCH_REHEARSAL", "CAPRI_MUSIC_REHEARSAL"];
+pub const REHEARSALS: [&str; 4] =
+    ["CAPRI_SETTINGS_REHEARSAL", "CAPRI_PERCH_REHEARSAL", "CAPRI_MUSIC_REHEARSAL", "CAPRI_ANSWERS_REHEARSAL"];
 
 /// En version de débogage seulement : l'adresse d'un faux serveur de cette machine, à la place de
 /// GitHub. N'est pas lue dans la version livrée.

@@ -117,14 +117,18 @@ compte toutes seules ; `/hooks` dans Claude Code liste les entrées `capri-hook`
 - **Rien ne sort de ta machine** : le hook parle à Capri par une socket locale réservée à ton
   utilisateur. Il ne transmet ni tes prompts, ni le contenu de tes fichiers, ni la sortie de tes
   commandes : seulement le nom de l'outil et un résumé court (le nom d'un fichier, la description
-  d'une commande). Une seule exception, si tu l'actives : le miroir, qui transmet la ligne que
-  Claude écrit pour Capri, et rien d'autre de sa réponse ([plus bas](#capri-dans-claude-code)).
+  d'une commande). Deux exceptions, éteintes tant que tu ne les actives pas : le miroir, qui
+  transmet la ligne que Claude écrit pour Capri, et rien d'autre de sa réponse
+  ([plus bas](#capri-dans-claude-code)) ; et [répondre depuis Capri](#répondre-à-claude-depuis-capri),
+  qui transmet la commande ou la question entière, pour te la montrer.
 - **Ton `settings.json` est respecté** : Capri ajoute ses propres groupes après les hooks
   existants, sans en modifier aucun, après une sauvegarde datée à côté du fichier. Elle refuse
   d'y toucher si elle ne sait pas le réécrire à l'identique, et le débranchement le rend tel
   qu'il était, à l'octet près.
 - **Claude Code n'est jamais gêné** : les hooks sont asynchrones, `capri-hook` répond en quelques
-  millisecondes, et si Capri est fermée (ou le binaire absent) il ne se passe rien.
+  millisecondes, et si Capri est fermée (ou le binaire absent) il ne se passe rien. Un seul est
+  attendu, celui qui sert à répondre depuis Capri, et la demande s'affiche dans Claude en même
+  temps.
 
 Limites connues, qui viennent de ce que Claude Code signale ou non :
 
@@ -134,6 +138,67 @@ Limites connues, qui viennent de ce que Claude Code signale ou non :
 - une **permission accordée** n'est pas signalée : « Claude attend ton accord » reste affiché
   jusqu'à la fin de l'outil en question ;
 - dans un dossier que tu n'as pas encore approuvé, Claude Code retient tous les hooks.
+
+### Répondre à Claude depuis Capri
+
+**Éteint par défaut**, sur macOS seulement : « Réglages… », rubrique « Claude Code », « Répondre à
+Claude depuis Capri ». Première étape, écrite le 26 décembre 2026.
+
+Quand Claude te demande une autorisation ou te pose une question, une bulle s'ouvre près de Capri :
+
+- **une autorisation** : le projet, l'outil, la commande entière et tout ce que l'outil recevra
+  d'autre, puis « Refuser » et « Autoriser » ;
+- **une question** : ses choix, à cliquer ; à plusieurs réponses, ou à plusieurs questions, tu
+  coches puis « Envoyer ». Pour répondre avec tes mots, « Répondre dans la session » ramène l'app
+  où elle tourne ;
+- **plusieurs demandes** : une à la fois, la plus ancienne d'abord, avec le nombre qui attend.
+
+La demande **reste aussi dans Claude** : tu réponds où tu veux, la première réponse l'emporte, et la
+bulle se ferme quand tu as répondu là-bas. Capri fermée, cachée ou sans réponse : rien ne change dans
+Claude.
+
+**Ce qui est lu.** Pour l'afficher, Capri lit ce qu'elle ne lit jamais sinon : la commande entière
+(ou tout ce que l'outil recevra), les questions et leurs choix, et le dossier du projet. Tout reste
+sur ton Mac ; rien n'est gardé une fois répondu, ni écrit dans son journal (qui dit seulement « une
+demande autorisée depuis Capri »), ni envoyé à son cerveau ou à sa voix.
+
+**Un clic ici peut lancer une commande sur ton Mac.** Donc :
+
+- rien n'est accepté sans un clic volontaire : la bulle ne se pose jamais sous la souris ni tout
+  près, ses boutons ne répondent qu'au bout d'une seconde, recomptée à chaque nouvelle demande et
+  chaque fois qu'elle bouge, et un clic commencé avant ne compte pas, même relâché après ;
+- la commande n'est jamais coupée. Trop longue, il faut la faire défiler jusqu'au bout avant de
+  pouvoir autoriser. Retours à la ligne, caractères invisibles et caractères qui changent le sens de
+  lecture sont montrés, en orange ;
+- la réponse vaut pour cette demande seulement. Pas de « Toujours autoriser » ;
+- ce que tes règles ou d'autres hooks bloquent n'arrive jamais jusqu'à elle ;
+- au moindre doute, la demande est laissée à Claude.
+
+**Au clavier** : la bulle ne prend jamais le clavier d'elle-même. ⌃⌥R le lui donne, Tab va d'un
+bouton à l'autre, Espace appuie, Échap referme (la demande reste dans Claude). Entrée ne fait rien.
+VoiceOver annonce la bulle et lit ses boutons.
+
+Ce qui reste dans Claude, sans bulle : les demandes d'un **sous-agent** (Claude ne les affiche pas
+tant qu'un hook attend : la bulle les ferait disparaître au lieu de les doubler), l'accord sur un
+plan, et ce qui dépasse 256 Kio.
+
+**Qui peut répondre ?** Le canal est une socket réservée à ton utilisateur, et chaque côté vérifie le
+programme en face : Capri n'écoute que le `capri-hook` rangé à côté d'elle, et lui ne croit que
+cette Capri-là. Ce que cela n'empêche pas : un programme malveillant déjà lancé sous ta session peut
+modifier tes réglages Claude Code ou ces programmes, et une app à qui tu as donné l'Accessibilité
+peut cliquer à ta place, ici comme partout.
+
+Limites connues :
+
+- Capri apprend que Claude attend, et que tu y as répondu, par un petit fichier que Claude Code tient
+  pour chaque session (`~/.claude/sessions/`) et qu'il ne documente pas : s'il change de forme, la
+  bulle ne s'ouvrira plus, et tu répondras dans Claude ;
+- deux demandes affichées à la fois dans la même session : si tu réponds à l'une dans Claude, sa
+  bulle peut rester jusqu'à la suivante ; y cliquer ne fait alors rien ;
+- deux lettres qui se ressemblent (un « а » cyrillique, un « a » latin) ne sont pas signalées ;
+- « Voir la session » ramène l'app, pas l'onglet précis.
+
+Pour la regarder en images sans l'ouvrir (binaire de débogage) : `capri answers shots <dossier>`.
 
 ## Jalon 3 : elle s'assoit sur tes fenêtres
 
@@ -1504,7 +1569,8 @@ réglages que `capri voice` (`voice.json`) ; un changement vaut dès sa phrase s
 **Claude Code** : où en est le branchement du hook (dans quel `settings.json`, combien
 d'événements, un binaire `capri-hook` introuvable, `disableAllHooks`), avec « Brancher » et
 « Débrancher », qui font exactement ce que font `capri hook install` et `capri hook uninstall`
-(sauvegarde datée, réécriture à l'octet près ou refus) ; le style de sortie, avec « Installer le
+(sauvegarde datée, réécriture à l'octet près ou refus) ; [répondre depuis
+Capri](#répondre-à-claude-depuis-capri), éteint par défaut, avec ce qui est lu ; le style de sortie, avec « Installer le
 style Capri » et « Retirer », et ce qu'il faut taper dans Claude Code pour le choisir ; la case du
 miroir, avec ce qu'elle fait, dit avant qu'on la coche, et ce qui manque encore pour qu'une ligne
 arrive (le hook pas branché, le style pas installé). Le menu et la fenêtre restent d'accord.

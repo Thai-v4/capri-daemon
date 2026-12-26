@@ -98,6 +98,9 @@ pub struct BannerView {
     spoken_drawing: u64,
     /// La dernière raison de refus d'encaisser écrite au journal (`claude::react`, `listen_only`).
     refusals: crate::claude::Refusals,
+    /// La bulle où l'on répond à Claude Code est ouverte au-dessus d'elle : pas de bandeau, et ce qui
+    /// attendait son tour attend encore.
+    answering: bool,
 }
 
 /// Le traceur de texte, dont la création (lecture des polices du système) se fait en tâche de fond.
@@ -151,6 +154,7 @@ impl BannerView {
             refresh: false,
             spoken_drawing: u64::MAX,
             refusals: crate::claude::Refusals::default(),
+            answering: false,
         }
     }
 
@@ -418,6 +422,23 @@ impl BannerView {
         self.refresh = true;
     }
 
+    /// La bulle où l'on répond à Claude Code vient de s'ouvrir, ou de se fermer.
+    pub fn set_answering(&mut self, answering: bool) {
+        self.refresh |= self.answering != answering;
+        self.answering = answering;
+    }
+
+    /// Garder, ou non, les événements de Claude Code pour cette bulle ; et ceux qui sont arrivés.
+    pub fn keep_heard(&mut self, keep: bool) {
+        if let Some(feed) = &mut self.feed {
+            feed.keep_heard(keep);
+        }
+    }
+
+    pub fn take_heard(&mut self) -> Vec<capri_claude::Message> {
+        self.feed.as_mut().map(Feed::take_heard).unwrap_or_default()
+    }
+
     /// La mémoire des raisons de refus d'encaisser, que `claude::react` partage avec `listen_only`.
     pub fn refusals(&mut self) -> &mut crate::claude::Refusals {
         &mut self.refusals
@@ -502,6 +523,8 @@ impl BannerView {
         let fresh = self.feed.as_mut().is_some_and(Feed::pump);
         self.chat.pump();
         self.pump_ear();
+        // la bulle est à la place de sa tête : ce qui attend son tour attend qu'elle se ferme
+        let here = here && !self.answering;
         // son bonjour d'abord : il vient d'avant la ligne de Claude Code qui attendrait
         self.deliver_greeting(here && still);
         self.relay_claude(here);
@@ -589,6 +612,7 @@ impl BannerView {
             };
         }
         let line = match &self.notice {
+            _ if self.answering => None,
             Some((headline, _)) => Some(headline.clone()),
             None => self.feed.as_mut().and_then(Feed::headline),
         };
@@ -662,6 +686,7 @@ mod tests {
             refresh: false,
             spoken_drawing: u64::MAX,
             refusals: crate::claude::Refusals::default(),
+            answering: false,
         }
     }
 

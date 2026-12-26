@@ -9,12 +9,14 @@
 //! - [`style`] : le style de sortie « Capri », que l'utilisateur installe et choisit dans Claude
 //!   Code ;
 //! - [`mirror`] : le miroir, désactivé par défaut, qui fait dire à Capri la ligne que Claude a
-//!   écrite pour elle, et rien d'autre de sa réponse.
+//!   écrite pour elle, et rien d'autre de sa réponse ;
+//! - [`answer`] : répondre depuis Capri à une autorisation ou à une question, éteint par défaut.
 //!
 //! Les noms d'événements et de champs viennent de la référence des hooks de Claude Code
 //! (<https://code.claude.com/docs/en/hooks>). Tout ce qui est inconnu est ignoré en silence :
 //! un hook ne doit jamais gêner la session qu'il observe.
 
+pub mod answer;
 pub mod hook_input;
 pub mod mirror;
 pub mod places;

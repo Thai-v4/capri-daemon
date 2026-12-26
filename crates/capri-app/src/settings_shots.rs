@@ -213,7 +213,7 @@ fn hook(installed: bool) -> HookState {
     };
     HookState {
         file: SETTINGS_FILE.to_owned(),
-        status: Status { events, commands, all_hooks_disabled: false },
+        status: Status { events, commands, all_hooks_disabled: false, answers: false },
         missing_binary: false,
     }
 }
@@ -226,6 +226,7 @@ fn claude_loaded(settings: &mut Settings, installed: bool, mirror: bool, style: 
             hook: Ok(hook(installed)),
             mirror: Ok(mirror),
             style: Ok(StyleFile { file: STYLE_FILE.to_owned(), state: style }),
+            answers: Ok(false),
         },
     );
 }
@@ -369,6 +370,17 @@ fn shots() -> Vec<Shot> {
     act(&mut s, FormEvent::Toggled { id: claude::MIRROR.to_owned(), checked: true });
     done(&mut s, claude::ID, Outcome::MirrorSaved(Ok(true)));
     shot("claude-branche", claude::ID, s);
+
+    // Claude Code : répondre depuis Capri, activé à l'instant
+    let mut s = settings();
+    claude_loaded(&mut s, true, false, StyleState::Absent);
+    act(&mut s, FormEvent::Toggled { id: claude::ANSWERS.to_owned(), checked: true });
+    done(
+        &mut s,
+        claude::ID,
+        Outcome::AnswersSaved(Ok((true, HookChange { state: hook(true), changed: true, backup: None }))),
+    );
+    shot("claude-repondre", claude::ID, s);
 
     // Timidité : normale, telle qu'à la première ouverture
     let mut s = settings();

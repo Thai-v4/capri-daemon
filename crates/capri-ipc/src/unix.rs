@@ -36,48 +36,17 @@ pub struct Listener {
     listener: UnixListener,
     path: PathBuf,
     max_line_bytes: usize,
-    uid: u32,
 }
 
 impl Listener {
     pub fn bind(path: &Path, max_line_bytes: usize) -> Result<Self, IpcError> {
-        if path.as_os_str().len() > MAX_SOCKET_PATH {
-            return Err(IpcError::PathTooLong(path.to_owned()));
-        }
-        let uid = current_uid();
-        let directory = path.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."));
-        secure_directory(directory, uid)?;
-
-        match std::fs::symlink_metadata(path) {
-            Ok(existing) if !existing.file_type().is_socket() => {
-                return Err(IpcError::NotASocket(path.to_owned()));
-            }
-            Ok(_) => {
-                if UnixStream::connect(path).is_ok() {
-                    return Err(IpcError::AlreadyRunning);
-                }
-                // personne n'écoute : la socket d'une instance qui n'a pas pu la retirer
-                std::fs::remove_file(path)?;
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(err) => return Err(err.into()),
-        }
-
-        let listener = UnixListener::bind(path)?;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-        Ok(Self { listener, path: path.to_owned(), max_line_bytes, uid })
+        let listener = bind_socket(path)?;
+        Ok(Self { listener, path: path.to_owned(), max_line_bytes })
     }
 
     pub fn next_line(&mut self) -> Result<String, IpcError> {
         loop {
-            let stream = match self.listener.accept() {
-                Ok((stream, _)) => stream,
-                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(err) => return Err(err.into()),
-            };
-            if peer_uid(&stream).ok() != Some(self.uid) {
-                continue;
-            }
+            let stream = accept_ours(&self.listener)?;
             // Sur macOS, ce réglage échoue (EINVAL) quand le client a déjà raccroché, ce qui est
             // le cas normal : le hook écrit sa ligne et s'en va. La lecture ne peut alors plus
             // attendre, donc l'échec est sans conséquence.
@@ -85,6 +54,47 @@ impl Listener {
             if let Some(line) = crate::read_line(&stream, self.max_line_bytes) {
                 return Ok(line);
             }
+        }
+    }
+}
+
+/// Ouvre une socket réservée à l'utilisateur, à cet endroit.
+pub(crate) fn bind_socket(path: &Path) -> Result<UnixListener, IpcError> {
+    if path.as_os_str().len() > MAX_SOCKET_PATH {
+        return Err(IpcError::PathTooLong(path.to_owned()));
+    }
+    let uid = current_uid();
+    let directory = path.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    secure_directory(directory, uid)?;
+
+    match std::fs::symlink_metadata(path) {
+        Ok(existing) if !existing.file_type().is_socket() => {
+            return Err(IpcError::NotASocket(path.to_owned()));
+        }
+        Ok(_) => {
+            if UnixStream::connect(path).is_ok() {
+                return Err(IpcError::AlreadyRunning);
+            }
+            // personne n'écoute : la socket d'une instance qui n'a pas pu la retirer
+            std::fs::remove_file(path)?;
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err.into()),
+    }
+
+    let listener = UnixListener::bind(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    Ok(listener)
+}
+
+/// La prochaine connexion de l'utilisateur lui-même ; celles d'un autre sont refermées.
+pub(crate) fn accept_ours(listener: &UnixListener) -> Result<UnixStream, IpcError> {
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) if peer_uid(&stream).ok() == Some(current_uid()) => return Ok(stream),
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(err) => return Err(err.into()),
         }
     }
 }
@@ -105,6 +115,17 @@ pub fn retire(path: &Path) {
 }
 
 pub fn send_line(path: &Path, line: &str, timeout: Duration) -> Result<(), IpcError> {
+    let mut stream = connect_ours(path)?;
+    stream.set_write_timeout(Some(timeout.max(Duration::from_millis(1))))?;
+    stream.write_all(line.as_bytes())?;
+    if !line.ends_with('\n') {
+        stream.write_all(b"\n")?;
+    }
+    Ok(())
+}
+
+/// Se connecte à la socket de l'utilisateur, ou [`IpcError::NotRunning`] si personne n'y écoute.
+pub(crate) fn connect_ours(path: &Path) -> Result<UnixStream, IpcError> {
     // Jamais vers autre chose que notre propre socket : ni lien symbolique, ni socket d'un autre.
     let ours = match std::fs::symlink_metadata(path) {
         Ok(meta) => meta.file_type().is_socket() && meta.uid() == current_uid(),
@@ -114,21 +135,15 @@ pub fn send_line(path: &Path, line: &str, timeout: Duration) -> Result<(), IpcEr
     if !ours {
         return Err(IpcError::NotRunning);
     }
-    let mut stream = match UnixStream::connect(path) {
-        Ok(stream) => stream,
+    match UnixStream::connect(path) {
+        Ok(stream) => Ok(stream),
         Err(err)
             if matches!(err.kind(), std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound) =>
         {
-            return Err(IpcError::NotRunning);
+            Err(IpcError::NotRunning)
         }
-        Err(err) => return Err(err.into()),
-    };
-    stream.set_write_timeout(Some(timeout.max(Duration::from_millis(1))))?;
-    stream.write_all(line.as_bytes())?;
-    if !line.ends_with('\n') {
-        stream.write_all(b"\n")?;
+        Err(err) => Err(err.into()),
     }
-    Ok(())
 }
 
 /// Crée le dossier s'il manque (en `0700`), et refuse un dossier qui appartient à un autre ou où
@@ -142,7 +157,7 @@ fn secure_directory(directory: &Path, uid: u32) -> Result<(), IpcError> {
     Ok(())
 }
 
-fn current_uid() -> u32 {
+pub(crate) fn current_uid() -> u32 {
     // SAFETY: `getuid` ne prend aucun argument, ne modifie rien et ne peut pas échouer.
     unsafe { libc::getuid() }
 }
@@ -156,7 +171,7 @@ fn current_uid() -> u32 {
     target_os = "netbsd",
     target_os = "dragonfly"
 ))]
-fn peer_uid(stream: &UnixStream) -> std::io::Result<u32> {
+pub(crate) fn peer_uid(stream: &UnixStream) -> std::io::Result<u32> {
     let (mut uid, mut gid) = (0, 0);
     // SAFETY: le descripteur est celui d'une socket ouverte, que `stream` garde en vie pendant
     // l'appel, et les deux pointeurs désignent des entiers locaux du bon type.
@@ -165,7 +180,7 @@ fn peer_uid(stream: &UnixStream) -> std::io::Result<u32> {
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
-fn peer_uid(stream: &UnixStream) -> std::io::Result<u32> {
+pub(crate) fn peer_uid(stream: &UnixStream) -> std::io::Result<u32> {
     let mut credentials = libc::ucred { pid: 0, uid: 0, gid: 0 };
     let mut length = size_of::<libc::ucred>() as libc::socklen_t;
     // SAFETY: le descripteur est celui d'une socket ouverte, que `stream` garde en vie pendant
@@ -193,7 +208,7 @@ fn peer_uid(stream: &UnixStream) -> std::io::Result<u32> {
     target_os = "linux",
     target_os = "android"
 )))]
-fn peer_uid(_stream: &UnixStream) -> std::io::Result<u32> {
+pub(crate) fn peer_uid(_stream: &UnixStream) -> std::io::Result<u32> {
     // Sans moyen de vérifier le pair, on refuse toutes les connexions plutôt que de les accepter.
     Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
 }

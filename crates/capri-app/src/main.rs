@@ -48,6 +48,9 @@
 //! « Redémarrer pour passer à la … » la met en place, par le programme de fin de la nouvelle app
 //! (`capri update finish`, `update_finish`).
 
+#[cfg(debug_assertions)]
+mod answers_shots;
+mod answers_view;
 mod assets;
 mod banner_view;
 mod brain_setup;
@@ -136,6 +139,9 @@ fn main() -> ExitCode {
         // en version de débogage : une annonce d'essai d'un lecteur, guettée comme Capri le fait
         #[cfg(debug_assertions)]
         Some("music") => std::process::exit(music_rehearsal::run_cli(&args[1..])),
+        // en version de débogage : la bulle où l'on répond à Claude Code, rendue en images
+        #[cfg(debug_assertions)]
+        Some("answers") => std::process::exit(answers_shots::run_cli(&args[1..])),
         // en version de débogage : la fenêtre de réglages rendue en images, sans la montrer
         #[cfg(debug_assertions)]
         Some("settings") => std::process::exit(settings_shots::run_cli(&args[1..])),
@@ -273,13 +279,16 @@ struct Rehearsal {
 /// Les raccourcis globaux : ils répondent depuis n'importe quelle app.
 struct Hotkeys {
     /// À garder en vie : les raccourcis disparaissent avec lui.
-    _manager: GlobalHotKeyManager,
+    manager: GlobalHotKeyManager,
     /// ⌃⌥C : la cacher ou la faire revenir.
     toggle: Option<u32>,
     /// ⌃⌥P : lui parler.
     talk: Option<u32>,
     /// ⌃⌥D, maintenu : lui parler au micro.
     listen: Option<u32>,
+    /// ⌃⌥R : donner le clavier à la bulle où l'on répond à Claude Code. Pris seulement tant que
+    /// cette fonction est allumée.
+    answer: Option<u32>,
 }
 
 struct Running {
@@ -343,6 +352,8 @@ struct Running {
     /// Une caresse en train de se faire : le curseur en va-et-vient sur ses cheveux, sans bouton
     /// (`capri_core::caress::Touch`), vu de la seule lecture du curseur que fait chaque pas.
     touch: Touch,
+    /// Répondre à Claude Code dans une bulle au-dessus d'elle ; `None` : éteint.
+    answers: Option<answers_view::AnswersView>,
 }
 
 /// Une intro en cours : sa suite (le film, puis l'entrée ; au lancement, son bonjour l'attend), et
@@ -369,7 +380,11 @@ impl ApplicationHandler for App {
             return;
         }
         match self.start(event_loop) {
-            Ok(running) => self.running = Some(running),
+            Ok(running) => {
+                self.running = Some(running);
+                // répondre à Claude Code depuis une bulle : éteint, sauf si l'utilisateur l'a demandé
+                self.set_answers(hook_setup::answers_enabled());
+            }
             Err(err) => {
                 self.fatal = Some(err);
                 event_loop.exit();
@@ -406,6 +421,7 @@ impl ApplicationHandler for App {
         if let Some(r) = self.running.as_mut() {
             if r.figure.look.is_gone() {
                 r.banner.listen_only(&r.figure.look, r.intro.is_some());
+                r.answers_step(false); // cachée, la bulle aussi : la demande attend dans Claude
                 r.music.tick(Instant::now(), false); // cachée, elle ne se balance pas
                 // cachée, ses planches de repos sont lâchées comme ailleurs, une minute après
                 r.figure.sync_rests(&mut r.renderer, Instant::now());
@@ -658,6 +674,7 @@ impl App {
             hand: Hand::new(),
             gesture: None,
             touch: Touch::new(),
+            answers: None,
         };
         if let Some(entry) = opening {
             running.begin_intro(entry, true);
@@ -883,6 +900,7 @@ impl App {
                         r.roam.set_shyness(shyness);
                     }
                 }
+                settings_view::Change::Answers(on) => self.set_answers(on),
             }
         }
     }
@@ -1420,7 +1438,12 @@ impl App {
                 log::info!("Claude Code débranché ({})", outcome.settings.display());
                 Ok(false)
             } else {
-                let outcome = hook_setup::install(&file, &hook_setup::hook_binary()?, false)?;
+                let outcome = hook_setup::install(
+                    &file,
+                    &hook_setup::hook_binary()?,
+                    hook_setup::answers_enabled(),
+                    false,
+                )?;
                 log::info!(
                     "Claude Code branché ({}), sauvegarde : {:?}",
                     outcome.settings.display(),
@@ -1460,7 +1483,7 @@ impl App {
     }
 
     fn handle_hotkey(&mut self) {
-        let Some(Hotkeys { toggle, talk, listen, .. }) = self.hotkeys else { return };
+        let Some(&Hotkeys { toggle, talk, listen, answer, .. }) = self.hotkeys.as_ref() else { return };
         while let Ok(event) = GlobalHotKeyEvent::receiver().try_recv() {
             if Some(event.id) == listen {
                 // le seul dont le relâchement compte : appui bref, l'écoute reste ouverte ;
@@ -1475,7 +1498,37 @@ impl App {
                 self.toggle_hidden();
             } else if Some(event.id) == talk {
                 self.talk();
+            } else if Some(event.id) == answer
+                && let Some(answers) = self.running.as_ref().and_then(|r| r.answers.as_ref())
+            {
+                answers.focus();
             }
+        }
+    }
+
+    /// Permettre, ou non, de répondre à Claude Code depuis Capri : le canal des demandes, la bulle et
+    /// son raccourci n'existent que si c'est allumé.
+    fn set_answers(&mut self, on: bool) {
+        let Some(r) = self.running.as_mut() else { return };
+        if on == r.answers.is_some() {
+            return;
+        }
+        r.answers = if on { answers_view::AnswersView::start() } else { None };
+        let on = r.answers.is_some();
+        r.banner.keep_heard(on);
+        r.banner.set_answering(false);
+        let Some(hotkeys) = self.hotkeys.as_mut() else { return };
+        let hotkey = answer_hotkey();
+        if on {
+            let label = answers_view::SHORTCUT;
+            hotkeys.answer = hotkeys
+                .manager
+                .register(hotkey)
+                .inspect_err(|err| log::warn!("raccourci {label} indisponible : {err}"))
+                .ok()
+                .map(|()| hotkey.id());
+        } else if hotkeys.answer.take().is_some() {
+            let _ = hotkeys.manager.unregister(hotkey);
         }
     }
 
@@ -1607,6 +1660,35 @@ impl Running {
         self.roam.came_back(seconds, &self.capri);
     }
 
+    /// Où en est Capri, pour la bulle où l'on répond à Claude Code. `here` : elle est là, visible, et
+    /// l'on peut y répondre.
+    fn answers_step(&mut self, here: bool) {
+        let events = self.banner.take_heard();
+        let Some(mut answers) = self.answers.take() else { return };
+        let stage = self.answers_stage(here);
+        answers.step(&stage, &events);
+        #[cfg(debug_assertions)]
+        if let Some(script) = std::env::var_os("CAPRI_ANSWERS_REHEARSAL") {
+            answers.rehearse(std::path::Path::new(&script));
+        }
+        self.banner.set_answering(answers.is_open());
+        self.answers = Some(answers);
+    }
+
+    fn answers_stage(&self, here: bool) -> answers_view::Stage<'_> {
+        let (width, height) = self.overlay.size();
+        let screen = Rect::new(Vec2::ZERO, Vec2::new(width as f32, height as f32));
+        let look = &self.figure.look;
+        answers_view::Stage {
+            overlay: &self.overlay,
+            her: look.shown(&self.capri),
+            bounds: self.overlay.work_area().unwrap_or(screen),
+            cursor: self.cursor,
+            free: here && look.is_here() && !self.banner.is_engaged() && !self.overlay.input_is_open(),
+            still: !self.capri.is_held() && !self.capri.follows_screen(),
+        }
+    }
+
     fn tick(&mut self) {
         let now = Instant::now();
         let dt = (now - self.last_step).as_secs_f32().min(0.1);
@@ -1675,6 +1757,8 @@ impl Running {
             self.frame,
             self.banner.refusals(),
         );
+        // la bulle où l'on répond à Claude Code, près d'elle
+        self.answers_step(self.intro.is_none());
         // sa vie : elle part d'elle-même ailleurs, ou y apparaît, effacée d'ici ; elle se repose ;
         // Claude Code attend, elle vient près du curseur
         self.roam_step(seconds, calls);
@@ -1727,6 +1811,7 @@ impl Running {
     /// fenêtre suivie, ni sa vie, ni la musique.
     fn intro_tick(&mut self, now: Instant) {
         self.banner.listen_only(&self.figure.look, self.intro.is_some());
+        self.answers_step(false);
         self.music.tick(now, false);
         let frame = self.frame;
         let Some(view) = self.intro.as_mut().and_then(|showing| showing.film.as_mut()) else { return };
@@ -1862,7 +1947,13 @@ impl Running {
     fn roam_step(&mut self, now: f64, calls: capri_core::summon::Calls) {
         let hovered = self.cursor.is_some_and(|c| self.is_over(c));
         // on se parle, le curseur sur elle, quelque chose à dire ou à montrer (`BannerView::busy`)
-        let busy = self.banner.busy(self.frame, self.overlay.input_is_open(), hovered);
+        let mut busy = self.banner.busy(self.frame, self.overlay.input_is_open(), hovered);
+        // la bulle où l'on répond est ouverte : elle a quelque chose à montrer ; on s'en sert : elle
+        // reste là, comme quand on se parle
+        if let Some(answers) = self.answers.as_ref().filter(|answers| answers.is_open()) {
+            busy.showing = true;
+            busy.talking |= answers.holds(&self.answers_stage(true));
+        }
         let mut desk =
             roam_view::Desk { perch: &mut self.perch, overlay: &self.overlay, now, cursor: self.cursor };
         let said =
@@ -2090,5 +2181,10 @@ fn register_hotkeys() -> Option<Hotkeys> {
     let (toggle, talk) = (register(Code::KeyC, "⌃⌥C"), register(Code::KeyP, "⌃⌥P"));
     // des lettres qui ne changent pas de place entre AZERTY et QWERTY : voir `ear_setup::SHORTCUT`
     let listen = register(Code::KeyD, ear_setup::SHORTCUT);
-    Some(Hotkeys { _manager: manager, toggle, talk, listen })
+    Some(Hotkeys { manager, toggle, talk, listen, answer: None })
+}
+
+/// ⌃⌥R (`answers_view::SHORTCUT`).
+fn answer_hotkey() -> HotKey {
+    HotKey::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyR)
 }

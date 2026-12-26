@@ -13,6 +13,7 @@
 
 use serde_json::{Map, Value, json};
 
+use crate::answer::{ANSWER_ARG, HOOK_TIMEOUT_SECS};
 use crate::text::file_name;
 
 /// Argument qui signe nos entrées. Avec le nom du binaire, c'est ce qui permet de les retrouver.
@@ -34,6 +35,9 @@ pub const EVENTS: [&str; 12] = [
     "StopFailure",
     "SessionEnd",
 ];
+
+/// L'événement du second hook ([`crate::answer`]).
+const ANSWERED_EVENT: &str = "PermissionRequest";
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SettingsError {
@@ -59,6 +63,9 @@ pub struct Status {
     pub commands: Vec<String>,
     /// `disableAllHooks` est à `true` : aucun hook de ce fichier ne s'exécute.
     pub all_hooks_disabled: bool,
+    /// Le second hook, celui que Claude Code attend pour répondre depuis Capri
+    /// ([`crate::answer`]), est branché.
+    pub answers: bool,
 }
 
 impl Status {
@@ -91,8 +98,24 @@ pub const ALL_HOOKS_DISABLED: &str =
     "Attention : « disableAllHooks » est activé dans ce fichier, aucun hook ne s'exécute.";
 
 /// Le texte du fichier une fois le hook branché sur `hook_command` (chemin absolu du binaire).
-/// Un texte vide vaut un fichier absent. Rebrancher remplace l'ancien branchement.
+/// Un texte vide vaut un fichier absent. Rebrancher remplace l'ancien branchement ; le second hook
+/// (`crate::answer`) y reste s'il y était, et n'y entre que par [`set_answers`].
 pub fn install(original: &str, hook_command: &str) -> Result<String, SettingsError> {
+    let answers = status(original)?.answers;
+    write_hooks(original, hook_command, answers)
+}
+
+/// Ajoute (`on`) ou retire le second hook, celui que Claude Code attend ([`crate::answer`]).
+/// Seulement si Capri est déjà branchée : sinon le texte est rendu tel quel.
+pub fn set_answers(original: &str, hook_command: &str, on: bool) -> Result<String, SettingsError> {
+    let status = status(original)?;
+    if !status.is_installed() || status.answers == on {
+        return Ok(original.to_owned());
+    }
+    write_hooks(original, hook_command, on)
+}
+
+fn write_hooks(original: &str, hook_command: &str, answers: bool) -> Result<String, SettingsError> {
     let (mut root, layout) = read(original)?;
     let reference = normalized(&root)?;
     strip(&mut root)?;
@@ -105,6 +128,9 @@ pub fn install(original: &str, hook_command: &str) -> Result<String, SettingsErr
         let groups =
             groups.as_array_mut().ok_or_else(|| SettingsError::UnexpectedShape(format!("hooks.{event}")))?;
         groups.push(our_group(hook_command));
+        if answers && event == ANSWERED_EVENT {
+            groups.push(answer_group(hook_command));
+        }
     }
 
     if normalized(&root)? != reference {
@@ -158,6 +184,14 @@ pub fn status(original: &str) -> Result<Status, SettingsError> {
         if !ours.is_empty() {
             status.events.push(event.clone());
         }
+        status.answers |= event == ANSWERED_EVENT
+            && groups
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|group| group.get("hooks")?.as_array())
+                .flatten()
+                .any(|handler| is_ours(handler) && has_arg(handler, ANSWER_ARG));
         for command in ours {
             if !status.commands.iter().any(|c| c == command) {
                 status.commands.push(command.to_owned());
@@ -259,6 +293,26 @@ fn our_group(hook_command: &str) -> Value {
     })
 }
 
+/// Le second hook : le même programme, que Claude Code attend. Sans réponse à temps, la demande
+/// reste dans Claude.
+fn answer_group(hook_command: &str) -> Value {
+    json!({
+        "hooks": [{
+            "type": "command",
+            "command": hook_command,
+            "args": [SENTINEL_ARG, ANSWER_ARG],
+            "timeout": HOOK_TIMEOUT_SECS
+        }]
+    })
+}
+
+fn has_arg(handler: &Value, wanted: &str) -> bool {
+    handler
+        .get("args")
+        .and_then(Value::as_array)
+        .is_some_and(|args| args.iter().any(|arg| arg.as_str() == Some(wanted)))
+}
+
 /// Cette entrée est-elle la nôtre ? Il faut les deux signes : le binaire et l'argument.
 fn is_ours(handler: &Value) -> bool {
     let binary = handler.get("command").and_then(Value::as_str).map(file_name).unwrap_or("");
@@ -270,10 +324,7 @@ fn is_ours(handler: &Value) -> bool {
     };
     handler.get("type").and_then(Value::as_str) == Some("command")
         && binary == HOOK_BINARY
-        && handler
-            .get("args")
-            .and_then(Value::as_array)
-            .is_some_and(|args| args.iter().any(|arg| arg.as_str() == Some(SENTINEL_ARG)))
+        && has_arg(handler, SENTINEL_ARG)
 }
 
 /// Retire nos entrées, et les conteneurs que ce retrait a vidés (jamais ceux qui étaient déjà
@@ -647,5 +698,37 @@ mod tests {
         assert_eq!(backup_name(1_709_251_199), "settings.json.capri-backup-20240229-235959"); // bissextile
         assert_eq!(backup_name(1_794_322_800), "settings.json.capri-backup-20261110-150000");
         assert!(backup_name(1).starts_with(BACKUP_PREFIX));
+    }
+
+    #[test]
+    fn the_hook_claude_waits_for_comes_only_when_asked_and_leaves_without_a_trace() {
+        let plugged = install(OTHER_TOOLS, HOOK).unwrap();
+        assert!(!status(&plugged).unwrap().answers, "jamais par le seul branchement");
+        assert!(!plugged.contains(ANSWER_ARG));
+
+        let answering = set_answers(&plugged, HOOK, true).unwrap();
+        assert!(status(&answering).unwrap().answers && status(&answering).unwrap().is_complete());
+        let root: Value = serde_json::from_str(&answering).unwrap();
+        let groups = root["hooks"]["PermissionRequest"].as_array().unwrap();
+        assert_eq!(groups.len(), 2);
+        let ours = &groups[1]["hooks"][0];
+        assert_eq!(ours["args"], json!([SENTINEL_ARG, ANSWER_ARG]));
+        assert_eq!((ours.get("async"), &ours["timeout"]), (None, &json!(HOOK_TIMEOUT_SECS)));
+        assert_eq!(answering.matches(ANSWER_ARG).count(), 1, "sur cet événement seulement");
+
+        // il suit l'app qui change de place, et un rebranchement ne le perd pas
+        for moved in
+            [follow(&answering, "/x/capri-hook").unwrap(), install(&answering, "/x/capri-hook").unwrap()]
+        {
+            let status = status(&moved).unwrap();
+            assert!(status.answers);
+            assert_eq!(status.commands, ["/x/capri-hook"]);
+        }
+        assert_eq!(set_answers(&answering, HOOK, false).unwrap(), plugged, "à l'octet près");
+        assert_eq!(set_answers(&answering, HOOK, true).unwrap(), answering);
+        assert_eq!(uninstall(&answering).unwrap(), OTHER_TOOLS);
+        // pas branchée : on ne branche rien
+        assert_eq!(set_answers(OTHER_TOOLS, HOOK, true).unwrap(), OTHER_TOOLS);
+        assert_eq!(set_answers("", HOOK, true).unwrap(), "");
     }
 }
