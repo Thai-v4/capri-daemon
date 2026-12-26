@@ -140,8 +140,9 @@ mod imp {
 
     pub type Stream = std::os::unix::net::UnixStream;
 
-    /// Un client reconnu qui n'écrit rien ne bloque pas les suivants plus longtemps.
-    const READ_TIMEOUT: Duration = Duration::from_millis(500);
+    /// Un client reconnu qui n'écrit rien ne bloque pas les suivants plus longtemps. De la marge : sur une
+    /// machine très chargée, le hook peut mettre un moment à vérifier qui l'écoute avant d'écrire.
+    const READ_TIMEOUT: Duration = Duration::from_secs(2);
 
     pub struct Listener {
         listener: std::os::unix::net::UnixListener,
@@ -365,7 +366,7 @@ mod tests {
         let endpoint = answers_endpoint(&endpoint_in(&dir));
         let started = Instant::now();
         assert!(matches!(AskClient::send(&endpoint, &me(), "x\n", SOON), Err(IpcError::NotRunning)));
-        assert!(started.elapsed() < Duration::from_millis(100));
+        assert!(started.elapsed() < SOON);
         let listener = AskListener::bind(&endpoint, me(), MAX).unwrap();
         assert!(endpoint.path().exists());
         drop(listener);

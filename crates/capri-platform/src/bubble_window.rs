@@ -142,7 +142,17 @@ mod imp {
         }
 
         #[cfg(debug_assertions)]
-        pub fn click_once_moved(&self, _: &str) -> Option<Reply> {
+        pub fn answer_once_moved(&self, _: &str, _: bool) -> Option<Reply> {
+            match *self {}
+        }
+
+        #[cfg(debug_assertions)]
+        pub fn answer_on_waking(&self, _: &str) -> Option<Reply> {
+            match *self {}
+        }
+
+        #[cfg(debug_assertions)]
+        pub fn answer_while_stalled(&self, _: &str, _: f64) -> Option<Reply> {
             match *self {}
         }
     }
@@ -320,8 +330,19 @@ impl BubbleWindow {
         self.0.answer_unseen(title)
     }
 
-    /// Un clic alors que macOS vient de déplacer la fenêtre.
-    pub fn click_once_moved(&self, title: &str) -> Option<Reply> {
-        self.0.click_once_moved(title)
+    /// Un clic puis Espace alors que macOS vient de déplacer la fenêtre, traités après le pas suivant de
+    /// la boucle (`ticked`) ou avant lui.
+    pub fn answer_once_moved(&self, title: &str, ticked: bool) -> Option<Reply> {
+        self.0.answer_once_moved(title, ticked)
+    }
+
+    /// Un clic puis Espace au réveil de la machine, traités avant le pas suivant.
+    pub fn answer_on_waking(&self, title: &str) -> Option<Reply> {
+        self.0.answer_on_waking(title)
+    }
+
+    /// Un clic puis Espace alors que la boucle, prête, est figée depuis `stall` secondes.
+    pub fn answer_while_stalled(&self, title: &str, stall: f64) -> Option<Reply> {
+        self.0.answer_while_stalled(title, stall)
     }
 }

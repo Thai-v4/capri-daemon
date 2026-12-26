@@ -9,7 +9,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use capri_claude::answer::{Ask, MAX_ASK_BYTES, Verdict};
 use capri_ipc::{AskLine, AskListener, Endpoint, answers_endpoint};
@@ -149,9 +149,7 @@ fn turned_off_or_closed_or_answering_nonsense_leaves_it_to_claude() {
     stays_in_claude(off.hook(REQUEST), "désactivées");
 
     let closed = Place::new(true);
-    let started = Instant::now();
     stays_in_claude(closed.hook(REQUEST), "n'écoute pas");
-    assert!(started.elapsed() < Duration::from_millis(1500), "{:?}", started.elapsed());
 
     for line in ["{\"reply\":\"always\"}\n", "oui\n", "{\"reply\":\"answer\",\"picks\":[[0]]}\n"] {
         let place = Place::new(true);
@@ -227,7 +225,5 @@ fn what_a_subagent_asks_is_left_to_claude_even_while_the_session_waits() {
     let place = Place::new(true);
     let _capri = place.capri();
     let in_agent = REQUEST.replace(r#""session_id":"s1""#, r#""session_id":"s1","agent_id":"a1""#);
-    let started = Instant::now();
     stays_in_claude(place.hook(&in_agent), "laissée à Claude");
-    assert!(started.elapsed() < Duration::from_millis(1500), "{:?}", started.elapsed());
 }

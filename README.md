@@ -178,15 +178,18 @@ demande autorisée depuis Capri »), ni envoyé à son cerveau ou à sa voix.
   pouvoir autoriser ;
 - deux commandes différentes ne se ressemblent jamais. Chaque espace est un point pâle, une ligne que
   la bulle a dû couper commence par « ↪ », et les retours à la ligne, les caractères invisibles ou qui
-  changent le sens de lecture sont montrés en orange. Une lettre qui pourrait passer pour une autre
-  (un « а » cyrillique, un tiret long, une apostrophe courbe) porte son numéro ;
+  changent le sens de lecture sont montrés en orange. Un caractère qui pourrait passer pour un autre
+  (un « а » cyrillique, un tiret demi-cadratin, un guillemet courbe) porte son numéro. Seuls quatre
+  signes de typographie s'en passent, à leur place ordinaire, en orange et soulignés : « ’ » entre deux
+  lettres, « — » entre deux espaces, « … » et « → ». Pour l'outil PowerShell, qui lit certains d'entre
+  eux comme des guillemets ou des tirets, tous gardent leur numéro ;
 - la réponse vaut pour cette demande seulement. Pas de « Toujours autoriser » ;
 - ce que tes règles ou d'autres hooks bloquent n'arrive jamais jusqu'à elle ;
 - au moindre doute, la demande est laissée à Claude.
 
 **Au clavier** : la bulle ne prend jamais le clavier d'elle-même. ⌃⌥R le lui donne, Tab va d'un
 bouton à l'autre, Espace appuie, Échap referme (la demande reste dans Claude). Entrée ne fait rien.
-Pour VoiceOver, chaque bouton a un nom, un choix s'annonce coché ou non, et « Autoriser » éteint tant
+Pour VoiceOver, un caractère trompeur est dit avec son numéro, chaque bouton a un nom, un choix s'annonce coché ou non, et « Autoriser » éteint tant
 que tout n'est pas lu (vérifié auprès de l'accessibilité du système ; pas encore essayé avec
 VoiceOver lui-même).
 

@@ -617,8 +617,11 @@ sous-agents en arrière-plan restent dans Claude. Ses règles sont plus bas (« 
   (`Bubble`, `Content`, au `Debug` masqué), le texte **démasqué** (`bubble/unmask.rs`) : `Text::code`
   pour ce qu'on autorise, où **deux textes différents ne se montrent jamais pareil** (chaque espace est
   un point, `SPACE` ; tout ce qui n'est ni ASCII ni d'une courte liste, `is_plain`, porte son numéro ;
-  un essai retrouve le texte exact depuis ce qui est montré), `Text::of` pour de la prose ; dans les
-  deux, tout caractère invisible, de contrôle, de sens de lecture ou de droite à gauche devient une
+  seuls « ’ » entre deux lettres, « — » entre deux espaces, « … » et « → » s'en passent, orange et
+  soulignés, `is_at_home`, `Kind::Sign`, liste fermée proposée par la relecture de sécurité ; un essai
+  retrouve le texte exact depuis ce qui est montré), `Text::numbered` pour PowerShell, sans cette
+  dispense, `Text::of` pour de la prose, et `Text::spoken` pour VoiceOver, qui dit toujours le numéro ;
+  dans les deux façons d'écrire, tout caractère invisible, de contrôle, de sens de lecture ou de droite à gauche devient une
   marque `⟦U+202E⟧`, un retour à la ligne `⏎`, jamais une coupe. Ce qui est trop long pour y être lu
   (`Bubble::is_showable`, `MOST_LINES`), où elle se pose (`place` : jamais sur le curseur ni à moins de
   `CLEARANCE`), et **quand un clic compte** (`Guard`) : rien n'est acquis sans avoir été constaté à un
@@ -2387,8 +2390,10 @@ une fausse commande `security` placée en tête du `PATH`.
      composée une fois, jamais à chaque essai de lui trouver une place. Toute réponse passe par `Guard`,
      avec `NSEvent.timestamp` et `systemUptime` (la même horloge), y compris pendant les essais ;
      « visible » (`is_seen`) : `occlusionState`, écran allumé, session à l'écran et déverrouillée (cette
-     dernière clé, `CGSSessionScreenIsLocked`, n'est pas documentée et ne fait que refuser). Redevenue
-     visible, elle est reposée loin de la souris ;
+     dernière clé, `CGSSessionScreenIsLocked`, n'est pas documentée : absente, elle ne dit rien ; toute
+     valeur autre que « faux » veut dire verrouillé, `is_unlocked`). Au moment du geste, sans attendre le
+     pas suivant, `is_trusted` exige aussi qu'elle soit là où on l'a posée, un pas récent, et pas de
+     veille depuis. Redevenue visible, elle est reposée loin de la souris ;
   3. la bulle ne prend ni le premier plan ni le clavier d'elle-même (⌃⌥R le lui donne). Un message de
      l'app tombé pendant qu'elle est ouverte s'affiche quand elle se ferme. Allumée mais pas démarrée
      (`answer::Running` : une autre Capri écoute déjà), la rubrique le dit ;

@@ -17,7 +17,7 @@
 use crate::geom::{Rect, Vec2};
 
 mod unmask;
-pub use unmask::{Piece, SPACE, Text};
+pub use unmask::{Kind, Piece, SPACE, Text, number};
 
 /// Ce que la bulle montre.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -237,7 +237,7 @@ impl Guard {
     /// Un pas. Rend `true` s'il a tout fait recommencer : elle n'est pas visible, ou l'on ne sait pas ce
     /// qui s'est passé depuis le dernier.
     pub fn tick(&mut self, now: f64, sight: Sight) -> bool {
-        let lost = !sight.visible || !(0.0..=GAP).contains(&(now - self.last));
+        let lost = !sight.visible || !self.is_recent(now);
         if lost {
             self.restart(now);
         }
@@ -251,6 +251,12 @@ impl Guard {
             }
         }
         lost
+    }
+
+    /// Le dernier pas est-il assez proche pour dire encore ce que l'utilisateur a devant lui ? À demander
+    /// au moment d'un geste : il peut être traité avant que la boucle n'ait repris.
+    pub fn is_recent(&self, now: f64) -> bool {
+        (0.0..=GAP).contains(&(now - self.last))
     }
 
     pub fn has_read(&self) -> bool {
@@ -418,6 +424,14 @@ mod tests {
         assert!(guard.tick(62.12, dark));
         guard.tick(62.14, SEEN);
         assert!(guard.press(62.2).is_none() && !guard.release(press, &Reply::Deny, 62.2));
+    }
+
+    #[test]
+    fn a_gesture_handled_before_the_loop_resumes_is_not_trusted() {
+        let guard = ready();
+        assert!(guard.is_recent(11.1) && guard.is_recent(11.1 + GAP));
+        assert!(!guard.is_recent(11.2 + GAP), "figée depuis");
+        assert!(!guard.is_recent(11.0), "ni une horloge qui recule");
     }
 
     #[test]

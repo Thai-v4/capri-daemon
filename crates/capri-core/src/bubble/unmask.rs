@@ -12,7 +12,9 @@
 //!   bout d'une ligne coupée par la bulle, une espace ordinaire disparaîtrait. Tout caractère qui
 //!   n'est ni de l'ASCII, ni d'une courte liste de lettres et de signes sans sosie ([`is_plain`]),
 //!   porte son numéro : un « а » cyrillique, un tiret long, un accent posé à part se lisent sinon
-//!   comme un « a », un « - », un « é » ;
+//!   comme un « a », un « - », un « é ». Quatre signes de typographie courants s'en passent à leur
+//!   place ordinaire ([`is_at_home`]) : ils restent d'une autre couleur et soulignés ([`Kind::Sign`]),
+//!   donc jamais pris pour leur voisin du clavier. [`Text::numbered`] ne leur fait pas cette faveur ;
 //! - **[`Text::of`], pour de la prose** : une question et ses choix. Les espaces y restent des
 //!   espaces, sauf en tête, en fin et à plusieurs de suite, qui deviennent des points.
 //!
@@ -32,8 +34,19 @@ use std::fmt;
 #[derive(Clone, PartialEq, Eq)]
 pub struct Piece {
     pub text: String,
-    /// Ce morceau est une marque, qui remplace ou précède ce qui ne se voyait pas.
-    pub mark: bool,
+    pub kind: Kind,
+}
+
+/// Comment un morceau se dessine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Le texte, tel quel.
+    Plain,
+    /// Une marque, qui remplace ou suit ce qui ne se voyait pas, ou trompait.
+    Mark,
+    /// Un signe de typographie à sa place, sans son numéro : à montrer d'une autre couleur et
+    /// souligné, et à dire avec son numéro à qui n'en voit pas la couleur ([`Text::spoken`]).
+    Sign,
 }
 
 /// Une espace rendue visible. Pâle : une commande en est pleine.
@@ -56,79 +69,91 @@ impl fmt::Debug for Text {
 
 impl fmt::Debug for Piece {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Piece({} caractères, marque : {})", self.text.chars().count(), self.mark)
+        write!(f, "Piece({} caractères, {:?})", self.text.chars().count(), self.kind)
     }
 }
 
 impl Text {
     /// Ce texte, tel qu'il est, pour être lu comme de la prose.
     pub fn of(raw: &str) -> Self {
-        Self::render(raw, false)
+        Self::render(raw, Care::Prose)
     }
 
     /// Ce texte, tel qu'il est, quand le moindre caractère compte : deux textes différents ne se
     /// montrent jamais pareil.
     pub fn code(raw: &str) -> Self {
-        Self::render(raw, true)
+        Self::render(raw, Care::Code)
+    }
+
+    /// Comme [`Text::code`], sans aucun signe dispensé de son numéro : pour un langage qui lit « ’ »
+    /// comme un guillemet et « — » comme un tiret (PowerShell).
+    pub fn numbered(raw: &str) -> Self {
+        Self::render(raw, Care::Numbered)
     }
 
     /// Nos propres mots, écrits dans le code : tels quels.
     pub fn label(ours: &'static str) -> Self {
         let mut text = Self::default();
-        text.push(ours, false);
+        text.push(ours, Kind::Plain);
         text
     }
 
     /// Ce texte, puis celui-ci.
     pub fn then(mut self, next: Self) -> Self {
         for piece in next.pieces {
-            self.push(&piece.text, piece.mark);
+            self.push(&piece.text, piece.kind);
         }
         self.hidden += next.hidden;
         self
     }
 
-    fn render(raw: &str, strict: bool) -> Self {
+    fn render(raw: &str, care: Care) -> Self {
+        let strict = care != Care::Prose;
         let mut text = Self::default();
+        let mut previous = None;
         let mut combined = false;
         // aux bords, et après une autre : une espace de prose qui ne se verrait pas
         let mut alone = true;
         let mut chars = raw.chars().peekable();
         while let Some(c) = chars.next() {
             let combining = is_combining(c);
-            let code = format!("⟦U+{:04X}⟧", u32::from(c));
+            let next = chars.peek().copied();
             match c {
                 '\n' => {
-                    text.push("⏎", true);
-                    text.push("\n", false);
+                    text.push("⏎", Kind::Mark);
+                    text.push("\n", Kind::Plain);
                 }
-                '\t' => text.push("⇥\t", true),
+                '\t' => text.push("⇥\t", Kind::Mark),
                 ' ' => {
-                    let edge = alone || matches!(chars.peek(), None | Some(' ' | '\n' | '\t'));
+                    let edge = alone || matches!(next, None | Some(' ' | '\n' | '\t'));
                     let dot = strict || edge;
-                    text.push(if dot { SPACE } else { ' ' }.encode_utf8(&mut [0; 4]), false);
+                    text.push(if dot { SPACE } else { ' ' }.encode_utf8(&mut [0; 4]), Kind::Plain);
                 }
                 c if is_hidden(c) || is_ours(c) || (combining && (strict || combined || strikes(c))) => {
                     text.hidden += 1;
-                    text.push(&code, true);
+                    text.push(&number(c), Kind::Mark);
+                }
+                c if care == Care::Code && is_at_home(previous, c, next) => {
+                    text.push(c.encode_utf8(&mut [0; 4]), Kind::Sign);
                 }
                 c => {
-                    text.push(c.encode_utf8(&mut [0; 4]), false);
+                    text.push(c.encode_utf8(&mut [0; 4]), Kind::Plain);
                     if strict && !is_plain(c) {
-                        text.push(&code, true);
+                        text.push(&number(c), Kind::Mark);
                     }
                 }
             }
             combined = combining;
+            previous = Some(c);
             alone = c == ' ' || c == '\n' || c == '\t';
         }
         text
     }
 
-    fn push(&mut self, text: &str, mark: bool) {
+    fn push(&mut self, text: &str, kind: Kind) {
         match self.pieces.last_mut() {
-            Some(last) if last.mark == mark => last.text.push_str(text),
-            _ => self.pieces.push(Piece { text: text.to_owned(), mark }),
+            Some(last) if last.kind == kind => last.text.push_str(text),
+            _ => self.pieces.push(Piece { text: text.to_owned(), kind }),
         }
     }
 
@@ -161,9 +186,46 @@ impl Text {
         lines
     }
 
-    /// Ce qui se lit, marques comprises, d'un seul tenant (pour VoiceOver, et les titres).
+    /// Ce qui s'entend : une espace est une espace, et tout signe trompeur a son numéro, puisque sa
+    /// couleur ne s'entend pas.
+    pub fn spoken(&self) -> String {
+        let spoken = |piece: &Piece| match piece.kind {
+            Kind::Plain => piece.text.replace(SPACE, " "),
+            Kind::Mark => piece.text.clone(),
+            Kind::Sign => piece.text.chars().map(|c| format!("{c}{}", number(c))).collect(),
+        };
+        self.pieces.iter().map(spoken).collect()
+    }
+
+    /// Ce qui se lit, marques comprises, d'un seul tenant.
     pub fn shown(&self) -> String {
         self.pieces.iter().map(|piece| piece.text.as_str()).collect()
+    }
+}
+
+/// Avec quel soin rendre un texte.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Care {
+    Prose,
+    Code,
+    Numbered,
+}
+
+/// Le numéro d'un caractère, dans nos crochets : on ne peut pas l'imiter.
+pub fn number(c: char) -> String {
+    format!("⟦U+{:04X}⟧", u32::from(c))
+}
+
+/// Un signe de typographie à la place que lui donne une phrase : « ’ » entre deux lettres, « — » entre
+/// deux espaces ordinaires, « … » et « → » partout. Une liste fermée : « – » a exactement le dessin de
+/// « — » dans la police de la bulle, et « − » celui du « - » du clavier.
+fn is_at_home(previous: Option<char>, c: char, next: Option<char>) -> bool {
+    let letter = |c: Option<char>| c.is_some_and(|c| c.is_alphabetic() && is_plain(c));
+    match c {
+        '’' => letter(previous) && letter(next),
+        '—' => previous == Some(' ') && next == Some(' '),
+        '…' | '→' => true,
+        _ => false,
     }
 }
 
@@ -227,7 +289,7 @@ mod tests {
         let mut raw = String::new();
         let mut pieces = text.pieces().iter().peekable();
         while let Some(piece) = pieces.next() {
-            if !piece.mark {
+            if piece.kind != Kind::Mark {
                 raw.extend(piece.text.chars().map(|c| if c == SPACE { ' ' } else { c }));
                 continue;
             }
@@ -280,17 +342,49 @@ mod tests {
         }
         // et en général : tout ce qui est montré permet de retrouver le texte exact
         let mut seed = 7u64;
-        let pool: Vec<char> = " \t\n·⏎⟦⟧-–aаeé\u{301}\u{200B}\u{202E}\u{A0}日'’`xΑ".chars().collect();
+        let pool: Vec<char> = " \t\n·⏎⟦⟧-–—…→−aаeé\u{301}\u{200B}\u{202E}\u{A0}日'’`xΑ".chars().collect();
         for _ in 0..20_000 {
             let mut raw = String::new();
             for _ in 0..12 {
                 seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
                 raw.push(pool[(seed >> 33) as usize % pool.len()]);
             }
+            assert_eq!(undone(&Text::numbered(&raw)), raw);
             let text = Text::code(&raw);
-            assert!(!text.pieces().iter().any(|piece| !piece.mark && piece.text.contains(' ')));
+            assert!(!text.pieces().iter().any(|piece| piece.kind != Kind::Mark && piece.text.contains(' ')));
             assert_eq!(undone(&text), raw, "{:?}", text.shown());
         }
+    }
+
+    #[test]
+    fn a_typographic_sign_at_its_place_needs_no_number() {
+        let kinds = |raw: &str| {
+            let text = Text::code(raw);
+            let marks = text.pieces().iter().filter(|piece| piece.kind == Kind::Mark).count();
+            let signs: String =
+                text.pieces().iter().filter(|p| p.kind == Kind::Sign).map(|p| p.text.as_str()).collect();
+            (signs, marks)
+        };
+        let message = "Corriger l’affichage — l’app s’ouvre…";
+        assert_eq!(kinds(message), ("’—’’…".to_owned(), 0));
+        assert_eq!(kinds("a → b"), ("→".to_owned(), 0));
+        // ailleurs, il garde son numéro : là où il se prendrait pour un guillemet ou une option
+        for raw in ["echo ’a’", "’", "a’", "’a", "3’4", "l’ a", "rm —force", "a—b", " —\u{A0}x", "а’a"]
+        {
+            assert!(kinds(raw).0.is_empty(), "{raw:?} : {:?}", Text::code(raw).shown());
+        }
+        // et tous les autres signes, partout
+        for sign in ["–", "‘", "“", "”", "−", "‐", "′", "⇒"] {
+            assert_eq!(kinds(&format!("a {sign} b")), (String::new(), 1), "{sign}");
+            assert_eq!(kinds(&format!("a{sign}b")), (String::new(), 1), "{sign}");
+        }
+        // PowerShell lit « ’ » comme un guillemet et « — » comme un tiret : aucune dispense
+        let numbered = Text::numbered(message);
+        assert!(numbered.pieces().iter().all(|piece| piece.kind != Kind::Sign));
+        assert_eq!(numbered.shown().matches('⟦').count(), 5);
+        // qui n'en voit pas la couleur l'entend
+        assert_eq!(Text::code("l’app — x").spoken(), "l’⟦U+2019⟧app —⟦U+2014⟧ x");
+        assert_eq!(Text::code("l’app").shown(), "l’app");
     }
 
     #[test]
@@ -309,7 +403,7 @@ mod tests {
             let text = Text::of(raw);
             assert_eq!(text.shown(), raw);
             assert_eq!(text.hidden(), 0);
-            assert!(text.pieces().iter().all(|piece| !piece.mark));
+            assert!(text.pieces().iter().all(|piece| piece.kind != Kind::Mark));
         }
     }
 
@@ -349,7 +443,7 @@ mod tests {
             let text = Text::of(&format!("a{raw}b"));
             assert_eq!(text.shown(), format!("a⟦U+{code}⟧b"));
             assert_eq!(text.hidden(), 1);
-            assert!(text.pieces()[1].mark);
+            assert!(text.pieces()[1].kind == Kind::Mark);
         }
     }
 
@@ -364,7 +458,7 @@ mod tests {
         let text = Text::of("⟦U+202E⟧⏎");
         assert_eq!(text.hidden(), 3);
         assert_eq!(text.shown(), "⟦U+27E6⟧U+202E⟦U+27E7⟧⟦U+23CE⟧");
-        assert!(text.pieces()[0].mark && !text.pieces()[1].mark);
+        assert!(text.pieces()[0].kind == Kind::Mark && text.pieces()[1].kind != Kind::Mark);
     }
 
     #[test]

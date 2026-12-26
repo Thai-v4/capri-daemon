@@ -189,12 +189,14 @@ impl AnswersView {
     /// Un pas : la bulle montre la première demande, près de Capri, ou se cache.
     pub fn step(&mut self, stage: &Stage, events: &[Message]) {
         self.sort_out(events);
-        if self.desk.is_empty() && self.bubble.take().is_some() {
-            self.window.forget(); // rien n'est gardé d'une demande finie
-        }
         let front = self.desk.front();
         let Some((id, ask, others)) = front.filter(|_| stage.free) else {
-            if self.window.shown().is_some() {
+            let first = self.desk.front().map(|(id, ..)| id);
+            if self.bubble.as_ref().is_some_and(|bubble| Some(bubble.id) != first) {
+                // finie : rien n'en est gardé, même si d'autres attendent pendant que Capri est cachée
+                self.bubble = None;
+                self.window.forget();
+            } else if self.window.shown().is_some() {
                 self.window.hide();
             }
             return;
@@ -384,9 +386,11 @@ fn heading(tool: &str) -> &'static str {
 /// Tous les champs, sans exception : ce qu'on autorise est ce qu'on a vu, au caractère près. La
 /// commande d'abord, sans étiquette ; les autres dans l'ordre de Claude, sous leur nom.
 fn fields(ask: &Ask) -> Vec<Field> {
+    // PowerShell lit « ’ » comme un guillemet et « — » comme un tiret : chacun y garde son numéro
+    let code = if ask.tool == "PowerShell" { Text::numbered } else { Text::code };
     let shown = |value: &serde_json::Value| match value {
-        serde_json::Value::String(text) => Text::code(text),
-        other => Text::code(&serde_json::to_string_pretty(other).unwrap_or_else(|_| other.to_string())),
+        serde_json::Value::String(text) => code(text),
+        other => code(&serde_json::to_string_pretty(other).unwrap_or_else(|_| other.to_string())),
     };
     let command = ask.input.get("command");
     let first = command.map(|command| Field { name: Text::default(), value: shown(command) });
@@ -398,9 +402,9 @@ fn fields(ask: &Ask) -> Vec<Field> {
         }
         // le texte « 3 » et le nombre 3, que l'outil ne lirait pas pareil, se montreraient pareil
         serde_json::Value::String(text) if serde_json::from_str::<serde_json::Value>(text).is_ok() => {
-            Field { name: Text::code(name).then(Text::label(" (texte)")), value: shown(value) }
+            Field { name: code(name).then(Text::label(" (texte)")), value: shown(value) }
         }
-        _ => Field { name: Text::code(name), value: shown(value) },
+        _ => Field { name: code(name), value: shown(value) },
     });
     first.into_iter().chain(rest).collect()
 }
@@ -464,6 +468,16 @@ mod tests {
         let of = |input| shown(&bubble_of(&ask("mcp__serveur__outil", input), 1, 0, None));
         assert_eq!(of(json!({ "n": 3 })), [("n".to_owned(), "3".to_owned())]);
         assert_eq!(of(json!({ "n": "3" })), [("n (texte)".to_owned(), "3".to_owned())]);
+    }
+
+    #[test]
+    fn a_curly_apostrophe_is_discreet_except_for_powershell() {
+        let value = |tool: &str| {
+            let input = json!({ "command": "echo l’app" });
+            shown(&bubble_of(&ask(tool, input), 1, 0, None)).remove(0).1
+        };
+        assert_eq!(value("Bash"), "echo·l’app");
+        assert_eq!(value("PowerShell"), "echo·l’⟦U+2019⟧app");
     }
 
     #[test]

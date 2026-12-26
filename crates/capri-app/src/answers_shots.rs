@@ -94,9 +94,18 @@ fn guarded() -> usize {
     );
     check("faits à 1,2 s, ils comptent", open().answer_late("Autoriser", 1.2, 1.5) == Some(Reply::Allow));
     check("fenêtre que macOS dit cachée : ni clic ni Espace", open().answer_unseen("Autoriser").is_none());
+    for (ticked, when) in [(true, "au pas suivant"), (false, "avant le pas suivant")] {
+        let answered = open().answer_once_moved("Autoriser", ticked);
+        check(&format!("fenêtre déplacée par macOS, geste traité {when} : rien"), answered.is_none());
+    }
     check(
-        "fenêtre déplacée par macOS : le clic ne compte pas",
-        open().click_once_moved("Autoriser").is_none(),
+        "au réveil de la machine, avant le pas suivant : rien",
+        open().answer_on_waking("Autoriser").is_none(),
+    );
+    check("Capri figée 0,8 s une fois prête : rien", open().answer_while_stalled("Autoriser", 0.8).is_none());
+    check(
+        "figée 0,2 s : le geste compte",
+        open().answer_while_stalled("Autoriser", 0.2) == Some(Reply::Allow),
     );
 
     // un fichier de code presque aussi long que ce que la bulle accepte
@@ -151,7 +160,45 @@ fn told_apart() -> usize {
     let breaks = |command: &str| {
         BubbleWindow::for_shots(&bubble_of(&bash(command), 1, 0, None)).expect("une bulle").marked_breaks()
     };
+    // les signes de typographie, avec ou sans numéro, et leurs voisins du clavier, à chaque place
+    // autour de la coupure : aucun ne se prend pour un autre
+    let middles = [
+        "",
+        " ",
+        "-",
+        "–",
+        "—",
+        "−",
+        "'",
+        "’",
+        "‘",
+        "...",
+        "…",
+        "->",
+        "→",
+        "a’a",
+        "a'a",
+        "a‘a",
+        " — ",
+        " - ",
+        " – ",
+        " … ",
+        " ... ",
+        " → ",
+        " -> ",
+        "\u{A0}—\u{A0}",
+    ];
     let mut same = 0;
+    let mut neighbours = 0;
+    let mut alike = 0;
+    for n in 43..49 {
+        let start = "d".repeat(n);
+        let images: Vec<_> = middles.iter().map(|middle| image(&format!("{start}{middle}/v"))).collect();
+        for at in 0..images.len() {
+            neighbours += at;
+            alike += images[..at].iter().filter(|other| **other == images[at]).count();
+        }
+    }
     if (breaks("ls -la\nrm x"), breaks(&"x".repeat(120)), breaks(&" ".repeat(120))) == (0, 2, 2) {
         println!("ok     chaque ligne coupée par la bulle est signalée, pas celles de Claude");
     } else {
@@ -163,6 +210,12 @@ fn told_apart() -> usize {
             println!("ÉCHEC  la même image pour {one:?} et {two:?}");
             same += 1;
         }
+    }
+    if alike == 0 {
+        println!("ok     {neighbours} paires de signes de typographie et de clavier : jamais la même image");
+    } else {
+        println!("ÉCHEC  {alike} paires de signes de typographie ont la même image");
+        same += 1;
     }
     if same == 0 {
         println!("ok     {} paires de commandes voisines : jamais la même image", pairs.len());
@@ -221,6 +274,15 @@ fn keyboard() -> usize {
         check("« Autoriser » s'annonce éteint tant que tout n'est pas lu", off(&spoken));
         let _ = long.shoot(true);
         check("puis allumé", !off(&long.spoken()));
+    }
+    if let Some(typed) = window("autorisation-typographie") {
+        let spoken = typed.spoken();
+        let command = spoken.iter().find(|line| line.starts_with("AXTextArea")).cloned().unwrap_or_default();
+        check(
+            "VoiceOver dit le numéro d'un signe que seule sa couleur distingue, et les espaces",
+            command.contains("Corriger l’⟦U+2019⟧affichage —⟦U+2014⟧ l’⟦U+2019⟧app")
+                && !command.contains("⟦U+2019⟧⟦U+2019⟧"),
+        );
     }
     if let Some(asked) = window("deux-questions") {
         let spoken = asked.spoken();
@@ -293,6 +355,18 @@ fn shots() -> Vec<(&'static str, Ask, usize)> {
         (
             "autorisation-longue",
             ask("Bash", "carnet", bash(&long_command(), "Tester chaque module et ranger les rapports")),
+            0,
+        ),
+        (
+            "autorisation-typographie",
+            ask(
+                "Bash",
+                "carnet",
+                bash(
+                    "git commit -m \"Corriger l’affichage — l’app s’ouvre… (‘cité’, 3–4)\"",
+                    "Enregistrer la correction",
+                ),
+            ),
             0,
         ),
         (
