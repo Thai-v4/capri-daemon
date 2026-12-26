@@ -256,7 +256,10 @@ une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec 
 macOS seulement, **éteinte par défaut** : écrite et essayée le 26 décembre 2026 avec de vraies
 sessions de Claude Code 2.1.358 (terminal, chat Orca), par une instance, une socket et des réglages à
 part. **Essayée par lui le même jour : « Tout marche, on la garde »**, dans l'ensemble, pas point par
-point. **Décidé par lui** : Capri peut lire les commandes et les questions seulement s'il active la
+point ; puis, après la relecture de sécurité, écran verrouillé et Mac en veille, cliquer dès le retour
+n'autorise rien : « OK aux deux ». Pas essayés : un écran débranché, un second écran, VoiceOver.
+**Publiée dans la 0.4.0** (format 3 inchangé : elle s'installe par le menu depuis une 0.3.0 ou plus
+récente). **Décidé par lui** : Capri peut lire les commandes et les questions seulement s'il active la
 fonction ; un refus arrête Claude, qui attend, comme « No » dans le terminal ; les demandes des
 sous-agents en arrière-plan restent dans Claude. Ses règles sont plus bas (« Répondre depuis Capri »).
 
@@ -1581,7 +1584,7 @@ liste de programmes), affiche la taille de chacun en octets, et une étape à pa
 manifeste `asInvoker` de `target/release/capri-setup.exe` : ajoutés le 10 décembre 2026, passés
 dans la CI le 11 décembre 2026 (tailles de la version optimisée : 13 717 504, 569 344 et
 1 325 056 octets). La publication fait les mêmes deux vérifications sur les trois programmes
-(écrit le 11 décembre 2026, **pas encore passé**). Un décodeur WebP en Rust pur (la fonction
+(écrit le 11 décembre 2026, passé avec la 0.3.1). Un décodeur WebP en Rust pur (la fonction
 `webp` du crate `image`) a servi
 quelques heures à l'intro du coucou, puis a été retiré avec elle le 24 novembre 2026 : le crate
 `image` ne décode que du PNG.
@@ -1716,8 +1719,8 @@ une fausse commande `security` placée en tête du `PATH`.
   certificat ni clé, et ne joint à la version que les deux binaires de chaque système,
   `Info.plist` et `latest.json`, **et l'installeur de Windows, `capri-setup-windows-x86_64.exe`,
   hors de `latest.json`** (écrit le 11 décembre 2026 : sept fichiers ; répété le même jour par
-  `workflow_dispatch`, voir la règle de l'installeur ; **pas encore passé par une vraie
-  publication**). Un essai de `assets.rs` le vérifie, sur
+  `workflow_dispatch`, voir la règle de l'installeur ; passé pour de bon avec la 0.3.1,
+  le même jour). Un essai de `assets.rs` le vérifie, sur
   lui et sur `ci.yml` : les sept noms dans la commande qui crée la version, l'installeur
   absent du script du manifeste, et le vrai script, essayé avec de faux fichiers, qui écrit le
   même manifeste avec ou sans lui. Sur son runner Windows, il vérifie aussi que les trois
@@ -1878,7 +1881,7 @@ une fausse commande `security` placée en tête du `PATH`.
   30 s), **jamais tué**, et lancé sans être attaché à la console de l'installeur
   (`CREATE_NO_WINDOW` : un Ctrl+C ne le tue pas) ; un manifeste `asInvoker` embarqué (contre
   « Installer Detection », voir l'architecture). **Sa publication est écrite** (point 6, le 11
-  décembre 2026, pas encore passée par une vraie publication). **Reste à faire** : le vrai PC. Ce
+  décembre 2026, passée pour de bon avec la 0.3.1). **Reste à faire** : le vrai PC. Ce
   qui suit dit ce qu'il respecte.
   Rien en arrière-plan, aucune vérification programmée, rien de réseau pour « Désinstaller ».
   1. **Ce qui part** : un `GET` de `latest.json` (`manifest_url`, `Route::github`, inchangé) ;
@@ -1919,7 +1922,7 @@ une fausse commande `security` placée en tête du `PATH`.
      lancé** : le témoin (`CAPRI_SETUP_WITNESS`, `capri-setup temoin`) l'est à sa place, ou rien.
      **Aucun essai ne lance une vraie Capri** ni ne touche au vrai `~/.claude/settings.json`.
   6. **Publication** (décidé le 9 décembre 2026, **écrite le 11 décembre 2026 et répétée le même
-     jour, pas encore passée par une vraie publication** ; la répétition, par `workflow_dispatch`
+     jour, puis passée pour de bon avec la 0.3.1** ; la répétition, par `workflow_dispatch`
      sur la branche, au commit `d13c70b` : verte, sept fichiers déposés, `latest.json` qui décrit
      les cinq d'avant, tailles et empreintes contrôlées à part sur les fichiers déposés, et ne
      nomme pas l'installeur ; `capri-setup-windows-x86_64.exe`, 1 325 056 octets, porte son

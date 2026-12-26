@@ -216,8 +216,8 @@ Limites connues :
   bulle peut rester jusqu'à la suivante ; y cliquer ne fait alors rien ;
 - dans une question et ses choix, qui sont des phrases, deux lettres qui se ressemblent (un « а »
   cyrillique, un « a » latin) ne sont pas signalées ; dans une commande, si ;
-- un vrai verrouillage, une vraie veille et un écran débranché n'ont pas été essayés : seulement la
-  fenêtre cachée, remontrée puis déplacée sans prévenir Capri ;
+- un écran débranché et un second écran n'ont pas été essayés. L'écran verrouillé et la veille du Mac
+  l'ont été à la main le 26 décembre 2026 : cliquer dès le retour n'a rien autorisé ;
 - « Voir la session » ramène l'app, pas l'onglet précis.
 
 Pour la regarder en images sans l'ouvrir (binaire de débogage) : `capri answers shots <dossier>`.
@@ -2243,8 +2243,8 @@ même instant par un autre fil en gardait une copie jusqu'à son `exec` (rendu e
 avec) ; les essais écrivaient leurs réponses sur l'entrée d'un installeur refusé d'emblée, déjà
 sorti (« tube rompu », vu sur Ubuntu : l'écriture n'est plus exigée). **Jamais exécuté sur un
 vrai PC** ; `ERROR_ACCESS_DENIED` au verrou (un installeur lancé élevé) n'a pas d'essai. Sa
-publication est écrite le 11 décembre 2026 (voir « Publier une version ») et **pas encore passée
-par une vraie publication** : aucune version publiée ne le joint encore. La page pour qui
+publication est écrite le 11 décembre 2026 (voir « Publier une version ») et a servi pour la
+première fois à la 0.3.1, publiée le même jour : chaque version le joint depuis. La page pour qui
 l'essaie, sans être développeur, est « Installer sous Windows ».
 
 - **une console en français** : il dit ses étapes, pose ses questions par des choix numérotés
@@ -2332,8 +2332,8 @@ l'installeur compris, le 11 décembre 2026**, sur la branche de l'installeur (co
 vert ; les sept fichiers déposés ; `latest.json` décrit les cinq mêmes qu'avant, tailles et
 empreintes contrôlées à part sur les fichiers déposés, et ne nomme pas l'installeur ;
 `capri-setup-windows-x86_64.exe` pèse 1 325 056 octets et porte son manifeste `asInvoker` ; les
-étapes qui publient sautées, aucune version ni aucun tag créé. Une vraie publication à sept
-fichiers n'a pas encore eu lieu.
+étapes qui publient sautées, aucune version ni aucun tag créé. La 0.3.1, le même jour, est la
+première publiée à sept fichiers.
 
 **Avant le tag, la CI doit être verte sur le commit du numéro**, et elle compile avec la dernière
 version stable de Rust, pas avec celle de la machine où le code a été écrit. Le 7 décembre 2026,
@@ -2352,7 +2352,10 @@ a trouvé la 0.3.0 une minute après son lancement, les trois fichiers ont été
 en une seconde, l'app refaite et signée par la même identité, puis mise en place et relancée au
 redémarrage (d'après son journal) ; ensuite l'app installée est en 0.3.0, sa signature se
 vérifie, ses images y sont, rien n'est resté à côté. Ce qui se voit est rapporté dans
-l'ensemble (« ça a bien fonctionné »), pas étape par étape.
+l'ensemble (« ça a bien fonctionné »), pas étape par étape. Depuis, toujours au format 3 (elles
+s'installent donc par le menu depuis une 0.3.0 ou plus récente) : la 0.3.1 le 11 décembre 2026 (l'installeur
+de Windows), la 0.3.2 le 13 décembre (sa timidité réglable) et la 0.4.0 le 26 décembre (répondre à
+Claude Code depuis une bulle, éteint par défaut).
 
 ## Organisation
 
@@ -3857,7 +3860,7 @@ Points à surveiller :
    exécuté sur un vrai PC. Sa publication
    (l'installeur joint à la version, hors de `latest.json`) est écrite le 11 décembre 2026 et
    répétée le même jour (le workflow lancé à la main : sept fichiers déposés, rien de publié),
-   pas encore passée par une vraie publication ; la page pour qui l'essaie est « Installer sous
+   puis passée pour de bon avec la 0.3.1, le même jour ; la page pour qui l'essaie est « Installer sous
    Windows ».
    Pas de notarisation tant que l'app emporte ses images : elle les enverrait chez Apple.
 6. Lui donner vie, avant l'installeur (demandé le 23 novembre 2026), en cinq lots : ~~elle
