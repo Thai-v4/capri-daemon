@@ -424,8 +424,15 @@ impl BannerView {
 
     /// La bulle où l'on répond à Claude Code vient de s'ouvrir, ou de se fermer.
     pub fn set_answering(&mut self, answering: bool) {
-        self.refresh |= self.answering != answering;
-        self.answering = answering;
+        if self.answering == answering {
+            return;
+        }
+        (self.answering, self.refresh) = (answering, true);
+        // un message de l'app tombé pendant que la bulle prenait la place n'a pas été vu : il a
+        // droit à tout son temps, maintenant
+        if let Some((_, until)) = self.notice.as_mut().filter(|_| !answering) {
+            *until = Instant::now() + NOTICE_FOR;
+        }
     }
 
     /// Garder, ou non, les événements de Claude Code pour cette bulle ; et ceux qui sont arrivés.
@@ -433,6 +440,14 @@ impl BannerView {
         if let Some(feed) = &mut self.feed {
             feed.keep_heard(keep);
         }
+    }
+
+    /// Un refus depuis cette bulle a arrêté Claude dans cette session : elle n'attend plus.
+    pub fn claude_stopped(&mut self, session: &str) {
+        if let Some(feed) = &mut self.feed {
+            feed.stopped(session);
+        }
+        self.refresh = true;
     }
 
     pub fn take_heard(&mut self) -> Vec<capri_claude::Message> {
@@ -587,7 +602,8 @@ impl BannerView {
 
     /// Décide de ce qui occupe la place au-dessus d'elle à partir de l'image `frame`.
     fn choose(&mut self, frame: u64) {
-        if self.notice.as_ref().is_some_and(|(_, until)| Instant::now() >= *until) {
+        // la bulle ouverte, un message de l'app attend qu'elle se ferme : son temps ne court pas
+        if !self.answering && self.notice.as_ref().is_some_and(|(_, until)| Instant::now() >= *until) {
             self.notice = None;
         }
         if let Some(heard) = self.dictation.heard() {
@@ -612,6 +628,7 @@ impl BannerView {
             };
         }
         let line = match &self.notice {
+            // la bulle est à sa place : le message l'attend
             _ if self.answering => None,
             Some((headline, _)) => Some(headline.clone()),
             None => self.feed.as_mut().and_then(Feed::headline),
@@ -688,6 +705,26 @@ mod tests {
             refusals: crate::claude::Refusals::default(),
             answering: false,
         }
+    }
+
+    #[test]
+    fn a_message_of_the_app_waits_for_the_bubble_to_close() {
+        let mut view = quiet(None);
+        view.set_answering(true);
+        view.notify("Un message", Tone::Failed);
+        // bien plus tard, la bulle toujours ouverte : rien au-dessus d'elle, et rien de perdu
+        view.notice.as_mut().expect("le message").1 = Instant::now();
+        view.choose(10);
+        assert!(view.banner.content(10).is_none() && view.notice.is_some());
+        // elle se ferme : il s'affiche, avec tout son temps
+        view.set_answering(false);
+        view.choose(20);
+        assert!(matches!(view.banner.content(20), Some(Shown::Line(line)) if line.text == "Un message"));
+        assert!(view.notice.as_ref().is_some_and(|(_, until)| *until > Instant::now() + NOTICE_FOR / 2));
+        // puis il s'en va comme d'habitude
+        view.notice.as_mut().expect("le message").1 = Instant::now();
+        view.choose(30);
+        assert!(view.notice.is_none());
     }
 
     #[test]

@@ -13,15 +13,16 @@
 //! Le journal dit qu'une demande est arrivée et ce qu'elle est devenue, **jamais ce qu'elle
 //! contient**. Rien n'en est gardé une fois répondu.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 
 use capri_claude::Message;
-use capri_claude::answer::{Ask, Desk, MAX_ASK_BYTES, Verdict};
+use capri_claude::answer::{Ask, Desk, MAX_ASK_BYTES, Running, Verdict};
 use capri_claude::text::file_name;
 use capri_core::bubble::{self, Bubble, Choice, Content, Field, Question, Reply, Text};
 use capri_core::{Rect, Vec2};
-use capri_ipc::{AskLine, AskListener, Endpoint, answers_endpoint};
+use capri_ipc::{AskLine, AskListener, Endpoint, IpcError, answers_endpoint};
 use capri_platform::{BubbleWindow, Overlay, launch};
 
 use crate::hook_setup;
@@ -60,6 +61,8 @@ pub struct AnswersView {
     others: usize,
     /// Combien de pas attendre avant de lui chercher de nouveau une place.
     pause: u32,
+    /// Les sessions que des refus viennent d'arrêter, à dire au bandeau.
+    stopped: Vec<String>,
     endpoint: Endpoint,
     home: Option<String>,
 }
@@ -74,12 +77,12 @@ impl Drop for AnswersView {
 }
 
 impl AnswersView {
-    /// Ouvre le canal des demandes. `None` si c'est impossible (le journal dit pourquoi) : on répond
-    /// dans Claude, comme avant.
-    pub fn start() -> Option<Self> {
+    /// Ouvre le canal des demandes. Si c'est impossible, le journal dit pourquoi, et la fenêtre de
+    /// réglages que cela n'a pas démarré : on répond dans Claude, comme avant.
+    pub fn start() -> Result<Self, Running> {
         let failed = |why: String| {
             log::warn!("pas de réponse à Claude Code depuis Capri : {why}");
-            None
+            Err(Running::NotStarted)
         };
         let endpoint = match Endpoint::for_current_user() {
             Ok(events) => answers_endpoint(&events),
@@ -99,17 +102,21 @@ impl AnswersView {
         }
         let asks = match listen(&endpoint, hook) {
             Ok(asks) => asks,
+            Err(err @ IpcError::AlreadyRunning) => {
+                return failed(err.to_string()).map_err(|_| Running::AlreadyListening);
+            }
             Err(err) => return failed(err.to_string()),
         };
         log::info!("on peut répondre à Claude Code depuis Capri");
         let home = std::env::var("HOME").ok().filter(|home| !home.is_empty());
-        Some(Self {
+        Ok(Self {
             asks,
             desk: Desk::default(),
             window,
             beside: Vec2::ZERO,
             others: 0,
             pause: 0,
+            stopped: Vec::new(),
             endpoint,
             home,
         })
@@ -160,7 +167,12 @@ impl AnswersView {
             }
         };
         match line.reply(&verdict.encode()) {
-            Ok(()) => log::info!("demande {done} depuis Capri"),
+            Ok(()) => {
+                log::info!("demande {done} depuis Capri");
+                if verdict == Verdict::Deny {
+                    self.stopped.push(ask.session);
+                }
+            }
             Err(_) => log::info!("réponse arrivée trop tard : Claude Code n'attendait plus"),
         }
     }
@@ -176,7 +188,9 @@ impl AnswersView {
             return;
         };
         let scale = stage.overlay.scale_factor() as f32;
+        let too_big = Cell::new(false);
         let place = |size: Vec2| {
+            too_big.set(!bubble::fits(size, stage.bounds));
             let (gap, clearance) = (GAP_POINTS * scale, bubble::CLEARANCE * scale);
             bubble::place(stage.her, size, stage.bounds, stage.cursor, gap, clearance)
         };
@@ -191,6 +205,10 @@ impl AnswersView {
                 let bubble = bubble_of(ask, id, others, self.home.as_deref());
                 if self.window.present(&bubble, stage.overlay, place) {
                     (self.beside, self.others) = (stage.her.min, others);
+                } else if too_big.get() {
+                    // jamais montrée à moitié : elle reste dans Claude, et la suivante prend son tour
+                    log::info!("demande trop grande pour cet écran : laissée à Claude");
+                    drop(self.desk.take(id));
                 } else {
                     self.pause = RETRY_EVERY;
                 }
@@ -223,6 +241,11 @@ impl AnswersView {
         self.is_open() && (self.window.has_keyboard() || stage.cursor.is_some_and(near))
     }
 
+    /// Les sessions arrêtées par un refus depuis le dernier appel.
+    pub fn take_stopped(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.stopped)
+    }
+
     pub fn is_open(&self) -> bool {
         self.window.shown().is_some()
     }
@@ -249,7 +272,7 @@ impl AnswersView {
 }
 
 /// Le thread qui attend les demandes.
-fn listen(endpoint: &Endpoint, hook: PathBuf) -> Result<Receiver<(Ask, AskLine)>, capri_ipc::IpcError> {
+fn listen(endpoint: &Endpoint, hook: PathBuf) -> Result<Receiver<(Ask, AskLine)>, IpcError> {
     let mut listener = AskListener::bind(endpoint, hook, MAX_ASK_BYTES)?;
     let (sender, asks) = channel();
     std::thread::Builder::new().name("capri-reponses".to_owned()).spawn(move || {

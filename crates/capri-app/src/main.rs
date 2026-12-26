@@ -107,6 +107,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use banner_view::BannerView;
+use capri_claude::answer::Running as Answering;
 use capri_core::caress::Touch;
 use capri_core::input::{CLICK_SLOP, Hand, Let};
 use capri_core::intro::{self, Cut, End, Entry, Missing, Part, Play, Suite};
@@ -230,6 +231,9 @@ struct App {
     /// cache qu'une fois qu'elle est partie (`Look::is_gone`).
     hidden: bool,
     hotkeys: Option<Hotkeys>,
+    /// Ce que répondre à Claude Code depuis Capri est devenu ici, une fois allumé : pour la fenêtre
+    /// de réglages.
+    answers_running: Answering,
     #[cfg(any(target_os = "macos", windows))]
     menus: Option<menu::Menus>,
     /// La fenêtre de réglages, tant qu'elle est ouverte.
@@ -473,6 +477,11 @@ impl App {
             log::warn!("elle prend sa taille d'origine : {err:#}");
             Scale::ORIGINAL
         });
+        // une répétition de la bulle ne montre rien et ne prend aucun clic à qui se sert de ce Mac
+        #[cfg(debug_assertions)]
+        if std::env::var_os("CAPRI_ANSWERS_REHEARSAL").is_some() {
+            overlay.for_rehearsal();
+        }
         log::info!("taille : {} %", scale.percent());
         let standing = standing_height(overlay.scale_factor(), scale);
         // ses images confiées à la carte graphique, puis lâchées
@@ -848,7 +857,10 @@ impl App {
             return view.show();
         }
         match settings_view::SettingsView::open() {
-            Ok(view) => self.settings = Some(view),
+            Ok(view) => {
+                self.settings = Some(view);
+                self.tell_settings_about_answers();
+            }
             Err(err) => {
                 log::warn!("réglages : {err}");
                 self.with_banner(|banner| {
@@ -1510,10 +1522,29 @@ impl App {
     /// son raccourci n'existent que si c'est allumé.
     fn set_answers(&mut self, on: bool) {
         let Some(r) = self.running.as_mut() else { return };
-        if on == r.answers.is_some() {
-            return;
+        if on != r.answers.is_some() {
+            let started = on.then(answers_view::AnswersView::start).transpose();
+            self.answers_running = started.as_ref().err().copied().unwrap_or(Answering::Fine);
+            r.answers = started.unwrap_or_default();
+            self.wire_answers();
         }
-        r.answers = if on { answers_view::AnswersView::start() } else { None };
+        self.tell_settings_about_answers();
+    }
+
+    /// Ce que répondre depuis Capri est devenu, dit à la fenêtre de réglages si elle est ouverte :
+    /// « activé » ne veut pas dire que la bulle a démarré.
+    fn tell_settings_about_answers(&mut self) {
+        #[cfg(any(target_os = "macos", windows))]
+        if let Some(view) = self.settings.as_mut() {
+            view.answers_running(self.answers_running);
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let _ = self.answers_running; // pas de fenêtre de réglages ici
+    }
+
+    /// Le bandeau et le raccourci suivent la bulle, qui vient de démarrer ou de s'arrêter.
+    fn wire_answers(&mut self) {
+        let Some(r) = self.running.as_mut() else { return };
         let on = r.answers.is_some();
         r.banner.keep_heard(on);
         r.banner.set_answering(false);
@@ -1670,6 +1701,9 @@ impl Running {
         #[cfg(debug_assertions)]
         if let Some(script) = std::env::var_os("CAPRI_ANSWERS_REHEARSAL") {
             answers.rehearse(std::path::Path::new(&script));
+        }
+        for session in answers.take_stopped() {
+            self.banner.claude_stopped(&session);
         }
         self.banner.set_answering(answers.is_open());
         self.answers = Some(answers);

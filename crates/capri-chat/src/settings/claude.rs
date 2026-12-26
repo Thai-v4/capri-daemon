@@ -62,6 +62,8 @@ pub struct ClaudeRubric {
     mirror: Option<Result<bool, String>>,
     style: Option<Result<StyleFile, String>>,
     answers: Option<Result<bool, String>>,
+    /// La bulle est-elle prête dans cette app ? `None` : l'app ne l'a pas encore dit.
+    running: Option<answer::Running>,
     /// Ce qu'a donné le dernier appui, sous chaque partie.
     hook_note: Option<(Tone, String)>,
     style_note: Option<(Tone, String)>,
@@ -101,7 +103,14 @@ impl ClaudeRubric {
         {
             return Some((Tone::Warning, answer::NOT_PLUGGED.to_owned()));
         }
-        self.answers_note.clone()
+        // allumé ne veut pas dire que cela marche : la bulle a pu ne pas démarrer
+        match self.running.filter(|_| self.answers_on() == Some(true)) {
+            Some(answer::Running::AlreadyListening) => {
+                Some((Tone::Warning, answer::ALREADY_LISTENING.to_owned()))
+            }
+            Some(answer::Running::NotStarted) => Some((Tone::Bad, answer::NOT_STARTED.to_owned())),
+            Some(answer::Running::Fine) | None => self.answers_note.clone(),
+        }
     }
 
     /// Ce que dit la ligne du branchement.
@@ -381,6 +390,7 @@ impl Rubric for ClaudeRubric {
                 }
                 self.answers_note = Some((Tone::Good, text));
             }
+            Outcome::AnswersRunning(running) => self.running = Some(running),
             Outcome::AnswersSaved(Err(problem)) => {
                 self.answers_note = Some((Tone::Bad, problem));
                 // ce qui a été fait avant la panne : on le relit
@@ -728,6 +738,16 @@ mod tests {
         // allumé mais débranché : il manque quelque chose, et la rubrique dit quoi
         rubric.done(Outcome::AnswersSaved(Ok((true, change(false)))));
         assert_eq!(text(&rubric, ANSWERS_NOTE), answer::NOT_PLUGGED);
+        // branché, mais la bulle n'a pas démarré : « activé » ne suffit pas, la rubrique le dit
+        rubric.done(Outcome::AnswersSaved(Ok((true, change(true)))));
+        for (running, said) in [
+            (answer::Running::AlreadyListening, answer::ALREADY_LISTENING),
+            (answer::Running::NotStarted, answer::NOT_STARTED),
+            (answer::Running::Fine, answer::TURNED_ON),
+        ] {
+            rubric.done(Outcome::AnswersRunning(running));
+            assert_eq!(text(&rubric, ANSWERS_NOTE), said);
+        }
         // une panne se voit, et l'état est relu
         assert!(matches!(rubric.event(toggle(false)).as_slice(), [Effect::SaveAnswers(false)]));
         let after = rubric.done(Outcome::AnswersSaved(Err("panne".to_owned())));

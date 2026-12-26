@@ -221,6 +221,12 @@ impl Guard {
     }
 }
 
+/// Une bulle de cette taille tient-elle dans `bounds`, où que soit la souris ? Sinon, elle ne pourra
+/// jamais être montrée entière : la demande est laissée à Claude, et ne retient pas les suivantes.
+pub fn fits(size: Vec2, bounds: Rect) -> bool {
+    size.x <= bounds.size.x && size.y <= bounds.size.y
+}
+
 /// Ce que le curseur garde autour de lui, en points : la bulle n'y vient jamais.
 pub const CLEARANCE: f32 = 28.0;
 
@@ -235,10 +241,10 @@ pub fn place(
     gap: f32,
     clearance: f32,
 ) -> Option<Vec2> {
-    let end = bounds.max() - size;
-    if end.x < bounds.min.x || end.y < bounds.min.y {
+    if !fits(size, bounds) {
         return None;
     }
+    let end = bounds.max() - size;
     let middle = capri.min + capri.size * 0.5;
     let held = |x: f32, y: f32| {
         Vec2::new(x.clamp(bounds.min.x, end.x).round(), y.clamp(bounds.min.y, end.y).round())
@@ -418,6 +424,9 @@ mod tests {
             place(her, Vec2::new(800.0, 640.0), small, Some(Vec2::new(450.0, 350.0)), 16.0, 56.0),
             None
         );
+        // la souris partie, la première ira ; une trop grande n'ira jamais
+        assert!(fits(Vec2::new(800.0, 640.0), small));
+        assert!(!fits(Vec2::new(1000.0, 640.0), small) && !fits(Vec2::new(800.0, 701.0), small));
         assert_eq!(
             place(her, Vec2::new(1000.0, 640.0), small, None, 16.0, 56.0),
             None,

@@ -302,6 +302,12 @@ impl Feed {
         }
     }
 
+    /// L'utilisateur vient de refuser depuis la bulle : cette session s'est arrêtée.
+    pub fn stopped(&mut self, session: &str) {
+        let now_ms = self.now_ms();
+        self.tracker.stopped(session, now_ms);
+    }
+
     /// Garder, ou non, les événements pour la bulle.
     pub fn keep_heard(&mut self, keep: bool) {
         self.keep_heard = keep;

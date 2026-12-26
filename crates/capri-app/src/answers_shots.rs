@@ -70,7 +70,7 @@ fn run(folder: &Path) -> i32 {
 fn keyboard() -> usize {
     let mut failed = 0;
     let mut check = |what: &str, ok: bool| {
-        println!("{} clavier : {what}", if ok { "ok    " } else { "ÉCHEC " });
+        println!("{} {what}", if ok { "ok    " } else { "ÉCHEC " });
         failed += usize::from(!ok);
     };
     let window = |name: &str| {
@@ -89,6 +89,40 @@ fn keyboard() -> usize {
         check("Entrée sur « Autoriser » ne fait rien", short.press_key("Autoriser", "\r").is_none());
         check("Espace sur « Autoriser » autorise", short.press_key("Autoriser", " ") == Some(Reply::Allow));
         check("et une seule fois", short.press_key("Autoriser", " ").is_none());
+    }
+    // ce que VoiceOver trouve dans la bulle, demandé à l'accessibilité du système
+    let at = |spoken: &[String], wanted: &str| spoken.iter().position(|line| line.starts_with(wanted));
+    if let Some(long) = window("autorisation-longue") {
+        let spoken = long.spoken();
+        println!("       VoiceOver :");
+        for line in &spoken {
+            println!("         {}", line.replace('\n', " / ").chars().take(100).collect::<String>());
+        }
+        let named = |line: &String| !line.starts_with("AXButton |  |");
+        check("chaque bouton a un nom", spoken.iter().all(named));
+        let (deny, allow) = (at(&spoken, "AXButton | Refuser"), at(&spoken, "AXButton | Autoriser"));
+        check(
+            "la commande, puis « Refuser », puis « Autoriser »",
+            at(&spoken, "AXTextArea") < deny && deny < allow && deny.is_some(),
+        );
+        let off = |spoken: &[String]| {
+            at(spoken, "AXButton | Autoriser").is_some_and(|at| spoken[at].ends_with("(éteint)"))
+        };
+        check("« Autoriser » s'annonce éteint tant que tout n'est pas lu", off(&spoken));
+        let _ = long.shoot(true);
+        check("puis allumé", !off(&long.spoken()));
+    }
+    if let Some(asked) = window("deux-questions") {
+        let spoken = asked.spoken();
+        check(
+            "un choix unique est un bouton radio, un choix multiple une case",
+            at(&spoken, "AXRadioButton | PDF").is_some() && at(&spoken, "AXCheckBox | Tests").is_some(),
+        );
+        let picked = |spoken: &[String]| spoken.iter().filter(|line| line.ends_with("| 1")).count();
+        let before = picked(&spoken);
+        asked.press_key("PDF", " ");
+        asked.press_key("Tests", " ");
+        check("un choix retenu s'annonce retenu", before == 0 && picked(&asked.spoken()) == 2);
     }
     if let Some(long) = window("autorisation-longue") {
         check(

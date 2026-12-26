@@ -382,6 +382,18 @@ fn shots() -> Vec<Shot> {
     );
     shot("claude-repondre", claude::ID, s);
 
+    // Claude Code : répondre depuis Capri, activé, mais une autre Capri écoute déjà
+    let mut s = settings();
+    claude_loaded(&mut s, true, false, StyleState::Absent);
+    act(&mut s, FormEvent::Toggled { id: claude::ANSWERS.to_owned(), checked: true });
+    done(
+        &mut s,
+        claude::ID,
+        Outcome::AnswersSaved(Ok((true, HookChange { state: hook(true), changed: true, backup: None }))),
+    );
+    done(&mut s, claude::ID, Outcome::AnswersRunning(capri_claude::answer::Running::AlreadyListening));
+    shot("claude-repondre-pas-demarree", claude::ID, s);
+
     // Timidité : normale, telle qu'à la première ouverture
     let mut s = settings();
     done(&mut s, shyness::ID, Outcome::ShynessLoaded(Ok(Shyness::Normal)));

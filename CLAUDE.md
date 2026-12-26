@@ -253,10 +253,12 @@ fois, et écartés : aucun ne se mêlait à ses dessins ; deux essais de plus le
 une pose accrochée au côté d'une fenêtre, écartés aussi (elle guette avec ses vrais dessins).
 
 **Répondre à Claude Code depuis une bulle** (TES-214, demandé par l'utilisateur le 23 décembre 2026),
-première étape, macOS seulement, **éteinte par défaut** : écrite et essayée le 26 décembre 2026 avec
-de vraies sessions de Claude Code 2.1.358 (terminal, chat Orca), par une instance, une socket et des
-réglages à part. **Pas encore regardée ni validée par lui** ; l'allumer, et changer ce que Capri
-promet de ne pas lire, reste sa décision. Ses règles sont plus bas (« Répondre depuis Capri »).
+macOS seulement, **éteinte par défaut** : écrite et essayée le 26 décembre 2026 avec de vraies
+sessions de Claude Code 2.1.358 (terminal, chat Orca), par une instance, une socket et des réglages à
+part. **Essayée par lui le même jour : « Tout marche, on la garde »**, dans l'ensemble, pas point par
+point. **Décidé par lui** : Capri peut lire les commandes et les questions seulement s'il active la
+fonction ; un refus arrête Claude, qui attend, comme « No » dans le terminal ; les demandes des
+sous-agents en arrière-plan restent dans Claude. Ses règles sont plus bas (« Répondre depuis Capri »).
 
 ## Architecture : où va quoi
 
@@ -2330,7 +2332,7 @@ une fausse commande `security` placée en tête du `PATH`.
 - `capri-hook` ne doit **jamais gêner Claude Code** : rien sur la sortie standard (sauf, avec
   `--answer`, la réponse de l'utilisateur, et elle seule), toujours le
   code de sortie 0, une durée de vie bornée, miroir activé ou non, réglage lisible ou non, quelle
-  que soit la taille de la réponse. Les hooks sont déclarés `async`.
+  que soit la taille de la réponse. Les hooks sont déclarés `async`, sauf celui de `--answer`.
 - **Capri n'utilise jamais l'abonnement de l'utilisateur** : elle ne lance jamais Claude Code (ni
   `claude`, ni `claude -p`, ni une session), et aucun code ne doit le faire. Le cerveau Anthropic
   ne prend qu'une **clé d'API**, donnée par l'utilisateur et rangée dans le trousseau comme les
@@ -2350,7 +2352,10 @@ une fausse commande `security` placée en tête du `PATH`.
   de la série, et garde `keep-coding-instructions: true`.
 - Le bandeau ne transmet ni n'affiche jamais le texte d'un prompt, le contenu d'un fichier ou la
   sortie d'une commande. Dans le doute, il se tait plutôt que d'affirmer quelque chose de périmé.
-  **Deux exceptions, explicites : répondre depuis Capri (règle suivante), et, étroite, le miroir.** Activé par l'utilisateur seulement
+  Ni une question de Claude, ni une commande entière : d'un outil, un résumé d'une ligne, 200
+  caractères au plus (la description d'une commande, ou son début si elle n'en a pas).
+  **Deux exceptions, explicites, éteintes par défaut : répondre depuis Capri (règle suivante), et,
+  étroite, le miroir.** Activé par l'utilisateur seulement
   (désactivé par défaut), il ne transmet que la ligne que Claude a écrite pour Capri (la dernière
   qui commence par `[Capri]` dans `last_assistant_message`, sur le `Stop` de la session
   principale, hors des blocs de code, bornée à 240 caractères), par le canal local réservé à
@@ -2366,10 +2371,15 @@ une fausse commande `security` placée en tête du `PATH`.
   1. **Jamais une autorisation par défaut** : ni délai passé, ni erreur, ni touche. Au moindre doute,
      le hook sort sans un mot et la demande reste dans Claude. Pas de « Toujours autoriser », jamais
      `updatedPermissions`, jamais un `updatedInput` pour une autorisation : la commande lancée est
-     celle de Claude ;
+     celle de Claude. **Un refus porte `interrupt: true`** : Claude s'arrête et attend, comme sur
+     « No » (comparé à l'écran et par l'événement `Interrupt`). Aucun événement suivi ne le dit :
+     l'app le signale elle-même au suivi (`Tracker::stopped`), sinon Capri croirait qu'il attend ;
   2. tout ce que l'outil recevra est montré, entier et démasqué ; ce qu'on ne sait pas montrer n'est
-     pas transmis. Toute réponse passe par `Guard`, y compris pendant les essais ;
-  3. la bulle ne prend ni le premier plan ni le clavier d'elle-même (⌃⌥R le lui donne) ;
+     pas transmis, et ce qui ne tient pas à l'écran est rendu à Claude sans retenir la suite
+     (`bubble::fits`). Toute réponse passe par `Guard`, y compris pendant les essais ;
+  3. la bulle ne prend ni le premier plan ni le clavier d'elle-même (⌃⌥R le lui donne). Un message de
+     l'app tombé pendant qu'elle est ouverte s'affiche quand elle se ferme. Allumée mais pas démarrée
+     (`answer::Running` : une autre Capri écoute déjà), la rubrique le dit ;
   4. le hook est branché sur `PermissionRequest`, jamais sur `PreToolUse` (Claude n'afficherait pas la
      question), et ne sollicite Capri que si l'état de la session (`sessions/<processus>.json`, **pas
      documenté**) dit `waiting` : sinon `claude -p` attendrait pour rien. Pour un **sous-agent**,
@@ -2379,8 +2389,10 @@ une fausse commande `security` placée en tête du `PATH`.
      devenue ;
   6. à revérifier à chaque version de Claude Code qui touche aux hooks. Après un changement de ce qui
      se voit : `capri answers shots <dossier>` (hors du dépôt), qui vérifie aussi le parcours au
-     clavier. `CAPRI_ANSWERS_REHEARSAL=<fichier>` (version de débogage) joue dans la vraie bulle les
-     gestes écrits dans ce fichier, par la même garde.
+     clavier et ce que VoiceOver y trouve (noms, rôles, ordre, états ; AppKit lui présente la
+     **cellule** d'un bouton : c'est elle qu'on nomme). `CAPRI_ANSWERS_REHEARSAL=<fichier>` (version
+     de débogage) joue dans la vraie bulle les gestes écrits dans ce fichier, par la même garde ;
+     Capri et sa bulle y sont invisibles, et la vraie souris les traverse.
 - Le protocole du hook n'évolue que par des champs facultatifs, sans changer de version : une
   Capri ancienne et un hook récent, ou l'inverse, se comprennent (testé avec une copie de
   l'ancien protocole).

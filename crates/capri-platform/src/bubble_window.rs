@@ -88,6 +88,11 @@ mod imp {
         }
 
         #[cfg(debug_assertions)]
+        pub fn spoken(&self) -> Vec<String> {
+            match *self {}
+        }
+
+        #[cfg(debug_assertions)]
         pub fn keyboard_order(&self) -> Vec<String> {
             match *self {}
         }
@@ -193,10 +198,18 @@ impl BubbleWindow {
         self.0.scrolls()
     }
 
-    /// Pour une répétition : la vraie souris traverse la bulle, seuls ses gestes simulés comptent.
+    /// Pour une répétition : invisible, et la vraie souris la traverse. Seuls ses gestes simulés
+    /// comptent, et personne ne voit passer de fausses demandes.
     #[cfg(debug_assertions)]
     pub fn for_rehearsal(&self) {
         self.0.for_rehearsal();
+    }
+
+    /// Ce que VoiceOver trouve dans la bulle, dans l'ordre, pour les essais : « rôle | nom | valeur »,
+    /// et « (éteint) » pour un bouton qui ne répond pas.
+    #[cfg(debug_assertions)]
+    pub fn spoken(&self) -> Vec<String> {
+        self.0.spoken()
     }
 
     /// Le parcours au clavier (Tab), pour les essais : d'abord là où l'on arrive.

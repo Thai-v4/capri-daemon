@@ -23,7 +23,7 @@ use capri_chat::settings::{
     Task,
 };
 use capri_chat::{Place, persona};
-use capri_claude::answer::AnswerSettings;
+use capri_claude::answer::{AnswerSettings, Running};
 use capri_claude::mirror::MirrorSettings;
 use capri_core::form::{Form, FormEvent, Pixels};
 use capri_net::Client;
@@ -149,6 +149,13 @@ impl SettingsView {
         let changes =
             self.effects.run(Task { rubric: capri_chat::settings::claude::ID, effect: Effect::LoadClaude });
         debug_assert!(changes.is_none());
+    }
+
+    /// Ce que répondre depuis Capri est devenu dans cette app : la rubrique « Claude Code » le dit si
+    /// c'est activé sans marcher.
+    pub fn answers_running(&mut self, running: Running) {
+        let outcome = Outcome::AnswersRunning(running);
+        let _ = self.effects.sender.send(Done { rubric: capri_chat::settings::claude::ID, outcome });
     }
 
     /// À chaque pas : ce que l'utilisateur a fait, ce qui est revenu des opérations, et le

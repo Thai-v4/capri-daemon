@@ -16,14 +16,16 @@ Capri ne fait pas ton travail à ta place : elle le rend plus vivant, et un peu 
   apparaît au-dessus d'elle (« Claude lit main.rs », « Claude a fini »), passe au rouge quand
   Claude attend quelque chose de toi, et elle vient près de ton curseur quand une question reste
   sans réponse. Tu peux ainsi laisser Claude travailler dans une autre fenêtre, sans la quitter
-  des yeux.
+  des yeux. Sur macOS, si tu l'actives, tu peux aussi [lui répondre depuis
+  Capri](#répondre-à-claude-depuis-capri).
 - **Tu peux lui parler** (macOS) : au clavier ou au micro, avec le modèle de ton choix (en local
   avec Ollama ou LM Studio, ou chez un fournisseur avec ta propre clé d'API), et elle peut te
   répondre à voix haute.
 - **Elle respecte ta vie privée.** Aucune télémétrie. Rien ne part sur le réseau sans geste de ta
   part, à une seule exception : elle regarde une fois par jour s'il existe une nouvelle version
   (case décochable). Le bandeau ne montre jamais le texte de tes prompts, de tes fichiers ni la
-  sortie de tes commandes.
+  sortie de tes commandes. Elle ne lit les questions de Claude, ou une commande au-delà d'un
+  résumé d'une ligne, que si tu actives « Répondre à Claude depuis Capri », éteint par défaut.
 
 Elle est écrite en Rust, 100 % native, pour **macOS** (cible principale, Apple Silicon) et
 **Windows**. Sous Windows, ce qui marche aujourd'hui est détaillé dans
@@ -116,9 +118,10 @@ compte toutes seules ; `/hooks` dans Claude Code liste les entrées `capri-hook`
   [hooks](https://code.claude.com/docs/en/hooks) de Claude Code, quel que soit ton abonnement.
 - **Rien ne sort de ta machine** : le hook parle à Capri par une socket locale réservée à ton
   utilisateur. Il ne transmet ni tes prompts, ni le contenu de tes fichiers, ni la sortie de tes
-  commandes : seulement le nom de l'outil et un résumé court (le nom d'un fichier, la description
-  d'une commande). Deux exceptions, éteintes tant que tu ne les actives pas : le miroir, qui
-  transmet la ligne que Claude écrit pour Capri, et rien d'autre de sa réponse
+  commandes, ni les questions de Claude : seulement le nom de l'outil et un résumé d'une ligne, 200
+  caractères au plus (le nom d'un fichier, la description d'une commande ou, si Claude n'en a pas
+  donné, son début ; ce qu'il cherche, l'adresse qu'il lit). Deux exceptions, éteintes tant que tu
+  ne les actives pas : le miroir, qui transmet la ligne que Claude écrit pour Capri, et rien d'autre de sa réponse
   ([plus bas](#capri-dans-claude-code)) ; et [répondre depuis Capri](#répondre-à-claude-depuis-capri),
   qui transmet la commande ou la question entière, pour te la montrer.
 - **Ton `settings.json` est respecté** : Capri ajoute ses propres groupes après les hooks
@@ -142,7 +145,7 @@ Limites connues, qui viennent de ce que Claude Code signale ou non :
 ### Répondre à Claude depuis Capri
 
 **Éteint par défaut**, sur macOS seulement : « Réglages… », rubrique « Claude Code », « Répondre à
-Claude depuis Capri ». Première étape, écrite le 26 décembre 2026.
+Claude depuis Capri ». Écrit, essayé puis gardé le 26 décembre 2026.
 
 Quand Claude te demande une autorisation ou te pose une question, une bulle s'ouvre près de Capri :
 
@@ -153,13 +156,15 @@ Quand Claude te demande une autorisation ou te pose une question, une bulle s'ou
   où elle tourne ;
 - **plusieurs demandes** : une à la fois, la plus ancienne d'abord, avec le nombre qui attend.
 
+**Un refus arrête Claude**, qui attend la suite, exactement comme « No » dans le terminal.
+
 La demande **reste aussi dans Claude** : tu réponds où tu veux, la première réponse l'emporte, et la
 bulle se ferme quand tu as répondu là-bas. Capri fermée, cachée ou sans réponse : rien ne change dans
 Claude.
 
-**Ce qui est lu.** Pour l'afficher, Capri lit ce qu'elle ne lit jamais sinon : la commande entière
-(ou tout ce que l'outil recevra), les questions et leurs choix, et le dossier du projet. Tout reste
-sur ton Mac ; rien n'est gardé une fois répondu, ni écrit dans son journal (qui dit seulement « une
+**Ce qui est lu, seulement si tu l'actives.** Pour l'afficher, Capri lit ce qu'elle ne lit jamais
+sinon : la commande entière (ou tout ce que l'outil recevra), les questions et leurs choix, et le
+dossier du projet. Tout reste sur ton Mac ; rien n'est gardé une fois répondu, ni écrit dans son journal (qui dit seulement « une
 demande autorisée depuis Capri »), ni envoyé à son cerveau ou à sa voix.
 
 **Un clic ici peut lancer une commande sur ton Mac.** Donc :
@@ -176,11 +181,14 @@ demande autorisée depuis Capri »), ni envoyé à son cerveau ou à sa voix.
 
 **Au clavier** : la bulle ne prend jamais le clavier d'elle-même. ⌃⌥R le lui donne, Tab va d'un
 bouton à l'autre, Espace appuie, Échap referme (la demande reste dans Claude). Entrée ne fait rien.
-VoiceOver annonce la bulle et lit ses boutons.
+Pour VoiceOver, chaque bouton a un nom, un choix s'annonce coché ou non, et « Autoriser » éteint tant
+que tout n'est pas lu (vérifié auprès de l'accessibilité du système ; pas encore essayé avec
+VoiceOver lui-même).
 
 Ce qui reste dans Claude, sans bulle : les demandes d'un **sous-agent** (Claude ne les affiche pas
 tant qu'un hook attend : la bulle les ferait disparaître au lieu de les doubler), l'accord sur un
-plan, et ce qui dépasse 256 Kio.
+plan, ce qui dépasse 256 Kio, et une demande trop grande pour tenir à l'écran. Si la bulle ne peut pas
+démarrer (une autre Capri est déjà ouverte), les réglages le disent.
 
 **Qui peut répondre ?** Le canal est une socket réservée à ton utilisateur, et chaque côté vérifie le
 programme en face : Capri n'écoute que le `capri-hook` rangé à côté d'elle, et lui ne croit que
@@ -905,8 +913,8 @@ un plan à valider, ou il t'attend depuis un moment) :
   quand elle est endormie (cela ne la réveille pas), cachée, tenue, en chemin, ou pendant qu'on
   se parle.
 
-De l'événement, elle ne lit rien de plus qu'avant : ni la question posée, ni l'erreur, ni la
-commande. Son journal dit seulement ce qu'elle décide (« une commande a échoué : elle
+Pour venir et pour encaisser, elle ne lit rien de plus de l'événement : ni la question posée, ni
+l'erreur, ni la commande. Son journal dit seulement ce qu'elle décide (« une commande a échoué : elle
 encaisse », « Claude Code attend : elle vient près du curseur », « Claude Code attend encore :
 elle rejoint le curseur »), et chaque réponse une fois par attente au plus, sauf quand elle
 vient : une même attente envoie plusieurs appels (la question, la demande de permission, puis
@@ -1490,7 +1498,8 @@ pourrait commencer n'importe quelle phrase d'une session qui travaille justement
 **Le miroir** est désactivé par défaut. Activé, à la fin de chaque réponse de Claude Code (dans la
 session principale, pas dans un sous-agent), le hook cherche la dernière ligne qui commence par
 `[Capri]` (hors des blocs de code) et ne transmet qu'elle, bornée à 240 caractères, par le même
-canal local que le bandeau. C'est la seule exception à « le hook ne transmet rien de ce
+canal local que le bandeau. Avec [répondre depuis Capri](#répondre-à-claude-depuis-capri), éteint
+lui aussi, c'est la seule exception à « le hook ne transmet rien de ce
 qu'écrit Claude », et elle est étroite :
 
 - activé par toi seulement (`capri hook mirror on`, ou la case de la fenêtre) ; désactivé, le hook

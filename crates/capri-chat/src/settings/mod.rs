@@ -188,6 +188,9 @@ pub enum Outcome {
     MirrorSaved(Result<bool, String>),
     /// On peut maintenant répondre depuis Capri (`true`), ou plus ; et le branchement relu.
     AnswersSaved(Result<(bool, HookChange), String>),
+    /// Ce que répondre depuis Capri est devenu dans cette app : l'app le dit d'elle-même, à
+    /// l'ouverture de la fenêtre et après chaque changement.
+    AnswersRunning(capri_claude::answer::Running),
     StyleInstalled(Result<(StyleFile, Installed), String>),
     StyleRemoved(Result<(StyleFile, Removed), String>),
     ShynessLoaded(Result<Shyness, String>),

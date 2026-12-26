@@ -380,7 +380,14 @@ impl Overlay {
     }
 
     pub fn set_click_through(&self, through: bool) {
-        self.panel.setIgnoresMouseEvents(through);
+        // invisible pour une répétition : la souris la traverse toujours
+        self.panel.setIgnoresMouseEvents(through || self.panel.alphaValue() == 0.0);
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn for_rehearsal(&self) {
+        self.panel.setAlphaValue(0.0);
+        self.panel.setIgnoresMouseEvents(true);
     }
 
     pub fn desk_frame(&self) -> DeskFrame {

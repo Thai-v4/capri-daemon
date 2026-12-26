@@ -11,17 +11,18 @@ use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, Message, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSAccessibilityAnnouncementKey, NSAccessibilityAnnouncementRequestedNotification,
-    NSAccessibilityPostNotificationWithUserInfo, NSAppearance, NSAppearanceCustomization,
-    NSAppearanceNameDarkAqua, NSBackgroundColorAttributeName, NSBackingStoreType, NSBezierPath, NSBorderType,
-    NSButton, NSColor, NSEvent, NSEventModifierFlags, NSFont, NSFontAttributeName, NSFontWeightMedium,
-    NSFontWeightRegular, NSFontWeightSemibold, NSForegroundColorAttributeName, NSLineBreakMode,
-    NSMutableParagraphStyle, NSPanel, NSParagraphStyleAttributeName, NSScrollView, NSScrollerStyle,
-    NSStatusWindowLevel, NSStringDrawingOptions, NSTextField, NSTextView, NSView, NSWindowCollectionBehavior,
-    NSWindowStyleMask, NSWritingDirection,
+    NSAccessibilityButtonRole, NSAccessibilityCheckBoxRole, NSAccessibilityPostNotificationWithUserInfo,
+    NSAccessibilityRadioButtonRole, NSAppearance, NSAppearanceCustomization, NSAppearanceNameDarkAqua,
+    NSBackgroundColorAttributeName, NSBackingStoreType, NSBezierPath, NSBorderType, NSButton, NSColor,
+    NSEvent, NSEventModifierFlags, NSFont, NSFontAttributeName, NSFontWeightMedium, NSFontWeightRegular,
+    NSFontWeightSemibold, NSForegroundColorAttributeName, NSLineBreakMode, NSMutableParagraphStyle, NSPanel,
+    NSParagraphStyleAttributeName, NSScrollView, NSScrollerStyle, NSStatusWindowLevel,
+    NSStringDrawingOptions, NSTextField, NSTextView, NSView, NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSWritingDirection,
 };
 use objc2_foundation::{
-    NSAttributedString, NSAttributedStringKey, NSDictionary, NSMutableAttributedString, NSPoint, NSRect,
-    NSSize, NSString,
+    NSAttributedString, NSAttributedStringKey, NSDictionary, NSMutableAttributedString, NSNumber, NSPoint,
+    NSRect, NSSize, NSString,
 };
 
 use capri_core::bubble::{Bubble, Content, Guard, Picks, Press, Question, Reply, Text};
@@ -411,7 +412,24 @@ impl BubbleButton {
         let button: Retained<Self> =
             unsafe { msg_send![super(this), initWithFrame: NSRect::new(NSPoint::new(0.0, 0.0), size)] };
         button.setTitle(&NSString::from_str(title));
-        button.setAccessibilityLabel(Some(&NSString::from_str(spoken)));
+        // un choix à cocher se dit comme tel, avec son état (`tell_picked`), pas comme un bouton
+        // SAFETY: des constantes d'AppKit, des chaînes que le système garde en vie.
+        let role = unsafe {
+            match mark {
+                Mark::None => NSAccessibilityButtonRole,
+                Mark::Box => NSAccessibilityCheckBoxRole,
+                Mark::Dot => NSAccessibilityRadioButtonRole,
+            }
+        };
+        // AppKit présente à VoiceOver la cellule du bouton, pas le bouton : c'est elle qu'on nomme
+        // (vérifié par `spoken` ; nommé sur le bouton, il n'aurait pas de nom)
+        if let Some(cell) = button.cell() {
+            cell.setAccessibilityLabel(Some(&NSString::from_str(spoken)));
+            cell.setAccessibilityRole(Some(role));
+            // éteint tant que `refresh` n'a pas dit le contraire, comme `live`
+            cell.setAccessibilityEnabled(false);
+        }
+        button.tell_picked();
         // SAFETY: la cible est le bouton lui-même, qui se survit ; le sélecteur désigne
         // `capriPressed:`, définie plus haut, qui prend l'expéditeur comme toute action.
         unsafe {
@@ -419,6 +437,20 @@ impl BubbleButton {
             button.setAction(Some(sel!(capriPressed:)));
         }
         button
+    }
+
+    /// Pour VoiceOver : ce choix est-il retenu ?
+    fn tell_picked(&self) {
+        let ButtonIvars { shared, role, mark, .. } = self.ivars();
+        if let Role::Choice { question, choice } = role
+            && *mark != Mark::None
+            && let Some(cell) = self.cell()
+        {
+            let picked = shared.picks.borrow().has(*question, *choice);
+            let value = NSNumber::new_bool(picked);
+            // SAFETY: la valeur d'une case est un nombre, 0 ou 1, comme le demande ce rôle.
+            unsafe { cell.setAccessibilityValue(Some(&value)) };
+        }
     }
 
     fn redraw(&self) {
@@ -812,9 +844,12 @@ impl BubbleWindow {
         for button in self.buttons.borrow().iter() {
             let live = self.shared.is_live(&button.ivars().role);
             if live != button.ivars().live.get() {
-                button.setAccessibilityEnabled(live);
+                if let Some(cell) = button.cell() {
+                    cell.setAccessibilityEnabled(live);
+                }
                 button.redraw();
             }
+            button.tell_picked();
         }
         if let Some(hint) = self.hint.borrow().as_ref() {
             hint.setHidden(self.shared.guard.get().has_read());
@@ -861,6 +896,7 @@ impl BubbleWindow {
             let text = NSString::from_str(&bubble.waiting().unwrap_or_default());
             if label.stringValue() != text {
                 label.setStringValue(&text);
+                label.setHidden(bubble.others == 0);
             }
         }
     }
@@ -997,11 +1033,17 @@ impl BubbleWindow {
         } else {
             &[]
         };
+        // placés de droite à gauche, mais ajoutés de gauche à droite : l'ordre où VoiceOver les lit,
+        // « Refuser » avant « Autoriser », comme à l'écran et avec Tab
+        let mut placed = Vec::new();
         for (role, title, spoken) in answers {
             let button = self.button(role.clone(), title, spoken, None);
             right -= button.frame().size.width;
-            add(&button, right, y);
+            placed.push((button, right));
             right -= 8.0;
+        }
+        for (button, x) in placed.into_iter().rev() {
+            add(&button, x, y);
             buttons.push(button);
         }
         buttons.push(close);
@@ -1013,6 +1055,7 @@ impl BubbleWindow {
         others.setFont(Some(&font(11.0, false)));
         others.setTextColor(Some(&color(QUIET)));
         others.setFrameSize(NSSize::new(inner, 15.0));
+        others.setHidden(waiting.is_empty()); // rien à lire : VoiceOver ne s'y arrête pas
         add(&others, PAD, y + 5.0);
         y += 20.0;
 
@@ -1173,9 +1216,56 @@ impl BubbleWindow {
 
 #[cfg(debug_assertions)]
 impl BubbleWindow {
-    /// Pendant une répétition, la vraie souris traverse la bulle : personne ne répond à sa place.
+    /// Pendant une répétition, invisible, et la vraie souris la traverse : personne ne répond à sa
+    /// place, et rien ne passe sur l'écran de qui travaille.
     pub fn for_rehearsal(&self) {
+        self.panel.setAlphaValue(0.0);
         self.panel.setIgnoresMouseEvents(true);
+    }
+
+    /// Ce que l'accessibilité du système dit de la bulle, demandé comme le ferait VoiceOver : les
+    /// éléments de sa fenêtre, dans l'ordre, sans leurs conteneurs.
+    pub fn spoken(&self) -> Vec<String> {
+        fn walk(element: &AnyObject, into: &mut Vec<String>) {
+            // SAFETY: tout élément rendu par `accessibilityChildren` répond aux questions du
+            // protocole NSAccessibility, posées ici telles que `NSAccessibilityProtocols.h` les
+            // déclare ; les objets rendus sont retenus par `Retained`.
+            unsafe {
+                let ignored: bool = !msg_send![element, isAccessibilityElement];
+                let role: Option<Retained<NSString>> = msg_send![element, accessibilityRole];
+                let role = role.map(|role| role.to_string()).unwrap_or_default();
+                let container =
+                    matches!(role.as_str(), "AXWindow" | "AXScrollArea" | "AXGroup" | "AXUnknown");
+                if !ignored && !container {
+                    let label: Option<Retained<NSString>> = msg_send![element, accessibilityLabel];
+                    let title: Option<Retained<NSString>> = msg_send![element, accessibilityTitle];
+                    let value: Option<Retained<AnyObject>> = msg_send![element, accessibilityValue];
+                    let enabled: bool = msg_send![element, isAccessibilityEnabled];
+                    let value = value.map(|value| {
+                        let text: Retained<NSString> = msg_send![&*value, description];
+                        text.to_string()
+                    });
+                    let name = [label, title].into_iter().flatten().map(|text| text.to_string());
+                    into.push(format!(
+                        "{role} | {} | {}{}",
+                        name.into_iter().find(|name| !name.is_empty()).unwrap_or_default(),
+                        value.unwrap_or_default(),
+                        if enabled { "" } else { " (éteint)" },
+                    ));
+                }
+                let children: Option<Retained<objc2_foundation::NSArray<AnyObject>>> =
+                    msg_send![element, accessibilityChildren];
+                if container || ignored {
+                    for child in children.iter().flat_map(|children| children.iter()) {
+                        walk(&child, into);
+                    }
+                }
+            }
+        }
+        let mut spoken = Vec::new();
+        self.refresh();
+        walk(&self.panel, &mut spoken);
+        spoken
     }
 
     /// Le parcours au clavier, sans l'écran ni le vrai clavier : là où l'on arrive, puis ce que

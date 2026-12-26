@@ -197,6 +197,15 @@ impl Overlay {
         self.0.set_click_through(through);
     }
 
+    /// Pour une répétition, en version de débogage : invisible, et la souris la traverse toujours,
+    /// pour ne rien montrer ni prendre à qui se sert de cette machine. macOS seulement ; ailleurs,
+    /// sans effet.
+    #[cfg(debug_assertions)]
+    pub fn for_rehearsal(&self) {
+        #[cfg(target_os = "macos")]
+        self.0.for_rehearsal();
+    }
+
     /// Afficher ou cacher sans voler le focus de l'app au premier plan.
     pub fn set_shown(&self, shown: bool) {
         self.0.set_shown(shown);

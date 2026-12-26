@@ -58,7 +58,8 @@ pub const MAX_VERDICT_BYTES: usize = 1024;
 pub const MAX_WAITING: usize = 32;
 /// Version de ce format. Une autre version : la demande reste dans Claude.
 const VERSION: u32 = 1;
-const MAX_NAME_CHARS: usize = 128;
+/// La longueur d'un nom ou d'un identifiant dans les événements (`hook_input`).
+pub(crate) const MAX_NAME_CHARS: usize = 128;
 
 /// Ce que lit cette fonction, dit avant qu'on l'allume (la fenêtre de réglages et le README).
 pub const ABOUT: &str = "Une autorisation ou une question de Claude s'ouvre dans une bulle près de Capri, et \
@@ -72,6 +73,23 @@ pub const TURNED_OFF: &str =
     "C'est désactivé : Capri ne lit plus ni les commandes ni les questions, tu réponds dans Claude.";
 /// Allumé, mais Claude Code n'est pas branché.
 pub const NOT_PLUGGED: &str = "Il manque le branchement : appuie sur « Brancher », plus haut.";
+
+/// Allumé, mais la bulle n'a pas pu démarrer dans cette Capri.
+pub const NOT_STARTED: &str = "Activé, mais la bulle n'a pas pu démarrer : tu réponds dans Claude. Éteins puis \
+    rallume ce réglage ; si cela continue, « Montrer le journal » dans le menu de Capri dit pourquoi.";
+/// Le même cas, quand on sait pourquoi : une autre Capri écoute déjà.
+pub const ALREADY_LISTENING: &str = "Activé, mais une autre Capri est déjà ouverte et reçoit les demandes : c'est \
+    chez elle que la bulle s'ouvre. Quitte-la, puis éteins et rallume ce réglage.";
+
+/// Ce que la fonction est devenue dans cette Capri, une fois allumée.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Running {
+    /// La bulle est prête, ou la fonction est éteinte : rien à dire.
+    #[default]
+    Fine,
+    AlreadyListening,
+    NotStarted,
+}
 
 /// Le réglage.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -271,9 +289,9 @@ impl Verdict {
     }
 }
 
-/// Ce que Claude lit d'un refus. Sans cela, il chercherait souvent une autre façon de faire.
-const DENIED: &str = "L'utilisateur a refusé cette action, depuis Capri. Ne la relance pas et ne la contourne pas : \
-     demande-lui comment continuer.";
+/// Ce que Claude garde d'un refus. Il s'arrête (`interrupt`, « if `true`, stops Claude »), comme sur
+/// « No » dans le terminal, et attend la suite : décidé par l'utilisateur le 26 décembre 2026.
+const DENIED: &str = "L'utilisateur a refusé cette action, depuis Capri.";
 
 /// Ce que le hook écrit pour Claude Code. `None` : la réponse ne va pas avec la demande, et la
 /// demande reste dans Claude. Une autorisation ne change jamais ce que l'outil recevra, n'ajoute
@@ -281,7 +299,9 @@ const DENIED: &str = "L'utilisateur a refusé cette action, depuis Capri. Ne la 
 pub fn hook_output(ask: &Ask, verdict: &Verdict) -> Option<String> {
     let decision = match (verdict, ask.questions()) {
         (Verdict::Allow, None) if !ask.is_question() => json!({ "behavior": "allow" }),
-        (Verdict::Deny, None) if !ask.is_question() => json!({ "behavior": "deny", "message": DENIED }),
+        (Verdict::Deny, None) if !ask.is_question() => {
+            json!({ "behavior": "deny", "message": DENIED, "interrupt": true })
+        }
         (Verdict::Answer { picks }, Some(questions)) if picks.len() == questions.len() => {
             let mut answers = Map::new();
             for (question, picks) in questions.iter().zip(picks) {
@@ -491,8 +511,8 @@ mod tests {
         assert_eq!(decision(&output), json!({ "behavior": "allow" }));
         let denied = decision(&hook_output(&bash("ls"), &Verdict::Deny).unwrap());
         assert_eq!(denied["behavior"], "deny");
-        assert!(denied["message"].as_str().unwrap().contains("Ne la relance pas"));
-        assert_eq!(denied.get("interrupt"), None);
+        assert_eq!(denied["message"], DENIED);
+        assert_eq!(denied["interrupt"], true, "Claude s'arrête et attend");
     }
 
     #[test]

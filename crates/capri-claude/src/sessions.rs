@@ -49,7 +49,7 @@
 //! comme une attente jusqu'à sa fin (Claude Code ne signale pas l'accord).
 
 use crate::protocol::{Event, Message, asks_the_user};
-use crate::text::{file_name, truncate};
+use crate::text::{file_name, one_line, truncate};
 
 /// Longueur maximale du texte du bandeau.
 pub const MAX_HEADLINE_CHARS: usize = 72;
@@ -252,6 +252,16 @@ impl Tracker {
         self.sessions.iter().any(|session| {
             !session.waits.is_empty() && now_ms.saturating_sub(session.seen_ms) < STALE_AFTER_MS
         })
+    }
+
+    /// L'utilisateur vient de refuser depuis Capri (`crate::answer`), et Claude s'est arrêté : cette
+    /// session n'attend plus rien et ne fait plus rien. Aucun événement suivi ne le dit (comme pour
+    /// Échap) ; sans cela, le bandeau et Capri croiraient pendant des minutes qu'il attend encore.
+    pub fn stopped(&mut self, session: &str, now_ms: u64) {
+        let known = one_line(session, crate::answer::MAX_NAME_CHARS);
+        if let Some(session) = self.sessions.iter_mut().find(|s| s.id == known) {
+            session.reset(Phase::Quiet, now_ms);
+        }
     }
 
     /// Nombre de sessions suivies.
@@ -1357,5 +1367,23 @@ mod tests {
         let text = s.text(1).unwrap();
         assert_eq!(text.chars().count(), MAX_HEADLINE_CHARS);
         assert!(text.ends_with('…'));
+    }
+
+    #[test]
+    fn a_refusal_from_capri_ends_the_wait_of_that_session_only() {
+        let mut tracker = Tracker::new();
+        for session in ["a", "b"] {
+            tracker.apply(&message(session, Some("/Users/moi/capri"), Event::TurnStart), 0);
+            tracker.apply(&message(session, None, permission("Bash", None)), 100);
+        }
+        tracker.stopped("a", 200);
+        assert!(tracker.awaits_the_user(300), "b attend toujours");
+        tracker.stopped("b", 400);
+        assert!(!tracker.awaits_the_user(500));
+        assert_eq!(tracker.headline(500), None, "et le bandeau se tait");
+        // la suite reprend comme d'habitude ; une session inconnue ne change rien
+        tracker.stopped("c", 600);
+        tracker.apply(&message("a", None, Event::TurnStart), 700);
+        assert!(tracker.headline(800).is_some());
     }
 }

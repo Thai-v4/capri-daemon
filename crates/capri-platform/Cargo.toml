@@ -90,6 +90,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSString",
     "NSThread", # les rappels de la voix traitée arrivent-ils sur le thread principal ?
     "NSTimer",
+    "NSValue", # NSNumber : l'état d'une case de la bulle, pour VoiceOver
     "NSUndoManager", # oublier ce qu'on pourrait annuler dans un champ secret vidé
     "NSData", # la fenêtre de réglages rendue en PNG (version de débogage)
 ] }
